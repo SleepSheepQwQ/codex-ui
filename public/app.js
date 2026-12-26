@@ -1,6 +1,9 @@
 // codex-ui frontend: talks to the bridge over /ws, renders the raw
 // app-server event stream (reasoning, tool calls, approvals, deltas).
 
+import { createHost, loadScripts, saveScripts, resetScripts, checkScript } from './host.js';
+import { openSettings } from './settings.js';
+
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -23,6 +26,58 @@ const state = {
   seq: 1,
   pending: new Map(),
   stick: true,
+  usage: null,
+  turnCount: 0,
+  lastError: null,
+  lastAgentText: null,
+  lastEvent: null,
+  cwd: null,
+};
+
+/* --------------------------------------------------------- script engine */
+
+const noteHooks = [];
+const host = createHost({
+  state,
+  call: (method, params) => call(method, params, 120000),
+  toast: (m) => toast(m),
+  onLog: (line) => { window.dispatchEvent(new CustomEvent('script-log', { detail: line })); },
+  onNote: (fn) => { noteHooks.push(fn); },
+  switchThread: (id) => adoptThread(id),
+});
+let scripts = loadScripts();
+
+function adoptThread(id) {
+  state.threadId = id;
+  state.turnId = null;
+  state.turns.clear();
+  state.items.clear();
+  state.usage = null;
+  state.turnCount = 0;
+  state.lastAgentText = null;
+  $('#stream').innerHTML = '';
+  renderEmpty();
+}
+
+function fireScripts(method, params) {
+  state.lastEvent = { method, params };
+  for (const fn of noteHooks.slice()) { try { fn(method, params); } catch {} }
+  for (const s of scripts) {
+    if (!s.enabled || s.trigger !== method) continue;
+    host.run(s.code, s.name).then((r) => {
+      if (!r.ok) toast(`${s.name}：${r.error}`);
+      window.dispatchEvent(new CustomEvent('script-ran', { detail: { script: s, result: r } }));
+    });
+  }
+}
+
+window.codexScripts = {
+  host,
+  list: () => scripts,
+  save: (next) => { scripts = next; saveScripts(scripts); },
+  reset: () => { scripts = resetScripts(); return scripts; },
+  check: checkScript,
+  adoptThread,
 };
 
 /* ------------------------------------------------------------ transport */
@@ -90,6 +145,17 @@ function route(msg) {
 /* ---------------------------------------------------------------- notes */
 
 function onNote(method, p) {
+  if (method === 'item/completed' && p?.item?.type === 'agentMessage' && typeof p.item.text === 'string') {
+    state.lastAgentText = p.item.text;
+  }
+  if (method === 'error') {
+    state.lastError = p?.error || null;
+  }
+  if (method === 'turn/completed') {
+    state.turnCount += 1;
+    if (p?.turn?.error) state.lastError = p.turn.error;
+  }
+  fireScripts(method, p);
   switch (method) {
     case 'turn/started':
       state.turnId = p.turn?.id || state.turnId;
@@ -546,7 +612,11 @@ function pushUser(text) {
 /* ------------------------------------------------------------- thread/setup */
 
 async function startThread() {
-  const res = await call('thread/start', { cwd: state.cwd || undefined, model: state.model || undefined });
+  const res = await call('thread/start', {
+    cwd: state.cwd || undefined,
+    model: state.model || undefined,
+    config: state.effort ? { model_reasoning_effort: state.effort } : undefined,
+  });
   state.threadId = res?.thread?.id || null;
   if (res?.thread?.environments?.[0]?.cwd) state.cwd = res.thread.environments[0].cwd;
 }
@@ -696,6 +766,7 @@ $('#menu').addEventListener('click', async (e) => {
     const u = state.usage?.total;
     toast(u ? `总 ${u.totalTokens} tokens（输入 ${u.inputTokens}，缓存 ${u.cachedInputTokens}，输出 ${u.outputTokens}）` : '还没有用量数据');
   }
+  if (act === 'settings') openSettings();
   if (act === 'reload') location.reload();
 });
 $('#jump').onclick = () => { $('#stream').scrollTop = $('#stream').scrollHeight; $('#jump').hidden = true; };
