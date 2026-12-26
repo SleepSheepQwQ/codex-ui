@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+<meta name="theme-color" content="#0b0d12" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>Codex</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div id="app">
+
+  <header id="topbar">
+    <div class="left">
+      <span id="dot" class="dot"></span>
+      <span id="status" class="status">连接中…</span>
+    </div>
+    <div class="right">
+      <button id="modelBtn" class="pill" type="button" aria-haspopup="listbox">
+        <span id="modelLabel">model</span>
+      </button>
+      <button id="effortBtn" class="pill" type="button" aria-haspopup="listbox" hidden>
+        <span id="effortLabel">effort</span>
+      </button>
+      <button id="menuBtn" class="icon" type="button" title="更多">
+        <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="menu" class="sheet" hidden>
+    <button type="button" data-act="newThread">新建会话</button>
+    <button type="button" data-act="usage">Token 用量</button>
+    <button type="button" data-act="reload">重新载入</button>
+  </div>
+
+  <div id="picker" class="sheet" hidden>
+    <div class="sheet-title" id="pickerTitle"></div>
+    <div class="sheet-list" id="pickerList"></div>
+  </div>
+
+  <main id="stream" aria-live="polite"></main>
+
+  <div id="jump" class="jump" hidden title="回到底部">
+    <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </div>
+
+  <footer id="composer">
+    <div class="box">
+      <textarea id="input" rows="1" placeholder="问点什么…" enterkeyhint="send" autocomplete="off" spellcheck="false"></textarea>
+      <button id="send" class="send" type="button" aria-label="发送">
+        <svg viewBox="0 0 24 24" width="20" height="20" class="ico-send"><path d="M4 12l16-8-6 8 6 8-16-8z" fill="currentColor"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" class="ico-stop"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor"/></svg>
+      </button>
+    </div>
+    <div class="hint" id="hint"></div>
+  </footer>
+
+  <div id="toast" class="toast" hidden></div>
+</div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>
