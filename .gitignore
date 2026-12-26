@@ -1,2 +1,5 @@
 node_modules/
 *.log
+android/.gradle/
+android/app/build/
+android/build/

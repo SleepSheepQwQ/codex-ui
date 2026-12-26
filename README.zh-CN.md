@@ -101,6 +101,17 @@ npm start            # http://127.0.0.1:8787
 桥自己拉起 `codex app-server --stdio`，不会附着到正在跑的 TUI。一个 app-server
 只接受一次 `initialize`，所以多个独立客户端应共用这个桥，而不是各自再起一个。
 
+## Android APK
+
+`android/` 是一个极薄的 WebView 壳（无 AndroidX、不内置服务端）。它渲染同一部手机
+Termux 里运行的桥：
+
+1. Termux 里：`cd ~/codex-ui && npm start`
+2. 安装 Release 里的 `codex-ui-android.apk`，打开后保持默认
+   `http://127.0.0.1:8787`，点连接。
+
+APK 由 CI 构建（`gradle assembleDebug`），手机上不编译任何 Android 工程。
+
 ## 测试
 
 ```sh

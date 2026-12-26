@@ -108,6 +108,18 @@ The bridge spawns its own `codex app-server --stdio`; it does not attach to a
 running TUI. One app-server accepts `initialize` once, so independent clients
 should share the bridge rather than spawn their own.
 
+## Android APK
+
+`android/` is a thin WebView shell (no AndroidX, no bundled server). It renders
+the bridge running in Termux on the same phone:
+
+1. In Termux: `cd ~/codex-ui && npm start`
+2. Install `codex-ui-android.apk` from the release, open it, keep the default
+   `http://127.0.0.1:8787`, tap connect.
+
+The APK is built by CI (`gradle assembleDebug`); nothing Android-related is
+compiled on the phone.
+
 ## Test
 
 ```sh
