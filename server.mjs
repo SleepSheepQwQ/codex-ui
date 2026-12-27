@@ -33,6 +33,14 @@ let seq = 1;
 const waiters = new Map();      // our rpc id -> {resolve, reject, timer}
 const clients = new Set();      // browser sockets
 const recent = [];              // ring buffer of last events, for late-joining pages
+const requests = new Map();     // only outstanding requests may be replayed
+let initialization = null;      // one handshake per stdio connection, not per WebSocket
+
+// JSON-RPC permits numeric and string IDs. Keep the original ID on the wire,
+// but normalize Map keys so request resolution cannot miss on a type mismatch.
+function requestKey(id) {
+  return String(id);
+}
 
 function remember(obj) {
   recent.push(obj);
@@ -40,7 +48,7 @@ function remember(obj) {
 }
 
 function broadcast(obj) {
-  remember(obj);
+  if (obj.type === 'note') remember(obj);
   const data = JSON.stringify(obj);
   for (const ws of clients) if (ws.readyState === 1) ws.send(data);
 }
@@ -79,6 +87,9 @@ function startChild() {
 
   child.on('exit', (code, signal) => {
     childUp = false;
+    initialization = null;
+    requests.clear();
+    recent.length = 0;
     console.error(`[bridge] codex exited code=${code} signal=${signal}`);
     for (const [, w] of waiters) { clearTimeout(w.timer); w.reject(new Error('codex exited')); }
     waiters.clear();
@@ -102,11 +113,33 @@ function handleFromCodex(msg) {
   }
   // server -> client request (approval etc): forward, expect a respond frame
   if (msg.id !== undefined && msg.method) {
-    broadcast({ type: 'request', id: msg.id, method: msg.method, params: msg.params });
+    const request = { type: 'request', id: msg.id, method: msg.method, params: msg.params };
+    requests.set(requestKey(msg.id), request);
+    broadcast(request);
     return;
   }
   // notification
+  if (msg.method === 'serverRequest/resolved') {
+    const requestId = msg.params?.requestId;
+    if (requestId !== undefined && requestId !== null) {
+      requests.delete(requestKey(requestId));
+    }
+  }
   if (msg.method) broadcast({ type: 'note', method: msg.method, params: msg.params });
+}
+
+function initialize(params, timeoutMs) {
+  if (initialization) return initialization;
+  const backend = child;
+  initialization = rpc('initialize', params, timeoutMs).then(result => {
+    if (backend !== child || !childUp) throw new Error('codex exited');
+    backend.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n');
+    return result;
+  }).catch(error => {
+    if (backend === child) initialization = null;
+    throw error;
+  });
+  return initialization;
 }
 
 function rpc(method, params, timeoutMs = 30000) {
@@ -127,6 +160,7 @@ function rpc(method, params, timeoutMs = 30000) {
 
 function respondToCodex(id, result, error) {
   if (!child || !childUp || !child.stdin.writable) return false;
+  if (!requests.delete(requestKey(id))) return false;
   const payload = error
     ? { jsonrpc: '2.0', id, error }
     : { jsonrpc: '2.0', id, result: result || {} };
@@ -172,6 +206,7 @@ wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'bridge', state: childUp ? 'started' : 'pending', pid: child?.pid ?? null, cwd: WORKDIR }));
   // replay recent traffic so a refreshed page re-renders the running turn
   for (const ev of recent.slice(-120)) ws.send(JSON.stringify(ev));
+  for (const request of requests.values()) ws.send(JSON.stringify(request));
 
   ws.on('message', async (raw) => {
     let msg;
@@ -179,7 +214,10 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'call') {
       try {
-        const result = await rpc(msg.method, msg.params, msg.timeoutMs || 60000);
+        const timeout = msg.timeoutMs || 60000;
+        const result = msg.method === 'initialize'
+          ? await initialize(msg.params, timeout)
+          : await rpc(msg.method, msg.params, timeout);
         ws.send(JSON.stringify({ type: 'result', id: msg.id, result }));
       } catch (e) {
         ws.send(JSON.stringify({ type: 'error', id: msg.id, message: e.message }));
@@ -189,7 +227,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'respond') {
       const ok = respondToCodex(msg.id, msg.result, msg.error);
-      if (!ok) ws.send(JSON.stringify({ type: 'error', id: msg.id, message: 'backend not running' }));
+      if (!ok) ws.send(JSON.stringify({ type: 'error', message: 'request no longer pending' }));
     }
   });
 
@@ -202,7 +240,7 @@ wss.on('connection', (ws) => {
 startChild();
 
 server.listen(PORT, HOST, () => {
-  console.log(`[bridge] http://${HOST}:${PORT}`);
+  console.log(`[bridge] http://${HOST}:${server.address().port}`);
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

@@ -1,0 +1,114 @@
+package dev.codexui.plugin
+
+import dev.codexui.domain.CodexEvent
+import dev.codexui.domain.PluginContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PluginRuntimeTest {
+    private class FakeHost : PluginHost {
+        override val context = PluginContext(
+            threadId = "thread-1",
+            turnId = "turn-1",
+            model = "model",
+            effort = "high",
+            cwd = "/work",
+            busy = true,
+            window = 100L,
+            used = 25L,
+            free = 75L,
+            usedPercent = 25.0,
+            usedTotal = 40L,
+            output = 10L,
+            cached = 5L,
+            turns = 2,
+            lastError = buildJsonObject { put("message", "none") },
+            lastAgentText = "hello",
+            models = listOf("model"),
+            event = null,
+        )
+        override val event = CodexEvent("turn/completed", buildJsonObject {})
+        val logs = mutableListOf<String>()
+        val values = mutableMapOf<String, Any?>()
+        var stopped = false
+
+        override fun log(message: String) { logs += message }
+        override fun toast(message: String) { logs += "toast:$message" }
+        override suspend fun sleep(milliseconds: Long) = Unit
+        override suspend fun send(text: String, options: Map<String, Any?>) = "turn-2"
+        override suspend fun wait(method: String, timeoutMs: Long) = mapOf("method" to method)
+        override suspend fun newThread(options: Map<String, Any?>) = "thread-2"
+        override suspend fun archive(threadId: String?) = true
+        override suspend fun remove(threadId: String?) = true
+        override suspend fun interrupt() = true
+        override suspend fun list(options: Map<String, Any?>) = listOf(mapOf("id" to "thread-1"))
+        override suspend fun read(threadId: String?) = mapOf("id" to threadId)
+        override suspend fun call(method: String, params: Map<String, Any?>) = mapOf("method" to method)
+        override fun get(key: String) = values[key]
+        override fun set(key: String, value: Any?) { values[key] = value }
+        override fun stop() { stopped = true }
+        override fun isStopped() = stopped
+    }
+
+    @Test
+    fun supportsBranchesLoopsFunctionsAndAwaitedActions() = runBlocking {
+        val host = FakeHost()
+        val result = PluginRuntime().run(
+            """
+            function twice(x) { return x * 2; }
+            var sum = 0;
+            for (var i = 0; i < 4; i += 1) { sum += twice(i); }
+            if (ctx.free > 50) {
+                api.log("free=" + ctx.free);
+                await api.send("hello", { threadId: ctx.threadId });
+            }
+            return sum;
+            """.trimIndent(),
+            host,
+        )
+        assertEquals(12L, result)
+        assertEquals(listOf("free=75"), host.logs)
+    }
+
+    @Test
+    fun checkRejectsUnsupportedSyntaxAndStopGuardsLoops() = runBlocking {
+        val runtime = PluginRuntime()
+        assertTrue(runtime.check("var x = ;").ok.not())
+        val host = FakeHost()
+        val failed = try {
+            runtime.run("while (true) { api.stop(); }", host)
+            false
+        } catch (_: Exception) {
+            true
+        }
+        assertTrue(failed)
+    }
+
+    @Test
+    fun doesNotExposeArbitraryGlobalsOrAllowContextWrites() = runBlocking {
+        val runtime = PluginRuntime()
+        val unknown = runCatching { runtime.run("return eval(\"1\");", FakeHost()) }
+        assertTrue(unknown.isFailure)
+        val write = runCatching { runtime.run("ctx.used = 1;", FakeHost()) }
+        assertTrue(write.isFailure)
+        val nestedWrite = runCatching { runtime.run("ctx.models.push(\"other\");", FakeHost()) }
+        assertTrue(nestedWrite.isFailure)
+    }
+
+    @Test
+    fun exposesJsonAndSharedPluginStorage() = runBlocking {
+        val host = FakeHost()
+        val value = PluginRuntime().run(
+            """
+            api.set("count", 3);
+            return api.json({ count: api.get("count"), ok: true });
+            """.trimIndent(),
+            host,
+        )
+        assertEquals("""{"count":3,"ok":true}""", value)
+    }
+}

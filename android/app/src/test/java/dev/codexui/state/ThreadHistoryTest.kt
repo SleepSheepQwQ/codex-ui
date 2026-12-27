@@ -1,0 +1,91 @@
+package dev.codexui.state
+
+import dev.codexui.domain.CodexAction
+import dev.codexui.domain.CodexEvent
+import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ModelOption
+import dev.codexui.domain.TokenUsage
+import dev.codexui.domain.threadSelection
+import dev.codexui.domain.toPluginContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ThreadHistoryTest {
+    private fun obj(raw: String) = Json.parseToJsonElement(raw).jsonObject
+    private fun ConversationState.note(method: String, raw: String) =
+        CodexReducer.reduce(this, CodexAction.Notification(CodexEvent(method, obj(raw))))
+
+    @Test
+    fun restoresHistoryAndContinuesStreamingInPlace() {
+        val selected = obj("""
+            {"model":"m","reasoningEffort":"high","thread":{
+              "id":"t","environments":[{"cwd":"/work"}],"turns":[
+                {"id":"a","status":"completed","error":null,"items":[
+                  {"id":"u","type":"userMessage","content":[{"type":"text","text":"question"}]},
+                  {"id":"r","type":"reasoning","summary":["summary"]},
+                  {"id":"c","type":"commandExecution","command":"pwd","aggregatedOutput":"/work"},
+                  {"id":"a1","type":"agentMessage","text":"answer"}
+                ]},
+                {"id":"b","status":"inProgress","items":[{"id":"a2","type":"agentMessage","text":"hel"}]}
+              ]}}
+        """).threadSelection("t")
+        val original = ConversationState(threadId = "old", usage = TokenUsage(1024))
+        val state = CodexReducer.reduce(original, selected)
+        assertEquals(listOf("u", "r", "c", "a1", "a2"), state.items.keys.toList())
+        assertEquals("question", state.items.getValue("u").text)
+        assertEquals("summary", state.items.getValue("r").text)
+        assertEquals("/work", state.items.getValue("c").output)
+        assertNull(state.usage)
+        assertTrue(state.busy)
+        assertEquals("b", state.turnId)
+        assertEquals(1, state.turnCount)
+        val live = state.note("item/agentMessage/delta", """{"threadId":"t","itemId":"a2","delta":"lo"}""")
+        val done = live.note("turn/completed", """{"threadId":"t","turn":{"id":"b","error":null}}""")
+        val ctx = done.toPluginContext()
+        assertEquals("hello", ctx.lastAgentText)
+        assertEquals("high", ctx.effort)
+        assertEquals("/work", ctx.cwd)
+        assertEquals(2, ctx.turns)
+        assertFalse(ctx.busy)
+    }
+
+    @Test
+    fun ignoresBackgroundThreadsAndStaleCompletion() {
+        val state = ConversationState().note("turn/started", """{"threadId":"t","turnId":"active"}""")
+        assertEquals("t", state.threadId)
+        assertSame(state, state.note("thread/started", """{"thread":{"id":"other"}}"""))
+        assertSame(state, state.note("turn/completed", """{"threadId":"other"}"""))
+        assertSame(state, state.note("turn/completed", """{"turn":{"id":"previous"}}"""))
+        assertSame(state, state.note("item/agentMessage/delta", """{"threadId":"other","itemId":"x","delta":"x"}"""))
+    }
+
+    @Test
+    fun preservesEarlyDeltaAndAuthoritativeFinalText() {
+        val state = ConversationState()
+            .note("item/agentMessage/delta", """{"itemId":"a","delta":"early"}""")
+            .note("item/started", """{"item":{"type":"agentMessage","text":"","id":"a"}}""")
+        assertEquals("early", state.items.getValue("a").text)
+        val done = state.note("item/completed", """{"item":{"type":"agentMessage","text":"final","id":"a"}}""")
+            .note("item/agentMessage/delta", """{"itemId":"a","delta":"late"}""")
+        assertEquals("final", done.items.getValue("a").text)
+        assertEquals(1, done.items.size)
+    }
+
+    @Test
+    fun defaultsAndPartialUsageAreNotInvented() {
+        val models = listOf(ModelOption("m", isDefault = true, defaultEffort = "high"))
+        val initial = CodexReducer.reduce(ConversationState(), CodexAction.ModelsLoaded(models))
+        assertEquals("high", initial.effort)
+        val missing = initial.note("thread/tokenUsage/updated", """{"tokenUsage":{"modelContextWindow":100,"last":null}}""")
+        assertNull(missing.toPluginContext().free)
+        assertNull(missing.toPluginContext().usedPercent)
+        val full = missing.note("thread/tokenUsage/updated", """{"modelContextWindow":100,"last":{"inputTokens":70}}""")
+        assertEquals(30L, full.toPluginContext().free)
+    }
+}

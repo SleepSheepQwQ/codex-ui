@@ -4,7 +4,8 @@
 
 A web frontend for the Codex app-server, plus a sandboxed script engine that can
 read live numbers from the conversation, branch on them, and act on the
-app-server — no TUI, no accessibility tricks, no native modules.
+app-server — no TUI or accessibility tricks. The Android APK uses native
+Jetpack Compose rendering; the bridge remains a small Node process.
 
 Built for Termux on Android, but runs anywhere Node runs.
 
@@ -110,15 +111,25 @@ should share the bridge rather than spawn their own.
 
 ## Android APK
 
-`android/` is a thin WebView shell (no AndroidX, no bundled server). It renders
-the bridge running in Termux on the same phone:
+`android/` is a native Compose client (no bundled server). It connects over
+OkHttp WebSocket to the bridge running in Termux on the same phone:
 
 1. In Termux: `cd ~/codex-ui && npm start`
-2. Install `codex-ui-android.apk` from the release, open it, keep the default
-   `http://127.0.0.1:8787`, tap connect.
+2. Install `codex-ui-android.apk` from the matching CI build, keep the default
+   `http://127.0.0.1:8787`, and tap connect. The bridge address is remembered
+   in app preferences.
+3. Use the toolbar for history, new threads and model/effort settings. Send
+   text to steer an active turn, or leave the field empty to interrupt it.
+   Approvals and tool questions appear in separate dialogs.
 
-The APK is built by CI (`gradle assembleDebug`); nothing Android-related is
-compiled on the phone.
+The native settings screen also includes the same plugin contract: plugins are
+stored in app preferences, can be edited or run manually, and can subscribe to
+app-server events. The APK uses a Kotlin data-only interpreter (no WebView,
+`eval`, reflection, or arbitrary network/filesystem access). The static preview
+at `http://127.0.0.1:8787/native-preview.html` is only an early layout mockup.
+
+CI runs `gradle testDebugUnitTest assembleDebug` and exercises a fake stdio
+backend with `node --test tests/bridge.test.mjs`. No phone build is required.
 
 ## Test
 
@@ -130,6 +141,8 @@ npm test
   (`eval`, `fetch`, prototype access, host writes) and the loop guard.
 - `tests/ui.smoke.mjs` — 16 headless-DOM cases for the settings page: rendering,
   editing, syntax feedback, persistence, run, enable/disable, delete, reset.
+- `android/app/src/test/.../PluginRuntimeTest.kt` — native plugin branches,
+  loops, functions, async host actions, and stop-guard coverage.
 
 ## Release
 

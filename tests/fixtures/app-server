@@ -1,0 +1,27 @@
+// `node app-server --stdio` in this directory acts as the bridge's test child.
+import { createInterface } from 'node:readline';
+
+let count = 0;
+let ready = false;
+let answer = null;
+const send = msg => console.log(JSON.stringify(msg));
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, result } = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: { count: ++count } });
+  else if (method === 'initialized') ready = true;
+  else if (method === 'ask') {
+    send({ id: 'q1', method: 'item/tool/requestUserInput', params: { threadId: 't' } });
+    send({ id, result: { ready } });
+  } else if (method === 'askNumeric') {
+    send({ id: 2, method: 'item/tool/requestUserInput', params: { threadId: 't' } });
+    send({ id, result: { ready } });
+  } else if (method === 'check') send({ id, result: { ready, answer } });
+  else if (id === 'q1') {
+    answer = result;
+    send({ method: 'serverRequest/resolved', params: { requestId: id, threadId: 't' } });
+  } else if (id === 2) {
+    answer = result;
+    // Deliberately resolve with a string ID to exercise bridge normalization.
+    send({ method: 'serverRequest/resolved', params: { requestId: String(id), threadId: 't' } });
+  }
+}

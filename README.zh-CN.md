@@ -3,7 +3,8 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Русский](README.ru.md)
 
 Codex app-server 的网页前端，外加一个沙箱脚本引擎：脚本能读取对话里的实时数值、
-按条件分支、再对 app-server 执行动作。不需要 TUI，不需要无障碍权限，没有原生模块。
+按条件分支、再对 app-server 执行动作。不需要 TUI 或无障碍权限。Android APK 使用
+Jetpack Compose 原生渲染，桥仍由一个轻量 Node 进程负责。
 
 为 Android 上的 Termux 而写，但任何能跑 Node 的地方都能用。
 
@@ -103,14 +104,22 @@ npm start            # http://127.0.0.1:8787
 
 ## Android APK
 
-`android/` 是一个极薄的 WebView 壳（无 AndroidX、不内置服务端）。它渲染同一部手机
-Termux 里运行的桥：
+`android/` 是原生 Compose 客户端（不内置服务端），通过 OkHttp WebSocket 连接同一部
+手机 Termux 里运行的桥：
 
 1. Termux 里：`cd ~/codex-ui && npm start`
-2. 安装 Release 里的 `codex-ui-android.apk`，打开后保持默认
-   `http://127.0.0.1:8787`，点连接。
+2. 安装对应提交的 CI 产物 `codex-ui-android.apk`，打开后保持默认
+   `http://127.0.0.1:8787`，点连接。桥地址会保存在应用偏好设置中。
+3. 顶栏可恢复历史会话、新建会话或打开设置选择模型和推理强度。回复中发送文本可插话，
+   留空时点停止可中断。命令和文件审批、工具提问会单独弹出。
 
-APK 由 CI 构建（`gradle assembleDebug`），手机上不编译任何 Android 工程。
+APK 设置页也提供同一套插件契约：插件保存在应用偏好设置中，可编辑、手动运行，
+并按 app-server 事件触发。原生侧使用 Kotlin 数据沙箱解释器，不依赖 WebView，
+也没有 `eval`、反射或任意网络/文件系统权限。桥启动后可在
+`http://127.0.0.1:8787/native-preview.html` 查看早期布局静态示意，实际界面以 APK 为准。
+
+CI 执行 `gradle testDebugUnitTest assembleDebug`；桥接回归测试
+`node --test tests/bridge.test.mjs` 使用模拟后端。手机上无需构建或运行集成实验。
 
 ## 测试
 
@@ -122,6 +131,8 @@ npm test
   原型访问、宿主写入）与死循环保护。
 - `tests/ui.smoke.mjs` —— 16 条设置页无头 DOM 用例：渲染、编辑、语法反馈、
   持久化、运行、启用开关、删除、恢复内置。
+- `android/app/src/test/.../PluginRuntimeTest.kt` —— 原生插件的分支、循环、
+  函数、异步动作和停止保护。
 
 ## 发行
 

@@ -6,7 +6,7 @@
     <application
         android:label="Codex UI"
         android:icon="@android:drawable/sym_def_app_icon"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.CodexUi"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
 

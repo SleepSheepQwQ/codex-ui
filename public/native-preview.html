@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex UI Native · Preview</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7f7f7;
+      --panel: #ffffff;
+      --panel-muted: #e4e4e4;
+      --line: #b7b7b7;
+      --line-strong: #6b6b6b;
+      --fg: #1b1b1b;
+      --muted: #606060;
+      --accent: #1b1b1b;
+      --accent-fg: #ffffff;
+      --ok: #2e7d32;
+      font-family: Inter, Roboto, "Noto Sans SC", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+
+    .app {
+      width: min(100%, 760px);
+      min-height: 100vh;
+      margin: 0 auto;
+      display: grid;
+      grid-template-rows: 56px auto auto auto 1fr auto;
+      background: var(--bg);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+    }
+
+    .brand { display: flex; gap: 12px; align-items: center; font-weight: 700; }
+    .status-dot { width: 10px; height: 10px; background: var(--ok); }
+    .icon-button, .flat-button, .outline-button {
+      min-height: 36px;
+      border: 1px solid var(--line-strong);
+      border-radius: 0;
+      background: var(--panel);
+      padding: 7px 12px;
+    }
+    .icon-button { width: 36px; padding: 0; font-size: 20px; }
+    .flat-button { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    .outline-button:hover, .icon-button:hover { background: var(--panel-muted); }
+
+    .connection {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      padding: 12px;
+    }
+    .field {
+      width: 100%;
+      min-height: 44px;
+      border: 1px solid var(--line-strong);
+      border-radius: 0;
+      background: var(--panel);
+      padding: 8px 12px;
+      outline: none;
+    }
+    .field:focus { border-color: var(--accent); }
+    .connection-error {
+      grid-column: 1 / -1;
+      color: #a40000;
+      font-size: 12px;
+    }
+
+    .threads {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      min-height: 152px;
+      padding: 4px 12px;
+    }
+    .thread-list {
+      display: grid;
+      align-content: start;
+      gap: 2px;
+      overflow: auto;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    .thread {
+      display: grid;
+      gap: 3px;
+      width: 100%;
+      min-height: 45px;
+      padding: 7px 10px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      background: var(--panel);
+      text-align: left;
+    }
+    .thread.selected { background: var(--accent); color: var(--accent-fg); }
+    .thread small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .thread.selected small { color: #dedede; }
+
+    .selectors {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 12px 8px;
+      border-bottom: 1px solid var(--line);
+    }
+    .selector {
+      position: relative;
+    }
+    .selector > summary {
+      list-style: none;
+      min-width: 120px;
+      border: 1px solid var(--line-strong);
+      padding: 8px 12px;
+      background: var(--panel);
+      cursor: pointer;
+    }
+    .selector > summary::-webkit-details-marker { display: none; }
+    .selector menu {
+      position: absolute;
+      z-index: 2;
+      top: calc(100% + 2px);
+      left: 0;
+      min-width: 100%;
+      margin: 0;
+      padding: 0;
+      border: 1px solid var(--line-strong);
+      background: var(--panel);
+    }
+    .selector menu button {
+      display: block;
+      width: 100%;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      padding: 8px 12px;
+      background: var(--panel);
+      text-align: left;
+    }
+    .selector menu button:hover { background: var(--panel-muted); }
+    .thread-id {
+      min-width: 0;
+      color: var(--muted);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .usage { padding: 5px 16px 8px; border-bottom: 1px solid var(--line); }
+    .usage-line { color: var(--muted); font-size: 12px; }
+    .meter { height: 5px; margin-top: 5px; background: var(--panel-muted); }
+    .meter > i { display: block; width: 22%; height: 100%; background: var(--accent); }
+
+    .stream {
+      min-height: 280px;
+      padding: 12px;
+      overflow: auto;
+    }
+    .event {
+      margin-bottom: 6px;
+      border: 1px solid var(--line);
+      border-radius: 0;
+      background: var(--panel);
+    }
+    .event header {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .event pre {
+      max-height: 110px;
+      margin: 0;
+      padding: 9px 10px;
+      overflow: auto;
+      color: var(--muted);
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+    }
+
+    .approval {
+      margin: 0 12px 8px;
+      border: 2px solid var(--accent);
+      border-radius: 0;
+      background: var(--panel);
+      padding: 12px;
+    }
+    .approval-title { font-weight: 700; }
+    .approval-detail {
+      margin: 8px 0;
+      color: var(--muted);
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .row { display: flex; gap: 8px; }
+
+    .composer {
+      display: grid;
+      grid-template-columns: 1fr 44px;
+      gap: 8px;
+      padding: 10px;
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+    }
+    textarea { resize: none; min-height: 44px; max-height: 110px; }
+    .send { width: 44px; min-height: 44px; padding: 0; }
+
+    @media (max-width: 520px) {
+      .app { width: 100%; }
+      .selectors { overflow-x: auto; }
+      .thread-id { max-width: 130px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app" aria-label="Codex UI Native preview">
+    <header class="topbar">
+      <div class="brand"><span class="status-dot" aria-label="connected"></span><span>Codex UI Native</span></div>
+      <button class="icon-button" type="button" aria-label="新建会话">+</button>
+    </header>
+
+    <section class="connection">
+      <input class="field" value="http://127.0.0.1:8787" aria-label="桥地址">
+      <button class="flat-button" type="button">连接</button>
+      <div class="connection-error">预览模式：这里展示静态界面，不会连接后端。</div>
+    </section>
+
+    <section class="threads" aria-label="会话列表">
+      <div class="thread-list">
+        <button class="thread selected" type="button">
+          <strong>Native rewrite</strong><small>/data/data/com.termux/files/home/downloads/codex-ui</small>
+        </button>
+        <button class="thread" type="button">
+          <strong>Plugin runtime design</strong><small>~/workspace/codex-ui</small>
+        </button>
+        <button class="thread" type="button">
+          <strong>Architecture notes</strong><small>~/workspace/notes</small>
+        </button>
+      </div>
+      <button class="outline-button" type="button" aria-label="刷新会话">↻</button>
+    </section>
+
+    <section class="selectors">
+      <details class="selector">
+        <summary>gpt-5</summary>
+        <menu><button type="button">gpt-5</button><button type="button">gpt-5-mini</button></menu>
+      </details>
+      <details class="selector">
+        <summary>medium</summary>
+        <menu><button type="button">low</button><button type="button">medium</button><button type="button">high</button></menu>
+      </details>
+      <span class="thread-id">thread 01JEXAMPLE9NATIVE</span>
+    </section>
+
+    <section class="usage" aria-label="Token 用量">
+      <div class="usage-line">回合 4 · 输入 8,420 · 输出 1,240 · 剩余 29,580</div>
+      <div class="meter"><i></i></div>
+    </section>
+
+    <section class="stream" aria-label="事件流">
+      <article class="event">
+        <header>turn/started</header>
+        <pre>{"turn":{"id":"turn_04"},"threadId":"01JEXAMPLE9NATIVE"}</pre>
+      </article>
+      <article class="event">
+        <header>item/reasoning/textDelta</header>
+        <pre>{"itemId":"reasoning_04","delta":"正在检查原生事件模型和 reducer…"}</pre>
+      </article>
+      <article class="event">
+        <header>item/agentMessage/delta</header>
+        <pre>{"itemId":"message_04","delta":"基础层已经接入 WebSocket 和状态流。"}</pre>
+      </article>
+    </section>
+
+    <section class="approval">
+      <div class="approval-title">需要确认：item/command/requestApproval</div>
+      <div class="approval-detail">{"command":"gradle testDebugUnitTest assembleDebug --no-daemon"}</div>
+      <div class="row">
+        <button class="flat-button" type="button">允许</button>
+        <button class="outline-button" type="button">拒绝</button>
+      </div>
+    </section>
+
+    <form class="composer">
+      <textarea class="field" rows="1" placeholder="输入消息"></textarea>
+      <button class="flat-button send" type="button" aria-label="发送">➤</button>
+    </form>
+  </main>
+</body>
+</html>

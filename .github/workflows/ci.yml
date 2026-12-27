@@ -30,6 +30,8 @@ jobs:
         run: node tests/engine.test.mjs
       - name: Settings UI smoke test (headless DOM)
         run: node tests/ui.smoke.mjs
+      - name: Shared bridge and reconnect test (fake stdio backend)
+        run: node --test tests/bridge.test.mjs
       - name: Package release zip
         run: |
           mkdir -p dist/codex-ui
@@ -47,7 +49,7 @@ jobs:
           if-no-files-found: error
 
   apk:
-    name: android-webview-apk
+    name: android-native-apk
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -61,7 +63,7 @@ jobs:
           gradle-version: '8.9'
       - name: Assemble debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
       - name: Rename artifact
         run: |
           mkdir -p dist
