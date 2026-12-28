@@ -8,6 +8,7 @@ import kotlinx.serialization.json.longOrNull
 enum class ConnectionStatus {
     DISCONNECTED,
     CONNECTING,
+    INITIALIZING,
     CONNECTED,
     ERROR,
 }
@@ -91,10 +92,9 @@ data class TokenUsage(
 }
 
 data class ConversationState(
-    val endpoint: String = "http://127.0.0.1:8787",
+    val endpoint: String = "ws://127.0.0.1:8787",
     val connection: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMessage: String? = null,
-    val bridgePid: Long? = null,
     val cwd: String? = null,
     val threadId: String? = null,
     val turnId: String? = null,
@@ -121,12 +121,7 @@ sealed interface CodexAction {
         val message: String? = null,
     ) : CodexAction
 
-    data class BridgeStarted(
-        val pid: Long?,
-        val cwd: String?,
-    ) : CodexAction
-
-    data class BridgeExited(
+    data class ConnectionLost(
         val message: String,
     ) : CodexAction
 

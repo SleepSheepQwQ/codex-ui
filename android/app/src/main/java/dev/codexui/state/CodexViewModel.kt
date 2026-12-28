@@ -23,11 +23,13 @@ import dev.codexui.plugin.PluginHost
 import dev.codexui.plugin.PluginRuntime
 import dev.codexui.plugin.PluginStore
 import dev.codexui.plugin.SharedPreferencesPluginStore
-import dev.codexui.transport.BridgeMessage
+import dev.codexui.transport.CodexMessage
 import dev.codexui.transport.CodexWebSocketClient
+import dev.codexui.transport.RpcException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -101,20 +103,26 @@ class CodexViewModel(
         }
     }
 
-    fun connect(endpoint: String = state.value.endpoint) {
-        val normalized = endpoint.trim().ifEmpty { "http://127.0.0.1:8787" }
-        preferences.edit().putString(ENDPOINT_KEY, normalized).apply()
+    fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) {
+        if (state.value.connection !in setOf(ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR)) return
         backend.cancelChildren()
-        _state.value = ConversationState(endpoint = normalized, connection = ConnectionStatus.CONNECTING)
         try {
-            client.connect(normalized)
+            val normalized = client.connect(endpoint, bearerToken)
+            _state.value = ConversationState(endpoint = normalized, connection = ConnectionStatus.CONNECTING)
             handshake = session.launch {
                 delay(15_000)
-                reduce(CodexAction.BridgeExited("等待桥启动超时"))
+                client.disconnect()
+                reduce(CodexAction.ConnectionLost("连接超时，请检查 Termux 中的 app-server 和端口"))
             }
         } catch (e: IllegalArgumentException) {
-            reduce(CodexAction.BridgeExited("桥地址无效：${e.message}"))
+            reduce(CodexAction.ConnectionLost(e.message ?: "地址或令牌格式无效"))
         }
+    }
+
+    fun disconnect() {
+        backend.cancelChildren()
+        client.disconnect()
+        _state.value = ConversationState(endpoint = state.value.endpoint)
     }
 
     private fun submit(action: suspend () -> Unit) {
@@ -170,8 +178,7 @@ class CodexViewModel(
                 }
             }
             val result = client.call(if (steer) "turn/steer" else "turn/start", params)
-            val turn = (result as? JsonObject)?.get("turn") as? JsonObject
-            turn?.string("id")?.let { reduce(CodexAction.TurnSelected(it)) }
+            (result as? JsonObject)?.responseTurnId()?.let { reduce(CodexAction.TurnSelected(it)) }
             onSent()
         }
     }
@@ -268,24 +275,31 @@ class CodexViewModel(
     }
 
     private suspend fun initialize() {
-        try {
-            client.call(
-                "initialize",
-                buildJsonObject {
-                    put("clientInfo", buildJsonObject {
-                        put("name", "codex-ui-native")
-                        put("version", "0.2.0")
-                    })
-                    put("capabilities", buildJsonObject {})
-                },
-                timeoutMs = 15_000,
-            )
-        } catch (e: Exception) {
-            // Older bridges forward initialize on every WebSocket connection.
-            if (!e.message.orEmpty().contains("already initialized", ignoreCase = true)) throw e
-        }
+        client.call(
+            "initialize",
+            buildJsonObject {
+                put("clientInfo", buildJsonObject {
+                    put("name", "codex-ui-native")
+                    put("version", "0.2.0")
+                })
+                put("capabilities", buildJsonObject {})
+            },
+            timeoutMs = 15_000,
+        )
+        preferences.edit().putString(ENDPOINT_KEY, state.value.endpoint).apply()
         reduce(CodexAction.SocketStateChanged(ConnectionStatus.CONNECTED))
         refreshThreads()
+        session.launch {
+            try {
+                refreshModels()
+            } catch (e: Exception) {
+                ensureActive()
+                reduce(CodexAction.Error("读取模型失败：${e.message}"))
+            }
+        }
+    }
+
+    private suspend fun refreshModels() {
         val modelsPayload = client.call("model/list", timeoutMs = 15_000)
         val models = when (modelsPayload) {
             is JsonArray -> modelsPayload
@@ -359,67 +373,46 @@ class CodexViewModel(
         return selection.threadId
     }
 
-    private fun onMessage(message: BridgeMessage) {
+    private fun onMessage(message: CodexMessage) {
         when (message) {
-            is BridgeMessage.Note -> {
+            is CodexMessage.Notification -> {
                 val event = CodexEvent(message.method, message.params)
                 reduce(CodexAction.Notification(event))
                 pluginEvents.tryEmit(event)
                 firePlugins(event)
             }
 
-            is BridgeMessage.Request -> reduce(
+            is CodexMessage.Request -> reduce(
                 CodexAction.RequestReceived(
                     ServerRequest(message.id, message.method, message.params),
                 ),
             )
 
-            is BridgeMessage.Bridge -> when (message.state) {
-                "pending" -> {
-                    if (state.value.connection != ConnectionStatus.CONNECTED) {
-                        reduce(CodexAction.SocketStateChanged(ConnectionStatus.CONNECTING))
-                    }
-                }
-                "started" -> {
-                    if (message.pid != null && message.pid == state.value.bridgePid) return
-                    handshake?.cancel()
-                    if (state.value.connection != ConnectionStatus.CONNECTING) {
-                        backend.cancelChildren()
-                        _state.value = ConversationState(endpoint = state.value.endpoint)
-                    }
-                    reduce(CodexAction.BridgeStarted(message.pid, message.cwd))
-                    handshake = session.launch {
-                        try {
-                            initialize()
-                        } catch (e: Exception) {
-                            ensureActive()
-                            if (state.value.connection == ConnectionStatus.CONNECTED) {
-                                reduce(CodexAction.Error("读取模型失败：${e.message}"))
-                            } else {
-                                reduce(CodexAction.BridgeExited("初始化失败：${e.message}"))
-                            }
+            is CodexMessage.Opened -> {
+                handshake?.cancel()
+                reduce(CodexAction.SocketStateChanged(ConnectionStatus.INITIALIZING))
+                handshake = session.launch {
+                    try {
+                        initialize()
+                    } catch (e: Exception) {
+                        ensureActive()
+                        client.disconnect()
+                        val message = when (e) {
+                            is TimeoutCancellationException -> "初始化超时，请确认端口运行的是 codex app-server"
+                            is RpcException -> "初始化被拒绝，请核对 CLI 版本和客户端配置"
+                            else -> e.message ?: "初始化失败，请检查协议版本"
                         }
+                        reduce(CodexAction.ConnectionLost(message))
                     }
                 }
-                "exited" -> {
-                    backend.cancelChildren()
-                    reduce(CodexAction.BridgeExited(
-                        "Codex 后端已退出${message.code?.let { "（$it）" }.orEmpty()}",
-                    ))
-                }
             }
 
-            is BridgeMessage.Closed -> {
+            is CodexMessage.Closed -> {
                 backend.cancelChildren()
-                reduce(CodexAction.BridgeExited(message.reason))
+                reduce(CodexAction.ConnectionLost(message.reason))
             }
-            is BridgeMessage.Error -> {
-                if (message.id == null) {
-                    reduce(CodexAction.Error(message.message))
-                }
-            }
-
-            is BridgeMessage.Result -> Unit
+            is CodexMessage.ProtocolError -> reduce(CodexAction.Error(message.reason))
+            is CodexMessage.Result -> Unit
         }
     }
 
@@ -612,7 +605,7 @@ class CodexViewModel(
         }
         val method = if (steer) "turn/steer" else "turn/start"
         val result = client.call(method, params) as? JsonObject
-        val turnId = (result?.get("turn") as? JsonObject)?.string("id")
+        val turnId = result?.responseTurnId()
         turnId?.let { reduce(CodexAction.TurnSelected(it)) }
         return turnId
     }
@@ -712,4 +705,7 @@ class CodexViewModel(
                 ?: (obj["recencyAt"] as? JsonPrimitive)?.longOrNull,
         )
     }
+
+    private fun JsonObject.responseTurnId(): String? =
+        string("turnId") ?: (this["turn"] as? JsonObject)?.string("id")
 }

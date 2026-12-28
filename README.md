@@ -4,8 +4,8 @@
 
 A web frontend for the Codex app-server, plus a sandboxed script engine that can
 read live numbers from the conversation, branch on them, and act on the
-app-server — no TUI or accessibility tricks. The Android APK uses native
-Jetpack Compose rendering; the bridge remains a small Node process.
+app-server — no TUI or accessibility tricks. The web client uses a Node bridge.
+A direct connection for the native Compose client is in development.
 
 Built for Termux on Android, but runs anywhere Node runs.
 
@@ -111,16 +111,31 @@ should share the bridge rather than spawn their own.
 
 ## Android APK
 
-`android/` is a native Compose client (no bundled server). It connects over
-OkHttp WebSocket to the bridge running in Termux on the same phone:
+**Check your build first.** The APK built from `109d9c5` still needs the web
+bridge: run `npm start` as above and use `http://127.0.0.1:8787`. Changing
+the address alone cannot enable direct connections in that APK.
 
-1. In Termux: `cd ~/codex-ui && npm start`
+These steps are for the **direct development build** in `android/` (target
+CLI `0.178.0`, pending CI and device validation). It uses OkHttp WebSocket
+to reach Termux on the same phone without `server.mjs`:
+
+1. In Termux, start the server explicitly:
+   `codex app-server --listen ws://127.0.0.1:8787`
 2. Install `codex-ui-android.apk` from the matching CI build, keep the default
-   `http://127.0.0.1:8787`, and tap connect. The bridge address is remembered
-   in app preferences.
+   `ws://127.0.0.1:8787`, and tap connect. Confirm migration of old HTTP or
+   `/ws` addresses first. Only a successful handshake saves the address.
+   If capability-token auth is enabled, enter the token in the connection field;
+   it is sent only as an `Authorization: Bearer` handshake header and is not
+   persisted.
 3. Use the toolbar for history, new threads and model/effort settings. Send
    text to steer an active turn, or leave the field empty to interrupt it.
    Approvals and tool questions appear in separate dialogs.
+
+The unauthenticated command is for testing; other local apps can reach loopback.
+For regular use, append `--ws-auth capability-token --ws-token-file /absolute/path/to/token`
+and enter the file's token in the APK, never in the URL. Authentication failures
+do not trigger anonymous retries. Disconnect in Settings. Use different ports
+when running the web bridge and direct client together; there is no fallback.
 
 The native settings screen also includes the same plugin contract: plugins are
 stored in app preferences, can be edited or run manually, and can subscribe to

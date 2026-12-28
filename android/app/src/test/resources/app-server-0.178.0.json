@@ -1,0 +1,39 @@
+{
+  "source": "constructed from 0.178.0 schemas, not captured traffic",
+  "initialize": {
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "clientInfo": {"name": "codex-ui-native", "version": "0.2.0"},
+      "capabilities": {}
+    }
+  },
+  "success": {
+    "id": 1,
+    "result": {
+      "userAgent": "codex-ui-native/0.2.0",
+      "codexHome": "/example/.codex",
+      "platformFamily": "unix",
+      "platformOs": "linux"
+    }
+  },
+  "initialized": {"method": "initialized"},
+  "list": {"id": 2, "method": "thread/list", "params": {"limit": 1}},
+  "listed": {"id": 2, "result": {"data": [], "nextCursor": null}},
+  "error": {
+    "id": 1,
+    "error": {"code": -32600, "message": "Invalid request", "data": {"field": "clientInfo"}}
+  },
+  "delta": {
+    "method": "item/agentMessage/delta",
+    "params": {"threadId": "t", "turnId": "r", "itemId": "i", "delta": "hello"}
+  },
+  "approval": {
+    "id": 0,
+    "method": "item/commandExecution/requestApproval",
+    "params": {
+      "threadId": "t", "turnId": "r", "itemId": "c", "startedAtMs": 1234,
+      "command": "pwd", "cwd": "/example"
+    }
+  }
+}

@@ -51,6 +51,6 @@ class UserInputTest {
         val note = CodexEvent("serverRequest/resolved", obj("""{"requestId":"1","threadId":"t"}"""))
         val result = CodexReducer.reduce(both, CodexAction.Notification(note))
         assertEquals(listOf(numeric), result.requests)
-        assertTrue(CodexReducer.reduce(result, CodexAction.BridgeExited("exit")).requests.isEmpty())
+        assertTrue(CodexReducer.reduce(result, CodexAction.ConnectionLost("exit")).requests.isEmpty())
     }
 }

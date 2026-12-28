@@ -3,8 +3,8 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [Русский](README.ru.md)
 
 Codex app-server 的网页前端，外加一个沙箱脚本引擎：脚本能读取对话里的实时数值、
-按条件分支、再对 app-server 执行动作。不需要 TUI 或无障碍权限。Android APK 使用
-Jetpack Compose 原生渲染，桥仍由一个轻量 Node 进程负责。
+按条件分支、再对 app-server 执行动作。不需要 TUI 或无障碍权限。网页端使用
+Node 桥，原生 Compose 客户端的直连版正在开发中。
 
 为 Android 上的 Termux 而写，但任何能跑 Node 的地方都能用。
 
@@ -104,18 +104,28 @@ npm start            # http://127.0.0.1:8787
 
 ## Android APK
 
-`android/` 是原生 Compose 客户端（不内置服务端），通过 OkHttp WebSocket 连接同一部
-手机 Termux 里运行的桥：
+**先核对版本。** `109d9c5` 的桥接版 APK 仍须按上面的网页端步骤启动 `npm start`，
+使用 `http://127.0.0.1:8787`。仅更换地址不能让旧 APK 直连。
 
-1. Termux 里：`cd ~/codex-ui && npm start`
+以下适用于 `android/` 的**直连开发版**（目标 CLI `0.178.0`，待 CI 和设备验收）。
+它通过 OkHttp WebSocket 连接同机 Termux，无需 `server.mjs`：
+
+1. Termux 里明确启动后端：`codex app-server --listen ws://127.0.0.1:8787`
 2. 安装对应提交的 CI 产物 `codex-ui-android.apk`，打开后保持默认
-   `http://127.0.0.1:8787`，点连接。桥地址会保存在应用偏好设置中。
+   `ws://127.0.0.1:8787`，点连接。旧 HTTP 或 `/ws` 地址须先确认迁移；握手成功才保存地址。
+   如果启用了 capability-token 鉴权，在连接栏输入令牌；它只通过
+   `Authorization: Bearer` 握手头发送，不会持久化。
 3. 顶栏可恢复历史会话、新建会话或打开设置选择模型和推理强度。回复中发送文本可插话，
    留空时点停止可中断。命令和文件审批、工具提问会单独弹出。
 
+上述无鉴权命令仅供联调；其他本机应用也可能访问回环端口。日常使用可在启动命令后添加
+`--ws-auth capability-token --ws-token-file /absolute/path/to/token`，在 APK 单独输入
+该文件中的令牌，不要放进 URL。鉴权失败不匿名重试；可在设置页断开连接。
+网页端与直连版同时运行时应使用不同端口。直连版不会自动回退到旧桥。
+
 APK 设置页也提供同一套插件契约：插件保存在应用偏好设置中，可编辑、手动运行，
 并按 app-server 事件触发。原生侧使用 Kotlin 数据沙箱解释器，不依赖 WebView，
-也没有 `eval`、反射或任意网络/文件系统权限。桥启动后可在
+也没有 `eval`、反射或任意网络/文件系统权限。网页桥启动后可在
 `http://127.0.0.1:8787/native-preview.html` 查看早期布局静态示意，实际界面以 APK 为准。
 
 CI 执行 `gradle testDebugUnitTest assembleDebug`；桥接回归测试

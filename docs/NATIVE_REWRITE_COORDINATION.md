@@ -1,34 +1,47 @@
-# Codex UI 原生 Android 应用：功能规格与开发任务
+# Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的唯一产品规格和任务状态文件。新的开发会话先阅读本文件，再继续工作。
+> 本文件是原生 APK 的产品规格和任务状态依据。**当前推进：D1 隔离 CI 探针和 D2–D3 直连实现已写入工作区，待同一提交的 CI 验收。** 当前已构建的 `109d9c5` 是桥接版，不能只换地址就直连。下文描述的是下一版目标。
 
-## 产品边界
+## 目标与启动方式
 
-目标是把 `codex-ui` 改造成原生 Android 应用，但应用只负责提供稳定的聊天界面和通用插件能力：
+在同一部手机上，Termux 运行 Codex，APK 负责原生聊天、审批、设置和通用插件。用户不用为 APK 启动 `server.mjs`、执行 `npm start` 或安装额外的桥接服务。
 
 ```text
-原生 Android UI
-        ↓ WebSocket / JSON-RPC
-现有 server.mjs
-        ↓ stdio JSON-RPC
-codex app-server
+Android APK（Compose + OkHttp）
+        ↕ WebSocket / 双向 JSON-RPC
+Termux（codex app-server → 会话、模型、工作目录、工具执行）
 ```
 
-第一阶段继续使用现有 `server.mjs`，不把 Codex 进程直接打进 APK。
+直连版的首次使用流程：
 
-应用**不应该硬编码**以下工作流：
+1. 在 Termux 配好 Codex，进入目标工作目录。确认端口未被旧桥占用，启动后端：
 
-- 每个代理必须运行多少轮
-- 什么时候创建新会话
-- 助手和子代理如何分组
-- 什么时候归档或切换会话
-- 如何处理某个具体渠道的轮次限制
+   ```sh
+   codex app-server --listen ws://127.0.0.1:8787
+   ```
 
-这些都应由用户编写的插件脚本通过条件判断和动作 API 自由控制。
+2. 在 APK 中确认同一地址，点击「连接」。握手成功后加载模型和会话，不自动新建回合。
+3. 只要后端仍在运行，重开 APK 即可重连。后端退出时提示如何重新启动；直连不等于 APK 能自动拉起 Termux，也不等于接管已运行的 TUI。
 
-## 插件能力是核心需求
+上面的命令用于本机无鉴权联调。日常使用推荐开启 WebSocket 鉴权（见 D3）；回环地址不等于只有本 APK 能访问。首版只面向同机回环，不开放公网监听。Codex 登录、配置、文件和命令执行仍由 Termux 管理，APK 不复制 Codex 账号凭据，不内置 Codex 进程。
 
-插件系统必须能读取实时上下文，并调用受控动作。用户可以据此自己实现自动交接、轮数统计、错误处理、会话轮换、Token 预警或任意其他逻辑。
+`server.mjs` 和 `public/` 保留给网页端，继续单独测试。两端同时运行时使用不同端口；不承诺两个独立后端共享实时回合。APK 不自动回退到旧桥。**一键启动 Termux 是后续可选功能**，需另行确认用户授权和生命周期方案，不阻塞直连版。
+
+## 直连协议与迁移边界
+
+以 [Codex App Server 官方协议](https://developers.openai.com/codex/app-server/) 和目标版本生成的 schema 为准。WebSocket 传输仍属实验性；本机 `codex-cli 0.178.0` 的 `--help` 确认存在监听和鉴权参数，不代表 APK 已联通。升级 CLI 时重跑 D1。
+
+| 旧桥提供的行为 | 直连版要做的事 |
+|---|---|
+| HTTP 地址自动拼 `/ws` | 默认使用 `ws://127.0.0.1:8787`，不拼路径。识别旧偏好设置，提示迁移并让用户确认；不静默覆盖自定义地址。 |
+| `type: bridge`、`state: started`、PID、共享初始化 | 每条新连接建立后只发一次 `initialize`，收到成功响应再发无 ID 的 `initialized`，之后才允许业务请求。握手失败不能显示已连接。 |
+| `type: call/result/note/request/respond` | 每个文本帧一条原生消息，省略 `jsonrpc` 字段。以 `method` 和 `id` 是否存在区分请求、通知及响应，保留 `result` 或 `error` 的结构。 |
+| 桥中转回复与超时 | 客户端待响应表与服务端审批队列分开。原样回复请求 ID，区分数字 `1`、字符串 `"1"`，接受 `0`。超时、取消或断线清理等待项。 |
+| 最近事件及未决请求回放 | 不假定可回放。用会话恢复和历史查询重建画面；待审批仅依据新连接上的有效请求显示，不伪造、重放或自动批准。 |
+
+## 插件契约（直连后继续保留）
+
+插件必须能读取实时上下文，并调用受控动作。轮数上限、会话轮换、交接、归档时机、代理分组和渠道错误策略均由用户脚本决定，不写死在 APK。
 
 ### 可读取的上下文
 
@@ -55,7 +68,7 @@ ctx.models
 ctx.event
 ```
 
-所有上下文都必须来自真实 app-server 状态，不得由 UI 猜测。
+上下文来自服务端状态与已确认的会话选择，缺失值保持未知。`ctx.event` 固定为本次触发源，其余字段在 `await` 后读取最新状态。恢复历史不能冒充实时事件，分页未读完时不能把已加载页的轮数当成会话总数。
 
 ### 可调用的动作
 
@@ -111,99 +124,75 @@ error
 - 禁止未声明的异步调用
 - 一个插件失败不能破坏事件流
 - `api.send` 等真实动作必须明确记录日志
+- 插件与 UI 共用同一已初始化的客户端，但插件只能通过受控宿主调用。方法和参数都要检查，禁止通过嵌套参数改写权限、审批或配置。不得向脚本暴露连接令牌或原始套接字。
+- `api.wait` 按连接、会话及目标回合匹配，覆盖快速完成先于等待注册的情况。断线时取消等待和未完成的插件任务，不在新连接上自动续跑有副作用的动作。
 
-## 推荐实现结构
+## 直连版任务总表
 
-```text
-android/app/src/main/java/dev/codexui/
-  transport/
-    CodexWebSocketClient.kt
-    JsonRpc.kt
-  domain/
-    CodexEvent.kt
-    ConversationState.kt
-    PluginContext.kt
-  state/
-    CodexReducer.kt
-    CodexViewModel.kt
-  plugin/
-    PluginDefinition.kt
-    PluginRuntime.kt
-    PluginStore.kt
-  ui/
-    conversation/
-    composer/
-    approval/
-    settings/
-    plugin/
-```
+`[ ]` 未开始 · `[~]` 进行中 · `[x]` 通过验收 · `[!]` 受阻。D 系列是当前排期，N 系列仅记录旧版基线。
 
-推荐技术：
-
-- Kotlin
-- Jetpack Compose + Material 3
-- OkHttp WebSocket
-- `kotlinx.serialization`
-- `StateFlow` + reducer
-- 对话列表使用稳定 item ID；优先评估 `LazyColumn`
-
-## 任务总表
-
-状态值：
-
-- `[ ]` 未开始
-- `[~]` 进行中
-- `[x]` 已完成并通过验收
-- `[!]` 被阻塞
-
-| ID | 模块 | 依赖 | 状态 | 交付物 |
+| ID | 任务 | 依赖 | 状态 | 交付与验收 |
 |---|---|---|---|---|
-| N0 | 原生架构和库选型 | 无 | [x] | 架构说明 |
-| N1 | Android 原生 Compose 工程壳 | N0 | [~] | 原生入口、主题、构建 |
-| N2 | WebSocket + JSON-RPC 客户端 | N0 | [~] | `transport/*` |
-| N3 | 事件模型与状态 Reducer | N2 | [~] | `domain/*`、`state/*` |
-| N4 | 高性能会话列表 | N1、N3 | [~] | `ui/conversation/*` |
-| N5 | 输入框和回合控制 | N2、N3 | [~] | `ui/composer/*` |
-| N6 | 审批和用户输入 | N2、N3 | [~] | `ui/approval/*` |
-| N7 | 模型、设置、Token 用量 | N2、N3 | [~] | `ui/settings/*` |
-| N8 | 原生插件系统 | N2、N3、N7 | [~] | `plugin/*`、编辑器、存储、事件触发 |
-| N9 | 插件与会话测试 | N1–N8 | [~] | 会话、请求和插件 JVM 单测已写；仪器与性能测试待补 |
-| N10 | CI、APK 发布、文档 | N1–N9 | [~] | 已更新 CI 与三语 README，APK 待构建验收 |
+| D1 | 核对目标 CLI 与协议 | 无 | [!] | 已核对 `0.178.0` 的公开 schema，新增 `app-server-contract`。本机不运行真实服务；等待隔离 CI 生成 schema、完成回环握手并核对脱敏产物。 |
+| D2 | Kotlin 原生传输 | D1 | [~] | 严格校验初始化响应，按连接隔离请求；新增同号双向请求、逆序返回、拒绝、畸形帧、超时、取消和断线等回归。待 CI 编译并运行 JVM 测试。 |
+| D3 | 连接、鉴权与地址迁移 | D2 | [~] | 限回环地址，显式迁移，握手成功才保存地址；令牌只走握手头，不跟随重定向；显示初始化状态并可取消或断开。待 CI 验证无令牌、有令牌、401/403 和旧桥场景。 |
+| D4 | 会话、模型与流式聊天 | D3 | [ ] | 复用 Compose、StateFlow 和 reducer，验证会话切换、历史分页、发送、插话、中断、推理、工具、模型和用量。 |
+| D5 | 审批与工具提问 | D3 | [ ] | 命令、文件审批可允许或拒绝；多题表单按原 ID 回复，已处理请求消失；未知请求安全拒绝。 |
+| D6 | 自动重连与状态恢复 | D4、D5 | [ ] | 模拟断网、前后台切换及后端重启，恢复原会话，不重复发送、不误应答、不混入旧连接消息。 |
+| D7 | 插件迁移与沙箱 | D6 | [ ] | 保留脚本和编辑器，验证上下文、触发器、等待、动作白名单和停止保护；后台事件与历史同步不误触发。 |
+| D8 | CI、设备验收与交付 | D1–D7 | [ ] | 同一提交通过直连测试、JVM 单测和 APK 构建；完成设备验收、更新三语 README，记录产物和已知限制。 |
 
-## 任务验收重点
+### 第一项可交付结果：D1
 
-### N1–N7：基础应用
+在隔离的 CI 环境记录 `codex --version`、`codex app-server --help` 和 `codex app-server generate-json-schema --out ./schemas` 的结果。启动仅监听回环的实际 `app-server`，由测试客户端执行握手及 `thread/list`，验证响应可解析后关闭进程。无需启动旧桥，不使用个人会话、账号凭据或真实模型请求。当前用户明确禁止向模型发送真实请求和打开新对话，因此本地不执行这一项；保留 `[!]`，待隔离 CI 环境补齐证据，不静默换成最新版。
 
-- APK 不依赖 WebView
-- 可以连接 `http://127.0.0.1:8787`
-- 能显示流式回复、reasoning、工具调用和审批
-- 能发送、插话、中断和新建会话
-- 能选择模型和推理强度
+将握手、错误、流式增量和服务端请求整理成可复用的测试样例；实测帧与按 schema 构造的样例分开标注。**D1 只验证服务端契约；D2–D3 才验证 APK 客户端。**
 
-### N8：插件系统
+CI 的 `app-server-contract` 在安装依赖后以普通用户运行一次性 Docker 容器，`--network none` 仅保留回环。不挂载宿主的账号目录、项目或凭据，只读挂载探针和构造样例。请求只允许 `initialize`、`initialized`、`thread/list`，会话列表必须为空。检查同名产物 `contract.json` 的 `version`、`help`、`validatedSchemas`、`observedRedacted` 和 `constructed`；后两者分别为脱敏实测帧和构造样例。不得把后者当作模型或审批的实测结果。
 
-- 可编辑和保存插件代码
-- 可手动运行插件
-- 可按 app-server 事件触发插件
-- 可读取上面的 `ctx.*`
-- 可调用上面的 `api.*`
-- 插件可以实现条件分支、循环、函数和异步动作
-- 插件可以自行决定何时 `api.newThread()`
-- 插件可以自行实现轮数限制、会话交接和错误策略
-- 插件沙箱和白名单测试通过
+## 直连版验收场景
 
-下面的逻辑应该由插件实现，而不是写死在 APK：
+### D2–D3：能建立可信连接
+
+- 无 `server.mjs` 时，APK 能从「未连接 → 连接中 → 初始化中 → 就绪」进入可用状态。主动断开后停止重试。旧桥占用端口、后端未启动、鉴权失败、协议不兼容和超时分别给出可操作的提示。
+- 鉴权模式先支持 `--ws-auth capability-token --ws-token-file <绝对路径>`。令牌在 WebSocket 握手时通过 `Authorization: Bearer …` 提交，与 Codex 账号登录分离。默认不保存令牌；不得放进 URL、普通偏好设置、日志、插件或 CI 产物。鉴权失败不降级为匿名重试。
+- 自动化覆盖：一次连接只初始化一次、响应乱序、同号双向请求、服务器拒绝、格式异常、迟到的响应，以及握手完成前点击发送。
+
+### D4–D6：聊天、审批和恢复
+
+- 使用 `thread/list`、`thread/start`、`thread/resume` 管理会话。按目标版本的分页接口补齐历史；只读预览与恢复实时订阅分开。工作目录来自后端或用户明确选择，不沿用桥进程的 PID 或猜测路径。
+- `model/list` 驱动模型及推理强度。用 `turn/start` 发送、`turn/steer` 插话、`turn/interrupt` 中断，验证成功、失败及中断三种终态。`LazyColumn` 使用稳定 ID；增量与终态合并，保留推理、工具输出及真实 Token 用量。
+- 审批展示来源会话和具体动作，敏感答案不写入日志或持久化状态。回复后防止重复提交，处理 `serverRequest/resolved`，并测试在另一客户端解决请求的情况。
+- 意外断线采用有上限、带随机抖动的退避重连；每次重新握手。隔离旧连接回调，按后端地址保存最近会话 ID。仅对原会话尝试 `thread/resume`，恢复失败保留草稿并允许手动选择，不自动新建。
+- 历史同步期间按会话、回合和条目 ID 合并实时事件；不假定断线期间所有增量都可找回。发送结果不确定时先同步并提示用户核对，不自动重发消息、审批、归档或删除。
+
+### D7：插件可用且不误触发
+
+验证脚本保存、重开、手动运行、事件触发、分支、循环、函数、异步动作和停止。用模拟服务端覆盖白名单允许与拒绝、并发会话、快速完成、断线取消和重复通知。下例只作为交接测试脚本，默认关闭。测试要求 `api.wait` 返回所等回合的事件，`ctx.lastAgentText` 在新回合开始时清空，不得把旧回复当总结。任一步失败、中断或缺少总结时不得归档原会话。
 
 ```js
-if (ctx.turns >= 90 || ctx.free < 30000) {
+if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.free < 30000))) {
   var old = ctx.threadId;
-  await api.send("总结当前进度，供下一个会话接手");
-  await api.wait("turn/completed", 180000);
+  var turn = await api.send("总结当前进度，供下一个会话接手");
+  var done = await api.wait("turn/completed", 180000);
+  if (ctx.threadId != old || done.params.turn.id != turn || done.params.turn.status != "completed") return null;
+  var summary = ctx.lastAgentText;
+  if (!summary) return null;
   var next = await api.newThread({});
+  if (!next || next == old) return null;
+  var handoff = await api.send("接手上一会话：\n" + summary, { threadId: next });
+  var ack = await api.wait("turn/completed", 90000);
+  if (ctx.threadId != next || ack.params.turn.id != handoff || ack.params.turn.status != "completed") return null;
   await api.archive(old);
-  await api.send("接手上一会话的总结", { threadId: next });
 }
 ```
+
+### D8：交付条件
+
+1. 每个任务随代码提交回归测试。GitHub Actions 在 `android/` 运行 `gradle testDebugUnitTest assembleDebug --no-daemon`，另跑真实 CLI 握手和模拟 WebSocket 服务端测试。网页端保留 `test-and-package`，不作为 APK 直连证明。
+2. 在 CI 模拟器运行 `gradle connectedDebugAndroidTest`，覆盖连接、长列表持续增量、回合控制、表单、模型和插件；记录测试规模、耗时及丢失或重复条目数。模拟器内的回环服务须运行在设备侧，或显式转发到测试服务。
+3. 对同一提交的 APK 单独记录同机 Termux 验收：不开 Node 桥，完成连接、消息往返、断线恢复。涉及真实模型或真实动作须先取得用户授权；未验证的项目保留 `[~]`，不以构建成功替代。
+4. 三语 README 分开说明新 APK、旧桥接版和网页端启动方法、端口冲突、鉴权与版本限制。记录提交、CI 链接、APK 文件名和校验值；合并、打标签与发布另行授权。
 
 ## 开发协作规则
 
@@ -212,7 +201,7 @@ if (ctx.turns >= 90 || ctx.free < 30000) {
 
 每个完成任务的模型只需要：
 
-1. 把本文件任务总表中的状态改为 `[x]`。
+1. 只把有对应验收证据的 D 系列任务改为 `[x]`，不改写历史基线。
 2. 在“变更日志”追加一行。
 3. 记录测试命令和结果。
 4. 如果任务未完成，保留 `[~]` 或 `[!]`，并写明下一步。
@@ -224,29 +213,44 @@ if (ctx.turns >= 90 || ctx.free < 30000) {
 如果总控会话被替换，新的会话只需：
 
 1. 阅读本文件。
-2. 查看任务总表。
-3. 查看 Git 状态和最近提交。
-4. 继续第一个未完成或被阻塞的任务。
+2. 查看直连版任务总表，首次从 D1 开始。
+3. 查看 `git status --short --branch` 和 `git log -3 --oneline`，确认包含原生客户端基线。
+4. 继续依赖已满足的首个未完成任务；阻塞时写明原因和解除条件。
 
 不需要恢复旧聊天记录，也不需要维持旧会话在线。
 
-## 当前状态
+## 桥接版基线（历史状态，不用于直连验收）
 
-- 当前阶段：原生插件系统待 CI 验收
-- N0：已完成
-- N1–N7：工作区已有原生对话、历史恢复、审批/用户提问、模型设置和用量显示。静态预览仅保留早期布局，不代表当前 APK。
-- N8：已实现工作区版本：Kotlin 数据沙箱解释器、SharedPreferences 插件存储、
-  设置页编辑/运行/停止/删除/恢复、手动与 app-server 事件触发，以及会话/回合/
-  模型/用量白名单动作。仍待 CI 编译和真机验收，网页端测试不替代原生验收。
-- N9、N10：已新增回归用例并接入 CI，尚未执行。工作区含未跟踪的 Kotlin 源码和 `tests/fixtures/app-server`，提交时需一同纳入。
-- 下一步：通过 PR 或获授权的推送触发 CI；检查 `android-native-apk` 与 `test-and-package`。通过后在 CI 验证连接、会话切换、流式回复、插话/中断、表单和模型选择，按模块验收后再标 `[x]`。
-- 当前阻塞：本环境无 JDK、Gradle、Node、npm；`gh run list` 查询返回 EOF，未取得本轮 CI 结果。
+分支 `ci/native-android-20261227` 的 `109d9c5` 已通过 [GitHub Actions 构建](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52140552800)，记录时未合并到 `main`。该 APK 无 WebView，但仍需 `server.mjs`。旧版运行和回退使用这份 APK 及配套桥，不把其测试结果计入 D 系列。
 
-### 本轮检查（2026-12-27）
+| ID | 旧版状态 | 已有实现或结果 |
+|---|---|---|
+| N0 | [x] | Kotlin、Compose + Material 3、OkHttp、`kotlinx.serialization`、StateFlow + reducer |
+| N1 | [x] | 原生入口、主题、Debug APK 构建通过 |
+| N2 | [~] | 桥接 WebSocket 客户端，待 D2 替换 |
+| N3 | [~] | 事件模型、历史恢复与 reducer |
+| N4 | [~] | 稳定 ID 的会话列表，性能待测 |
+| N5 | [~] | 输入框、发送、插话与中断 |
+| N6 | [~] | 审批与工具提问表单 |
+| N7 | [~] | 模型、推理强度、设置和 Token 用量 |
+| N8 | [~] | Kotlin 沙箱、SharedPreferences 存储、编辑器及事件触发，白名单边界与真机待验 |
+| N9 | [~] | JVM 单测及模拟桥接测试通过；仪器与性能测试待补 |
+| N10 | [~] | CI 已生成 Debug APK 和发行 ZIP，未发布 Release |
+
+### 桥接版检查（2026-12-27）
 
 - `git diff --check` 通过。用 Python `ElementTree`、`yaml.safe_load` 和 `json.loads` 解析清单、主题、工作流与测试 JSON，均通过；Kotlin 源码的括号、字符串边界和项目内导入名称静态检查通过。这些检查不替代编译。
-- 本轮补强桥接 JSON-RPC 数字/字符串请求 ID 的统一匹配、原生 `thread/list` 直接数组响应兼容，以及 `ctx.models`/事件 JSON 的嵌套只读保护；桥接回归夹具新增数字 ID 响应路径。编译与运行结果仍待 CI。
-- 待 CI：在 `android/` 运行 `gradle testDebugUnitTest assembleDebug --no-daemon`（当前 15 个 JVM 测试），仓库根目录运行 `node --test tests/bridge.test.mjs`（模拟 stdio，无真实模型调用）及原有网页测试。
+- `android-native-apk`：在 `android/` 执行 `gradle testDebugUnitTest assembleDebug --no-daemon` 成功。下载 `codex-ui-apk` 后验证 APK 的 ZIP CRC、清单、资源及 DEX 中的原生入口、插件运行时和 ViewModel 均通过。
+- `test-and-package`：`node tests/engine.test.mjs`（30/30）、`node tests/ui.smoke.mjs`、`node --test tests/bridge.test.mjs`（模拟 stdio）全部通过。下载 `codex-ui-dist` 后运行 `sha256sum -c codex-ui.zip.sha256` 通过。
+
+### 直连工作区检查（2026-12-28）
+
+- 已通过 `git diff --check` 和变更 Kotlin 文件的 UTF-8 检查；新增 MockWebServer 用例覆盖原生帧、单次握手、服务端请求、ID 类型隔离和未初始化拒绝。
+- 本环境没有 JDK/Gradle/Node，未在本地执行 Android 编译或测试；不把静态检查当成 D2 验收，待 CI 运行 `gradle testDebugUnitTest assembleDebug --no-daemon`。
+- 按用户安全约束没有启动或连接真实 app-server，没有发送模型请求，也没有创建新会话。
+- D3 离线检查覆盖 capability-token 仅进 `Authorization` 头、URL 不含令牌、旧地址迁移建议和超时后初始化状态清理；仍待 CI 编译/运行单测。
+- `python -B` 调用 `tests/native/contract.py` 的 `validate_samples`，用 `jsonschema.Draft7Validator` 对照 [rust-v0.178.0 官方 schema](https://github.com/openai/codex/tree/rust-v0.178.0/codex-rs/app-server-protocol/schema/json) 检查 `android/app/src/test/resources/app-server-0.178.0.json`：8 份 schema、10 项校验通过。`validate_response` 拒绝 6 个错误信封。未在本地运行探针入口。
+- `git diff --check`、`yaml.safe_load`、`bash -n`（新增工作流脚本）、Python AST、XML 和 JSON 解析通过。`CodexWebSocketClientTest` 现有 16 个用例，未执行。下一步在包含上述文件的分支运行 `build` 工作流，检查 `app-server-contract` 及 `android-native-apk`（`gradle testDebugUnitTest assembleDebug --no-daemon`）；通过前不改为 `[x]`。
 
 ## 变更日志
 
@@ -266,4 +270,9 @@ if (ctx.turns >= 90 || ctx.free < 30000) {
   静态检查通过，仍待 CI 编译。
 - 2026-12-27：补强桥接请求 ID 的数字/字符串兼容；原生会话列表兼容直接数组响应；
   插件上下文的模型列表和事件 JSON 改为嵌套只读；桥接夹具新增数字 ID 响应回归路径。
+- 2026-12-27：修正插件点号访问与 JSON 序列化；CI #52140552800 通过原生单测、APK 构建、网页及桥接测试，已核验两份构建产物。非标签构建，发布步骤按设计跳过。
+- 2026-12-27：将下一版改为 APK 直连 Termux `codex app-server`，新增 D1–D8。`codex --version` 返回 `0.178.0`，`codex app-server --help` 确认支持 `--listen ws://IP:PORT` 和 `--ws-auth`；尚未执行直连测试。
+- 2026-12-27：按安全约束暂停 D1 的真实 app-server 探测；未发送模型请求、未创建新会话。推进 D2 离线实现：原生 WebSocket 帧、单次 initialize/initialized 握手屏障、请求/通知/服务端请求解析、ID 类型隔离、超时与断线清理，以及 MockWebServer 回归用例；待 CI 编译验收。
+- 2026-12-28：离线推进 D3：令牌仅以内存值通过 `Authorization: Bearer` 发送，不写入偏好设置、状态、日志或插件；旧 HTTP/`/ws` 地址只显示迁移建议，由用户确认后替换；新增模拟握手和迁移单测。待 CI 编译验收。
+- 2026-12-28：推进 D1–D3：新增隔离 CLI 契约任务和 JVM 共用样例，修正 MockWebServer 监听器导入，收紧握手、错误帧、断线及地址鉴权边界，补充乱序和取消回归、取消连接与主动断开 UI，并同步三语启动说明。公开 schema 校验通过，真实回环及 APK 待 CI。
 

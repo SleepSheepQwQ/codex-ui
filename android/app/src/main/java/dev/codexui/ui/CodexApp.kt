@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -39,12 +40,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,6 +57,7 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.state.CodexViewModel
+import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.settings.Settings
@@ -91,7 +96,10 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
     val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
-    var endpoint by rememberSaveable { mutableStateOf(state.endpoint) }
+    var endpoint by remember(state.endpoint) { mutableStateOf(state.endpoint) }
+    // Deliberately not saveable or persisted: the capability token only lives
+    // for this in-memory connection attempt.
+    var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
     var settings by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
@@ -148,10 +156,23 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                 .padding(padding),
         ) {
             if (!connected || settings) {
-                ConnectionBar(endpoint, state, { endpoint = it }, {
-                    viewModel.connect(endpoint)
-                    settings = false
-                })
+                ConnectionBar(
+                    endpoint = endpoint,
+                    bearerToken = bearerToken,
+                    state = state,
+                    onEndpointChange = { endpoint = it },
+                    onTokenChange = { bearerToken = it },
+                    onConnect = {
+                        viewModel.connect(endpoint, bearerToken)
+                        bearerToken = ""
+                        settings = false
+                    },
+                    onDisconnect = {
+                        viewModel.disconnect()
+                        history = false
+                        bearerToken = ""
+                    },
+                )
             }
             state.connectionMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
@@ -270,37 +291,82 @@ private fun ThreadList(
 @Composable
 private fun ConnectionBar(
     endpoint: String,
+    bearerToken: String,
     state: ConversationState,
     onEndpointChange: (String) -> Unit,
+    onTokenChange: (String) -> Unit,
     onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedTextField(
-            value = endpoint,
-            onValueChange = onEndpointChange,
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            shape = RectangleShape,
-            label = { Text("桥地址") },
-            placeholder = { Text("http://127.0.0.1:8787") },
-        )
-        Spacer(Modifier.width(8.dp))
-        Button(
-            onClick = onConnect,
-            enabled = state.connection != ConnectionStatus.CONNECTING,
-            shape = RectangleShape,
-        ) {
-            if (state.connection == ConnectionStatus.CONNECTING) {
-                Text("连接中")
-            } else {
-                Icon(Icons.Default.Refresh, contentDescription = "连接")
+        val status = when (state.connection) {
+            ConnectionStatus.CONNECTING -> "连接中"
+            ConnectionStatus.INITIALIZING -> "初始化中"
+            ConnectionStatus.CONNECTED -> "就绪"
+            else -> null
+        }
+        if (status != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$status · ${state.endpoint}", modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = onDisconnect, shape = RectangleShape) {
+                    Text(if (state.connection == ConnectionStatus.CONNECTED) "断开连接" else "取消")
+                }
+            }
+            return@Column
+        }
+        val migration = AppServerEndpoint.migration(endpoint)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = onEndpointChange,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                shape = RectangleShape,
+                label = { Text("app-server 地址") },
+                placeholder = { Text("ws://127.0.0.1:8787") },
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onConnect,
+                enabled = migration == null,
+                shape = RectangleShape,
+            ) {
+                Text("连接")
             }
         }
+        OutlinedTextField(
+            value = bearerToken,
+            onValueChange = onTokenChange,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            singleLine = true,
+            shape = RectangleShape,
+            label = { Text("WebSocket capability token（可选）") },
+            placeholder = { Text("仅本次连接使用，不保存") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = PasswordVisualTransformation(),
+        )
+        migration?.let { suggestion ->
+            Text(
+                "检测到旧版地址。请确认后迁移为：$suggestion",
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = { onEndpointChange(suggestion) },
+                shape = RectangleShape,
+                modifier = Modifier.padding(top = 4.dp),
+            ) { Text("迁移地址") }
+        }
+        Text(
+            "仅支持本机回环地址。令牌仅用于本次握手，不保存。",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }
 
@@ -308,7 +374,7 @@ private fun ConnectionBar(
 private fun StatusDot(status: ConnectionStatus) {
     val color = when (status) {
         ConnectionStatus.CONNECTED -> Color(0xFF2E7D32)
-        ConnectionStatus.CONNECTING -> Color(0xFFF9A825)
+        ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING -> Color(0xFFF9A825)
         ConnectionStatus.ERROR -> MaterialTheme.colorScheme.error
         ConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.outline
     }

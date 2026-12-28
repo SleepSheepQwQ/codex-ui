@@ -45,7 +45,7 @@ fun Conversation(state: ConversationState) = key(state.threadId) {
             item {
                 Text(when {
                     state.submitting -> "正在处理…"
-                    state.connection != ConnectionStatus.CONNECTED -> "连接桥后开始对话。"
+                    state.connection != ConnectionStatus.CONNECTED -> "连接 app-server 后开始对话。"
                     state.busy -> "正在等待回复…"
                     else -> "发送消息，或从历史会话中继续。"
                 })

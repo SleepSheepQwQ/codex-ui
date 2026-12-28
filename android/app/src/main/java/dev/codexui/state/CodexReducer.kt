@@ -28,17 +28,9 @@ object CodexReducer {
                 connectionMessage = action.message,
             )
 
-            is CodexAction.BridgeStarted -> state.copy(
-                connection = ConnectionStatus.CONNECTING,
-                bridgePid = action.pid,
-                cwd = action.cwd ?: state.cwd,
-                connectionMessage = null,
-            )
-
-            is CodexAction.BridgeExited -> state.copy(
+            is CodexAction.ConnectionLost -> state.copy(
                 connection = ConnectionStatus.ERROR,
                 connectionMessage = action.message,
-                bridgePid = null,
                 requests = emptyList(),
                 submitting = false,
                 busy = false,
@@ -126,7 +118,7 @@ object CodexReducer {
         if (source != null && state.threadId != null && source != state.threadId) return state
         val turn = p["turn"] as? JsonObject
         val turnId = turn?.string("id") ?: p.string("turnId")
-        // A bridge replay can start mid-turn without any thread/started frame.
+        // A history/replay snapshot can start mid-turn without a thread/started frame.
         // Bind the first scoped event before accepting further thread traffic.
         var next = state.copy(
             threadId = state.threadId ?: source,

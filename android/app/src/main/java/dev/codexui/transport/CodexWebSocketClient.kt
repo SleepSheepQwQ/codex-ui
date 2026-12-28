@@ -15,148 +15,205 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.io.Closeable
-import java.util.concurrent.ConcurrentHashMap
+import java.net.ConnectException
+import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 enum class SocketState {
     DISCONNECTED,
     CONNECTING,
-    CONNECTED,
+    OPEN,
+    INITIALIZING,
+    READY,
     ERROR,
 }
 
 /**
- * Native counterpart of public/app.js's bridge client.
+ * Native app-server WebSocket transport.
  *
- * It only knows the small server.mjs envelope (`call`, `result`, `note`,
- * `request`, `respond`). app-server methods and their params remain JSON data.
+ * There is deliberately no wrapper envelope here. Every text frame is one
+ * app-server protocol message. The client also owns the initialize barrier:
+ * only one initialize request is allowed per connection, and the
+ * `initialized` notification is sent after its response succeeds.
  */
 class CodexWebSocketClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    httpClient: OkHttpClient = OkHttpClient.Builder()
         .pingInterval(20, TimeUnit.SECONDS)
         .build(),
     private val json: Json = Json,
 ) : Closeable {
+    private val directClient = httpClient.newBuilder()
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .build()
+
     private val sequence = AtomicLong(1)
-    private val pending = ConcurrentHashMap<Long, CompletableDeferred<JsonElement?>>()
+    private val pending = mutableMapOf<String, CompletableDeferred<CodexMessage.Result>>()
     private val _state = MutableStateFlow(SocketState.DISCONNECTED)
-    // A single reducer consumes frames. Back-pressure the OkHttp reader rather
-    // than dropping approvals or text deltas during a burst.
-    private val incoming = Channel<Pair<Long, BridgeMessage>>(Channel.BUFFERED)
+    private val incoming = Channel<Pair<Long, CodexMessage>>(Channel.BUFFERED)
     private val generation = AtomicLong()
 
-    @Volatile
     private var socket: WebSocket? = null
+    private var closed = false
 
     val state: StateFlow<SocketState> = _state.asStateFlow()
-    val messages: Flow<BridgeMessage> = incoming.receiveAsFlow().mapNotNull { (source, message) ->
-        message.takeIf { source == generation.get() }
+    val messages: Flow<CodexMessage> = incoming.receiveAsFlow().mapNotNull { (source, message) ->
+        message.takeIf {
+            source == generation.get() &&
+                (message is CodexMessage.Closed || state.value !in terminalStates)
+        }
     }
 
     @Synchronized
-    fun connect(endpoint: String) {
+    fun connect(endpoint: String, bearerToken: String? = null): String {
+        check(!closed) { "WebSocket client is closed" }
+        val (url, request) = AppServerEndpoint.request(endpoint, bearerToken)
         val source = generation.incrementAndGet()
         socket?.cancel()
         socket = null
-        failPending(IllegalStateException("socket replaced"))
-        val url = toWebSocketUrl(endpoint)
         _state.value = SocketState.CONNECTING
+        failPending("连接已替换")
 
-        val request = Request.Builder().url(url).build()
-        socket = httpClient.newWebSocket(request, object : WebSocketListener() {
-            private fun emit(message: BridgeMessage) {
-                if (generation.get() == source) incoming.trySendBlocking(source to message)
+        socket = directClient.newWebSocket(request, object : WebSocketListener() {
+            private fun emit(message: CodexMessage) {
+                if (generation.get() == source) {
+                    incoming.trySendBlocking(source to message)
+                }
             }
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(this@CodexWebSocketClient) {
-                    if (socket === webSocket) _state.value = SocketState.CONNECTED
+                    if (socket !== webSocket) return
+                    _state.value = SocketState.OPEN
                 }
+                emit(CodexMessage.Opened(url))
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (generation.get() == source) parseMessage(text, ::emit)
+                if (generation.get() != source) return
+                when (val message = json.decodeFrame(text)) {
+                    is CodexMessage.ProtocolError -> fail(webSocket, message.reason)
+                    is CodexMessage.Result -> {
+                        val reply = synchronized(this@CodexWebSocketClient) {
+                            if (socket !== webSocket) return
+                            pending.remove(message.id.requestKey())
+                        }
+                        // Late, duplicate and wrong-type responses must not reach the event queue.
+                        reply?.complete(message)
+                    }
+                    else -> {
+                        val ready = synchronized(this@CodexWebSocketClient) {
+                            socket === webSocket && state.value == SocketState.READY
+                        }
+                        if (ready) emit(message)
+                    }
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                onMessage(webSocket, bytes.utf8())
+                fail(webSocket, "app-server 需要文本帧，请检查协议版本")
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(code, reason)
+                webSocket.close(1000, null)
+                if (terminate(webSocket, SocketState.DISCONNECTED, "后端已关闭连接 ($code)")) {
+                    emit(CodexMessage.Closed("后端已关闭连接 ($code)，请检查 app-server 后重连"))
+                }
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                val message = "socket closed: $code $reason"
-                disconnect(webSocket, SocketState.DISCONNECTED, IllegalStateException(message))
-                emit(BridgeMessage.Closed(message))
+            private fun fail(ws: WebSocket, reason: String) {
+                if (!terminate(ws, SocketState.ERROR, reason)) return
+                ws.cancel()
+                emit(CodexMessage.Closed(reason))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                disconnect(webSocket, SocketState.ERROR, t)
-                emit(BridgeMessage.Closed(t.message ?: "WebSocket failure"))
+                val code = response?.code
+                val reason = when {
+                    code == 401 || code == 403 ->
+                        "鉴权失败 (HTTP $code)，请核对 capability token 后重新连接"
+                    code == 400 || code == 404 ->
+                        "握手失败 (HTTP $code)，请检查端口是否被旧桥占用"
+                    code != null -> "WebSocket 握手失败 (HTTP $code)，请检查端口和协议"
+                    t is ConnectException -> "无法连接，请在 Termux 启动 codex app-server --listen $url"
+                    t is SocketTimeoutException -> "连接超时，请检查 app-server 是否运行"
+                    else -> "WebSocket 连接失败，请检查后端、端口和协议"
+                }
+                fail(webSocket, reason)
             }
         })
+        return url
     }
 
-    @Synchronized
-    private fun disconnect(ws: WebSocket, status: SocketState, error: Throwable) {
-        if (socket !== ws) return
-        socket = null
-        _state.value = status
-        failPending(error)
-    }
-
+    /**
+     * Sends one app-server request and waits for the matching response.
+     * Numeric and string IDs are kept distinct all the way through resolution.
+     */
     suspend fun call(
         method: String,
         params: JsonObject = JsonObject(emptyMap()),
         timeoutMs: Long = 60_000,
     ): JsonElement? {
-        val ws = socket ?: throw IllegalStateException("WebSocket is not connected")
-        if (state.value != SocketState.CONNECTED) {
-            throw IllegalStateException("WebSocket is not connected")
-        }
-
-        val id = sequence.getAndIncrement()
-        val reply = CompletableDeferred<JsonElement?>()
-        pending[id] = reply
+        val handshake = method == "initialize"
+        val id = JsonPrimitive(sequence.getAndIncrement())
+        val key = id.requestKey()
+        val reply = CompletableDeferred<CodexMessage.Result>()
         val frame = buildJsonObject {
-            put("type", "call")
             put("id", id)
             put("method", method)
             put("params", params)
-            put("timeoutMs", timeoutMs)
         }
 
-        if (!ws.send(frame.toString())) {
-            pending.remove(id)
-            throw IllegalStateException("failed to send $method")
+        val ws = synchronized(this) {
+            val active = checkNotNull(socket) { "WebSocket 未连接" }
+            if (handshake) {
+                check(state.value == SocketState.OPEN) { "每条连接只能初始化一次" }
+                _state.value = SocketState.INITIALIZING
+            } else {
+                check(state.value == SocketState.READY) { "app-server 尚未初始化" }
+            }
+            pending[key] = reply
+            active
         }
 
         return try {
-            withTimeout(timeoutMs + 2_000) { reply.await() }
+            check(ws.send(frame.toString())) { "发送 $method 失败" }
+            val message = withTimeout(timeoutMs.coerceAtLeast(1)) { reply.await() }
+            message.error?.let { throw RpcException(it) }
+            synchronized(this) {
+                check(socket === ws) { "连接已变更" }
+                if (handshake) {
+                    check(message.result.isInitializeResponse()) { "初始化响应不兼容，请核对 CLI 版本" }
+                    check(ws.send("""{"method":"initialized"}""")) { "初始化确认发送失败" }
+                    _state.value = SocketState.READY
+                }
+            }
+            message.result
+        } catch (error: Throwable) {
+            if (handshake && terminate(ws, SocketState.ERROR, "初始化失败")) ws.cancel()
+            throw error
         } finally {
-            pending.remove(id)
+            synchronized(this) { pending.remove(key) }
         }
     }
 
+    /**
+     * Replies to a server-initiated request, preserving its original ID type.
+     */
+    @Synchronized
     fun respond(id: JsonPrimitive, result: JsonObject? = null, error: JsonObject? = null): Boolean {
         val ws = socket ?: return false
+        if (state.value != SocketState.READY) return false
         val frame = buildJsonObject {
-            put("type", "respond")
             put("id", id)
             if (error != null) put("error", error)
             else put("result", result ?: JsonObject(emptyMap()))
@@ -165,88 +222,39 @@ class CodexWebSocketClient(
     }
 
     @Synchronized
-    override fun close() {
+    fun disconnect() {
         generation.incrementAndGet()
-        incoming.close()
-        socket?.close(1000, "client closed")
-        socket?.cancel()
+        val ws = socket
         socket = null
-        failPending(IllegalStateException("client closed"))
         _state.value = SocketState.DISCONNECTED
+        failPending("连接已断开")
+        ws?.cancel()
     }
 
-    private fun parseMessage(text: String, emit: (BridgeMessage) -> Unit) {
-        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
-        fun field(name: String) = (obj[name] as? JsonPrimitive)?.contentOrNull
-        val type = field("type") ?: return
-        when (type) {
-            "result" -> {
-                val id = obj.long("id") ?: return
-                pending[id]?.complete(obj["result"])
-                emit(BridgeMessage.Result(id, obj["result"]))
-            }
-
-            "error" -> {
-                val id = obj.long("id")
-                val message = field("message") ?: "bridge error"
-                if (id != null) pending.remove(id)?.completeExceptionally(IllegalStateException(message))
-                emit(BridgeMessage.Error(id, message, obj["data"]))
-            }
-
-            "note" -> {
-                val method = field("method") ?: return
-                emit(BridgeMessage.Note(method, obj["params"]?.asObject() ?: JsonObject(emptyMap())))
-            }
-
-            "request" -> {
-                val id = obj["id"] as? JsonPrimitive ?: return
-                if (!id.isString && id.longOrNull == null) return
-                val method = field("method") ?: return
-                emit(
-                    BridgeMessage.Request(id, method, obj["params"]?.asObject() ?: JsonObject(emptyMap())),
-                )
-            }
-
-            "bridge" -> {
-                emit(
-                    BridgeMessage.Bridge(
-                        state = field("state") ?: "unknown",
-                        pid = obj.long("pid"),
-                        cwd = field("cwd"),
-                        code = obj.int("code"),
-                        signal = field("signal"),
-                    ),
-                )
-            }
-        }
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        disconnect()
+        incoming.close()
     }
 
-    private fun failPending(error: Throwable) {
-        pending.values.forEach { it.completeExceptionally(error) }
+    @Synchronized
+    private fun terminate(ws: WebSocket, status: SocketState, reason: String): Boolean {
+        if (socket !== ws) return false
+        socket = null
+        _state.value = status
+        failPending(reason)
+        return true
+    }
+
+    private fun failPending(reason: String) {
+        val waiting = pending.values.toList()
         pending.clear()
+        waiting.forEach { it.completeExceptionally(IllegalStateException(reason)) }
     }
 
-    private fun JsonObject.long(name: String): Long? =
-        (this[name] as? JsonPrimitive)?.longOrNull
-
-    private fun JsonObject.int(name: String): Int? =
-        (this[name] as? JsonPrimitive)?.intOrNull
-
-    private fun JsonElement.asObject(): JsonObject? = this as? JsonObject
-
-    companion object {
-        fun toWebSocketUrl(endpoint: String): String {
-            val trimmed = endpoint.trim().ifEmpty { "http://127.0.0.1:8787" }
-            val withScheme = if ("://" in trimmed) trimmed else "http://$trimmed"
-            val base = withScheme
-                .replaceFirst(Regex("^https://"), "wss://")
-                .replaceFirst(Regex("^http://"), "ws://")
-            val withoutTrailingSlash = base.trimEnd('/')
-            return if (withoutTrailingSlash.endsWith("/ws")) {
-                withoutTrailingSlash
-            } else {
-                "$withoutTrailingSlash/ws"
-            }
-        }
+    private companion object {
+        val terminalStates = setOf(SocketState.DISCONNECTED, SocketState.ERROR)
     }
 }
