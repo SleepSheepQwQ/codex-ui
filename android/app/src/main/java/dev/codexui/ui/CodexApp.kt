@@ -101,7 +101,7 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
     var endpoint by remember(state.endpoint) { mutableStateOf(state.endpoint) }
     // Deliberately not saveable or persisted: the capability token only lives
-    // for this in-memory connection attempt.
+    // for this connection and its automatic retries.
     var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -140,7 +140,8 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
             if (!settings && !history) Composer(
                 draft = draft,
                 busy = state.busy,
-                enabled = state.ready && (!state.busy || state.turnId != null),
+                enabled = state.canSend || (state.ready && state.busy && state.turnId != null &&
+                    draft.isBlank() && !state.resumeFailed),
                 onDraftChange = { draft = it },
                 onSend = {
                     if (state.busy && draft.isBlank()) {
@@ -179,6 +180,32 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
             }
             state.connectionMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+            }
+            if (connected && state.resumeFailed) {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = state.ready,
+                        onClick = { settings = false; history = true; viewModel.refreshThreads() },
+                    ) { Text("选择会话") }
+                }
+            }
+            if (state.deliveryUncertain) {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    if (connected && !state.resumeFailed) {
+                        TextButton(onClick = viewModel::confirmDeliveryChecked, enabled = state.ready) {
+                            Text("已核对")
+                        }
+                    }
+                }
             }
             if (connected && state.requests.isNotEmpty()) {
                 RequestDialog(
@@ -322,6 +349,8 @@ private fun ConnectionBar(
         val status = when (state.connection) {
             ConnectionStatus.CONNECTING -> "连接中"
             ConnectionStatus.INITIALIZING -> "初始化中"
+            ConnectionStatus.RECONNECTING -> "等待重连"
+            ConnectionStatus.RESTORING -> "恢复会话中"
             ConnectionStatus.CONNECTED -> "就绪"
             else -> null
         }
@@ -361,7 +390,7 @@ private fun ConnectionBar(
             singleLine = true,
             shape = RectangleShape,
             label = { Text("WebSocket capability token（可选）") },
-            placeholder = { Text("仅本次连接使用，不保存") },
+            placeholder = { Text("仅本次连接和重连使用，不保存") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation(),
         )
@@ -390,7 +419,8 @@ private fun ConnectionBar(
 private fun StatusDot(status: ConnectionStatus) {
     val color = when (status) {
         ConnectionStatus.CONNECTED -> Color(0xFF2E7D32)
-        ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING -> Color(0xFFF9A825)
+        ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
+        ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> Color(0xFFF9A825)
         ConnectionStatus.ERROR -> MaterialTheme.colorScheme.error
         ConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.outline
     }

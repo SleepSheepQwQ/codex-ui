@@ -9,6 +9,8 @@ enum class ConnectionStatus {
     DISCONNECTED,
     CONNECTING,
     INITIALIZING,
+    RECONNECTING,
+    RESTORING,
     CONNECTED,
     ERROR,
 }
@@ -112,6 +114,8 @@ data class ConversationState(
     val effort: String? = null,
     val busy: Boolean = false,
     val submitting: Boolean = false,
+    val deliveryUncertain: Boolean = false,
+    val resumeFailed: Boolean = false,
     val awaitingTurn: Boolean = false,
     val turnCount: Int = 0,
     val finishedTurnIds: Set<String> = emptySet(),
@@ -131,6 +135,7 @@ data class ConversationState(
     val lastAgentText: String? = null,
 ) {
     val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting
+    val canSend: Boolean get() = ready && !deliveryUncertain && !resumeFailed && (!busy || turnId != null)
     val knownTurnCount: Int? get() = turnCount.takeIf { threadId != null && historyCursor == null && !loadingHistory }
 }
 

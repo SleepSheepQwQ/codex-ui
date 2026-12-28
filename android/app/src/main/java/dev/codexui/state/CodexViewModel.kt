@@ -20,21 +20,15 @@ import dev.codexui.plugin.PluginHost
 import dev.codexui.plugin.PluginRuntime
 import dev.codexui.plugin.PluginStore
 import dev.codexui.plugin.SharedPreferencesPluginStore
-import dev.codexui.transport.CodexMessage
 import dev.codexui.transport.CodexWebSocketClient
-import dev.codexui.transport.RpcException
-import kotlinx.coroutines.CoroutineScope
+import dev.codexui.transport.SocketState
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -77,11 +71,15 @@ class CodexViewModel(
     )
     val state: StateFlow<ConversationState> = _state.asStateFlow()
 
-    private val backend = SupervisorJob(viewModelScope.coroutineContext[Job])
-    private val session = CoroutineScope(viewModelScope.coroutineContext + backend)
-    private var handshake: Job? = null
-    private val chat = ChatApi(client::call)
-    private var opening: ThreadSync? = null
+    private val connection = ConnectionSession(
+        viewModelScope, client, _state,
+        recentThread = { preferences.getString("lastThread:$it", null) },
+        saveThread = { endpoint, id -> preferences.edit().putString("lastThread:$endpoint", id).apply() },
+        onReady = ::loadBackend,
+        onEvent = ::notifyPlugins,
+    )
+    private val session = connection.scope
+    private val chat = connection.chat
     private var threadListJob: Job? = null
     private var historyJob: Job? = null
     private val runtime = PluginRuntime()
@@ -97,33 +95,12 @@ class CodexViewModel(
     private val pluginData = mutableMapOf<String, Any?>()
     private val pluginStop = mutableSetOf<String>()
 
-    init {
-        viewModelScope.launch {
-            client.messages.collect { onMessage(it) }
-        }
-    }
+    fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) =
+        connection.connect(endpoint, bearerToken)
 
-    fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) {
-        if (state.value.connection !in setOf(ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR)) return
-        backend.cancelChildren()
-        try {
-            val normalized = client.connect(endpoint, bearerToken)
-            _state.value = ConversationState(endpoint = normalized, connection = ConnectionStatus.CONNECTING)
-            handshake = session.launch {
-                delay(15_000)
-                client.disconnect()
-                reduce(CodexAction.ConnectionLost("连接超时，请检查 Termux 中的 app-server 和端口"))
-            }
-        } catch (e: IllegalArgumentException) {
-            reduce(CodexAction.ConnectionLost(e.message ?: "地址或令牌格式无效"))
-        }
-    }
-
-    fun disconnect() {
-        backend.cancelChildren()
-        client.disconnect()
-        _state.value = ConversationState(endpoint = state.value.endpoint)
-    }
+    fun disconnect() = connection.disconnect()
+    fun setForeground(active: Boolean) = connection.setForeground(active)
+    fun confirmDeliveryChecked() = connection.confirmDeliveryChecked()
 
     private fun submit(action: suspend () -> Unit) {
         if (!state.value.ready) return
@@ -158,13 +135,10 @@ class CodexViewModel(
 
     fun send(text: String, onSent: () -> Unit) {
         val message = text.trim()
-        if (message.isEmpty() || (state.value.busy && state.value.turnId == null)) return
+        if (message.isEmpty() || !state.value.canSend) return
         submit {
             if (state.value.threadId == null) startThread()
-            _state.update { it.copy(awaitingTurn = !it.busy) }
-            val sent = chat.send(state.value, message)
-            reduce(sent)
-            onSent()
+            connection.send(message, onSent)
         }
     }
 
@@ -236,24 +210,13 @@ class CodexViewModel(
     }
 
     override fun onCleared() {
+        connection.disconnect()
         client.close()
         super.onCleared()
     }
 
-    private suspend fun initialize() {
-        client.call(
-            "initialize",
-            buildJsonObject {
-                put("clientInfo", buildJsonObject {
-                    put("name", "codex-ui-native")
-                    put("version", "0.2.0")
-                })
-                put("capabilities", buildJsonObject {})
-            },
-            timeoutMs = 15_000,
-        )
+    private fun loadBackend() {
         preferences.edit().putString(ENDPOINT_KEY, state.value.endpoint).apply()
-        reduce(CodexAction.SocketStateChanged(ConnectionStatus.CONNECTED))
         refreshThreads()
         session.launch {
             try {
@@ -296,16 +259,9 @@ class CodexViewModel(
 
     fun resumeThread(thread: ThreadSummary, onLoaded: () -> Unit) {
         submit {
-            val sync = ThreadSync(thread.id)
-            opening = sync
-            try {
-                val selected = chat.open(thread.id, preview = false)
-                _state.update { sync.restore(it, selected.copy(cwd = selected.cwd ?: thread.cwd)) }
-                historyJob?.cancel()
-                onLoaded()
-            } finally {
-                if (opening === sync) opening = null
-            }
+            connection.resume(thread.id, thread.cwd)
+            historyJob?.cancel()
+            onLoaded()
         }
     }
 
@@ -331,54 +287,16 @@ class CodexViewModel(
     private suspend fun startThread() {
         val selection = chat.start(state.value)
         historyJob?.cancel()
-        reduce(selection)
+        connection.select(selection)
         refreshThreads()
     }
 
-    private fun onMessage(message: CodexMessage) {
-        when (message) {
-            is CodexMessage.Notification -> {
-                val event = CodexEvent(message.method, message.params)
-                if (event.method == "serverRequest/resolved") {
-                    reduce(CodexAction.Notification(event))
-                    return
-                }
-                opening?.record(event)
-                if (event.threadId != null && event.threadId != state.value.threadId) return
-                reduce(CodexAction.Notification(event))
-                pluginEvents.tryEmit(event)
-                firePlugins(event)
-            }
-
-            is CodexMessage.Request -> reduce(CodexAction.RequestReceived(message.value))
-            is CodexMessage.RequestExpired -> reduce(CodexAction.RequestResolved(message.id))
-
-            is CodexMessage.Opened -> {
-                handshake?.cancel()
-                reduce(CodexAction.SocketStateChanged(ConnectionStatus.INITIALIZING))
-                handshake = session.launch {
-                    try {
-                        initialize()
-                    } catch (e: Exception) {
-                        ensureActive()
-                        client.disconnect()
-                        val message = when (e) {
-                            is TimeoutCancellationException -> "初始化超时，请确认端口运行的是 codex app-server"
-                            is RpcException -> "初始化被拒绝，请核对 CLI 版本和客户端配置"
-                            else -> e.message ?: "初始化失败，请检查协议版本"
-                        }
-                        reduce(CodexAction.ConnectionLost(message))
-                    }
-                }
-            }
-
-            is CodexMessage.Closed -> {
-                backend.cancelChildren()
-                reduce(CodexAction.ConnectionLost(message.reason))
-            }
-            is CodexMessage.ProtocolError -> reduce(CodexAction.Error(message.reason))
-            is CodexMessage.Result -> Unit
-        }
+    private fun notifyPlugins(event: CodexEvent) {
+        if (!connection.foreground || client.state.value != SocketState.READY ||
+            state.value.connection != ConnectionStatus.CONNECTED ||
+            state.value.deliveryUncertain || state.value.resumeFailed) return
+        pluginEvents.tryEmit(event)
+        firePlugins(event)
     }
 
     private fun firePlugins(event: CodexEvent) {
@@ -388,6 +306,10 @@ class CodexViewModel(
     }
 
     private fun startPlugin(plugin: PluginDefinition, event: CodexEvent?) {
+        if (event == null && (!state.value.ready || state.value.deliveryUncertain || state.value.resumeFailed)) {
+            pluginLog("请先连接并核对目标会话，再运行插件。")
+            return
+        }
         if (pluginJobs[plugin.id]?.isActive == true) return
         pluginStop -= plugin.id
         pluginJobs[plugin.id] = session.launch {
@@ -589,7 +511,7 @@ class CodexViewModel(
             },
         )
         val selection = (result as? JsonObject)?.threadSelection() ?: error("新建会话失败")
-        reduce(selection.copy(cwd = selection.cwd ?: state.value.cwd))
+        connection.select(selection.copy(cwd = selection.cwd ?: state.value.cwd))
         refreshThreads()
         return selection.threadId
     }
@@ -636,8 +558,7 @@ class CodexViewModel(
                 "error",
                 buildJsonObject { put("message", action.message) },
             )
-            pluginEvents.tryEmit(event)
-            firePlugins(event)
+            notifyPlugins(event)
         }
     }
 

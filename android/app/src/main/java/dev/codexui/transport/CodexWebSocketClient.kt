@@ -28,9 +28,11 @@ import okio.ByteString
 import java.io.Closeable
 import java.net.ConnectException
 import java.net.Proxy
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
 
 enum class SocketState {
     DISCONNECTED,
@@ -153,14 +155,17 @@ class CodexWebSocketClient(
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
                 if (terminate(webSocket, SocketState.DISCONNECTED, "后端已关闭连接 ($code)")) {
-                    emit(CodexMessage.Closed("后端已关闭连接 ($code)，请检查 app-server 后重连"))
+                    emit(CodexMessage.Closed(
+                        "后端已关闭连接 ($code)，请检查 app-server 后重连",
+                        retryable = code in setOf(1000, 1001, 1011, 1012, 1013, 1014),
+                    ))
                 }
             }
 
-            private fun fail(ws: WebSocket, reason: String) {
+            private fun fail(ws: WebSocket, reason: String, retryable: Boolean = false) {
                 if (!terminate(ws, SocketState.ERROR, reason)) return
                 ws.cancel()
-                emit(CodexMessage.Closed(reason))
+                emit(CodexMessage.Closed(reason, retryable))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -175,7 +180,9 @@ class CodexWebSocketClient(
                     t is SocketTimeoutException -> "连接超时，请检查 app-server 是否运行"
                     else -> "WebSocket 连接失败，请检查后端、端口和协议"
                 }
-                fail(webSocket, reason)
+                val transient = if (code != null) code in setOf(408, 502, 503, 504)
+                    else t is java.io.IOException && t !is ProtocolException && t !is SSLException
+                fail(webSocket, reason, retryable = transient)
             }
         })
         return url
@@ -289,10 +296,13 @@ class CodexWebSocketClient(
         inbox = ServerRequestInbox()
         val waiting = pending.values.toList()
         pending.clear()
-        waiting.forEach { it.completeExceptionally(IllegalStateException(reason)) }
+        waiting.forEach { it.completeExceptionally(SocketClosedException(reason)) }
     }
 
     private companion object {
         val terminalStates = setOf(SocketState.DISCONNECTED, SocketState.ERROR)
     }
 }
+
+/** The corresponding Closed event owns retry policy, including during initialize. */
+internal class SocketClosedException(reason: String) : IllegalStateException(reason)

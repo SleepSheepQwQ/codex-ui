@@ -2,19 +2,26 @@ package dev.codexui.transport
 
 import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
+import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ServerRequest
 import dev.codexui.domain.canApprove
 import dev.codexui.state.ChatApi
 import dev.codexui.state.CodexReducer
+import dev.codexui.state.ConnectionSession
 import dev.codexui.state.ThreadSync
+import dev.codexui.state.retryDelayMs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -518,6 +525,216 @@ class CodexWebSocketClientTest {
         client.disconnect()
         assertEquals(SocketState.DISCONNECTED, client.state.value)
         assertTrue(listener.snapshot().isEmpty())
+    }
+
+    private val ui = MutableStateFlow(ConversationState())
+    private val recent = mutableMapOf<String, String>()
+    private val events = mutableListOf<CodexEvent>()
+    private val retries = mutableListOf<Int>()
+
+    private fun withSession(wait: Long = 10, test: suspend ConnectionSession.() -> Unit) = runBlocking {
+        val job = Job()
+        val session = ConnectionSession(
+            CoroutineScope(coroutineContext + job), client, ui,
+            recentThread = { recent[it] },
+            saveThread = { url, id -> recent[url] = id },
+            onReady = {}, onEvent = { events.add(it) },
+            backoff = { retries.add(it); wait },
+        )
+        try {
+            withTimeout(10_000) { session.test() }
+        } finally {
+            session.disconnect()
+            job.cancelAndJoin()
+        }
+    }
+
+    private fun enqueueSocket(initializeId: Int = 1): RecordingListener {
+        val peer = RecordingListener().apply {
+            manual = true
+            initializeReply = JsonObject(sample("success") + ("id" to JsonPrimitive(initializeId))).toString()
+        }
+        server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+        return peer
+    }
+
+    private suspend fun awaitStatus(expected: ConnectionStatus) = ui.first { it.connection == expected }
+
+    @Test
+    fun restartRestoresOnlyConfirmedThreadWithoutReplayingSendOrApproval() = withSession {
+        val first = enqueueSocket()
+        val second = enqueueSocket(initializeId = 3)
+        connect(endpoint, "session-token")
+        awaitStatus(ConnectionStatus.CONNECTED)
+        select(CodexAction.ThreadSelected("t"))
+        assertEquals(mapOf(endpoint to "t"), recent)
+        first.frame(1)
+        first.peer.send(sample("approval").toString())
+        val stale = ui.first { it.requests.isNotEmpty() }.requests.single()
+        var draft = "hello"
+        scope.launch { send(draft) { draft = "" } }
+        assertEquals(JsonPrimitive("turn/start"), first.frame(2)["method"])
+        first.peer.close(1001, "restart")
+
+        val resume = second.frame(2)
+        assertEquals(JsonPrimitive("initialize"), second.frame(0)["method"])
+        assertEquals(sample("initialized"), second.frame(1))
+        assertEquals(sample("chat")["resume"], JsonObject(resume - "id"))
+        assertEquals(ConnectionStatus.RESTORING, ui.value.connection)
+        assertTrue(ui.value.requests.isEmpty())
+        assertFalse(this@CodexWebSocketClientTest.client.decide(stale, true))
+        second.peer.send("""{"id":${resume.getValue("id")},"result":{"thread":{"id":"t"},"turnsBackwardsCursor":"anchor"}}""")
+        val history = second.frame(3)
+        assertEquals(sample("chat")["history"], JsonObject(history - "id"))
+        second.peer.send(sample("delta").withParams("""{"threadId":"unrelated"}""").toString())
+        second.peer.send(sample("delta").withParams("""{"delta":"lo"}""").toString())
+        // A request is a queue barrier: make sure both notifications were consumed during sync.
+        second.peer.send(sample("approval").toString())
+        val fresh = ui.first { it.requests.isNotEmpty() }.requests.single()
+        assertFalse(this@CodexWebSocketClientTest.client.decide(stale, true))
+        second.peer.send("""{"id":${history.getValue("id")},"result":${sample("historyPage")}}""")
+        val restored = awaitStatus(ConnectionStatus.CONNECTED)
+        assertEquals("hello", restored.lastAgentText)
+        assertEquals("hello", draft)
+        assertTrue(restored.deliveryUncertain)
+        assertFalse(restored.canSend)
+        assertTrue(events.isEmpty())
+        assertEquals(listOf(0), retries)
+        assertEquals(4, second.snapshot().size)
+        assertTrue(this@CodexWebSocketClientTest.client.decide(fresh, false))
+        assertEquals(sample("commandDeclined"), second.frame(4))
+        confirmDeliveryChecked()
+        assertTrue(ui.value.canSend)
+        repeat(2) {
+            assertEquals("Bearer session-token", server.takeRequest(2, TimeUnit.SECONDS)?.getHeader("Authorization"))
+        }
+        assertFalse(ui.value.toString().contains("session-token"))
+    }
+
+    @Test
+    fun backgroundPausesRetriesAndExplicitDisconnectCancelsThem() = withSession(wait = 50) {
+        val first = enqueueSocket()
+        val next = enqueueSocket(initializeId = 2)
+        connect(endpoint, null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        first.frame(1)
+        setForeground(false)
+        first.peer.close(1000, "stopped")
+        awaitStatus(ConnectionStatus.RECONNECTING)
+        delay(120)
+        assertEquals(1, server.requestCount)
+        assertTrue(retries.isEmpty())
+        setForeground(true)
+        setForeground(true)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        next.frame(1)
+        assertEquals(2, server.requestCount)
+        next.peer.close(1000, "stopped")
+        awaitStatus(ConnectionStatus.RECONNECTING)
+        disconnect()
+        setForeground(false)
+        setForeground(true)
+        delay(120)
+        assertEquals(2, server.requestCount)
+        assertEquals(ConnectionStatus.DISCONNECTED, ui.value.connection)
+    }
+
+    @Test
+    fun unavailableBackendExhaustsBoundedRetries() = withSession {
+        repeat(7) { server.enqueue(MockResponse().setResponseCode(503)) }
+        connect(endpoint, null)
+        val error = awaitStatus(ConnectionStatus.ERROR)
+        assertEquals((0..5).toList(), retries)
+        assertEquals(7, server.requestCount)
+        assertTrue(error.connectionMessage.orEmpty().contains("上限"))
+        for (attempt in 0..10) {
+            val cap = minOf(30_000L, 1_000L shl attempt)
+            repeat(20) { assertTrue(retryDelayMs(attempt) in cap / 2..cap) }
+        }
+    }
+
+    @Test
+    fun authenticationFailureDuringRetryStopsWithoutAnonymousFallback() = withSession {
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setResponseCode(401))
+        connect(endpoint, "private-token")
+        val error = awaitStatus(ConnectionStatus.ERROR)
+        assertTrue(error.connectionMessage.orEmpty().contains("401"))
+        assertFalse(error.toString().contains("private-token"))
+        assertEquals(listOf(0), retries)
+        repeat(2) {
+            assertEquals("Bearer private-token", server.takeRequest(2, TimeUnit.SECONDS)?.getHeader("Authorization"))
+        }
+        assertNull(server.takeRequest(100, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun malformedHandshakeDoesNotRetry() = withSession {
+        enqueueSocket().initializeReply = """{"type":"bridge"}"""
+        connect(endpoint, null)
+        val error = awaitStatus(ConnectionStatus.ERROR)
+        assertTrue(error.connectionMessage.orEmpty().contains("旧桥"))
+        assertTrue(retries.isEmpty())
+    }
+
+    @Test
+    fun failedResumeBlocksSendingUntilManualSelectionAndIgnoresOtherEndpoints() = withSession {
+        recent["ws://localhost:${server.port}"] = "unrelated"
+        val first = enqueueSocket()
+        connect("$endpoint/", null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        assertEquals(sample("initialized"), first.frame(1))
+        select(CodexAction.ThreadSelected("t"))
+        disconnect()
+        val second = enqueueSocket(initializeId = 2)
+        connect(endpoint, null)
+        val resume = second.frame(2)
+        assertEquals(sample("chat")["resume"], JsonObject(resume - "id"))
+        second.peer.send("""{"id":${resume.getValue("id")},"error":{"code":-32000,"message":"missing"}}""")
+        val failed = awaitStatus(ConnectionStatus.CONNECTED)
+        assertTrue(failed.ready)
+        assertTrue(failed.resumeFailed)
+        assertFalse(failed.canSend)
+        assertNull(failed.threadId)
+        assertEquals(3, second.snapshot().size)
+        assertEquals("t", recent[endpoint])
+        val manual = scope.launch { this@withSession.resume("chosen") }
+        val chosen = second.frame(3)
+        assertEquals(JsonPrimitive("chosen"), chosen.getValue("params").jsonObject["threadId"])
+        second.peer.send("""{"id":${chosen.getValue("id")},"result":{"thread":{"id":"chosen"}}}""")
+        val history = second.frame(4)
+        second.peer.send("""{"id":${history.getValue("id")},"result":{"data":[]}}""")
+        manual.join()
+        assertTrue(ui.value.canSend)
+        assertEquals("chosen", recent[endpoint])
+        assertEquals("unrelated", recent["ws://localhost:${server.port}"])
+        assertFalse(second.hasFrame { "thread/start" in it || "turn/start" in it })
+    }
+
+    @Test
+    fun ambiguousSteerResyncsOnceWithoutStartingANewTurn() = withSession {
+        val socket = enqueueSocket()
+        connect(endpoint, null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        select(CodexAction.ThreadSelected("t", turns = listOf(Json.parseToJsonElement(
+            """{"id":"r","status":"inProgress","items":[]}""",
+        ).jsonObject)))
+        var draft = "more"
+        val sendingJob = scope.launch { send(draft) { draft = "" } }
+        val steer = socket.frame(2)
+        assertEquals(sample("chat")["steer"], JsonObject(steer - "id"))
+        socket.peer.send("""{"id":${steer.getValue("id")},"result":{"turnId":"unexpected"}}""")
+        val restore = socket.frame(3)
+        assertEquals(sample("chat")["resume"], JsonObject(restore - "id"))
+        socket.peer.send("""{"id":${restore.getValue("id")},"result":{"thread":{"id":"t"}}}""")
+        val history = socket.frame(4)
+        socket.peer.send("""{"id":${history.getValue("id")},"result":{"data":[]}}""")
+        sendingJob.join()
+        assertTrue(ui.value.deliveryUncertain)
+        assertFalse(ui.value.canSend)
+        assertEquals("more", draft)
+        assertEquals(5, socket.snapshot().size)
+        assertFalse(socket.hasFrame { "turn/start" in it })
     }
 
     private class RecordingListener : WebSocketListener() {

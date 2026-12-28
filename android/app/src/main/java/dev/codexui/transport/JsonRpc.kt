@@ -36,7 +36,7 @@ sealed interface CodexMessage {
 
     data class Opened(val endpoint: String) : CodexMessage
 
-    data class Closed(val reason: String) : CodexMessage
+    data class Closed(val reason: String, val retryable: Boolean = false) : CodexMessage
 
     data class ProtocolError(val reason: String) : CodexMessage
 }

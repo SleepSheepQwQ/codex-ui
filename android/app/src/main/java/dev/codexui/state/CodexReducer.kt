@@ -131,6 +131,7 @@ object CodexReducer {
         val model = action.model ?: state.models.firstOrNull { it.isDefault }?.id
         return state.copy(
             threadId = action.threadId,
+            resumeFailed = false,
             cwd = action.cwd,
             model = model,
             effort = action.effort ?: state.models.firstOrNull { it.id == model }?.defaultEffort,
