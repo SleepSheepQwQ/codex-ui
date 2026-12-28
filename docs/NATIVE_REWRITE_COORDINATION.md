@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；`fd4ce72` 通过 D8 的四项 CI（含 Android 14 模拟器），仍待同机 Termux 真机验收。** `109d9c5` 是桥接版，不能只换地址就直连。
+> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；D9 `9901323` 四项 CI 通过（含 Android 14 模拟器），仍待 D8 同机 Termux 与 D9 真机视觉验收。D9 与 D8 `fd4ce72` 的调试证书不同，不能覆盖安装。** `109d9c5` 是桥接版，不能只换地址就直连。
 
 ## 目标与启动方式
 
@@ -141,7 +141,7 @@ error
 | D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
-| D9 | 视觉语义色与夜间主题 | D4 | [~] | Compose 明暗主题、窗口资源、消息与提示分色，新增明暗切换仪器用例。待 CI 与真机可读性验收。 |
+| D9 | 视觉语义色与夜间主题 | D4 | [~] | `9901323` [CI #52328572417](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52328572417) 四项通过，JVM 62/62、模拟器 5/5，含明暗切换与渲染对比度。待独立测试设备或经确认的并行安装方案完成真机检查。 |
 | D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | 需求已登记：右侧只读预览、下拉刷新与批量操作、每个会话独立模型和推理强度。待 D8。 |
 
 ### CI 构建执行规则
@@ -377,7 +377,18 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 - `git diff --check`、`bash -n tests/native/connected.sh` 通过。`python -B` 使用 `ElementTree` 解析清单及两套主题 XML；按 sRGB 相对亮度检查每套主题 19 组前景/背景，最小对比度分别为 5.73:1 和 6.91:1。
 - `python -B` 对 `connected.sh` 内的报告检查器做内存模拟，接受五项全部通过的报告，拒绝空报告、缺主题、缺聊天、错误测试类、跳过、失败和异常。新增 `ThemeUiTest.conversationFollowsSystemTheme` 切换系统明暗配置，采样渲染像素并检查长回复换行、展开工具输出。
-- 下一步：由 CI 运行 `gradle testDebugUnitTest assembleDebug --no-daemon` 和 `gradle connectedDebugAndroidTest --no-daemon`，另核对 APK 与测试报告。
+
+### D9 CI 记录（2026-12-28 UTC）
+
+分支 `ci/native-direct-d9-20261228`，提交 `99013230469d01f5a26794f18b28f4f1b1ebe846`，[GitHub Actions #52328572417](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52328572417)。
+
+- `app-server-contract` 通过。已下载报告：CLI `0.178.0`，12 份 schema，5 条脱敏帧，隔离 `thread/list` 返回空列表，构造样例与仓库完全一致。
+- `test-and-package` 通过。引擎 30/30、设置页 smoke 通过、模拟桥接 1/1。下载网页产物后，`sha256sum -c codex-ui.zip.sha256`、ZIP CRC 通过；包内 21 个文件逐个对照提交内容一致。
+- `android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 62/62。[APK 产物](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52328572417/artifacts/18064496173) 中的 `codex-ui-android.apk` 本体 17,237,816 字节，SHA-256 `17fe592804df69a7b0259e7ff4f2df4775fc8adadaa5ea6de82a01747b947511`。`sha256sum -c codex-ui-android.apk.sha256` 通过，匹配构建日志。CRC、清单、资源、11 个 DEX 检查通过，含主题及提示组件，未发现仪器测试类、模拟服务或协议样例。
+
+- `android-compose-device` 通过。`gradle connectedDebugAndroidTest --no-daemon`，已下载[仪器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52328572417/artifacts/18062978446)并核对 XML 和 `stream-metrics.txt`。Android 14 模拟器 5/5，失败、异常、跳过均为 0，合计 27.032 秒。`conversationFollowsSystemTheme` 2.760 秒；长列表流式阶段 2,250 ms，200 条消息、600 个增量，缺失、重复、内容或终态错误均为 0。非标签构建，未发布。
+
+**安装限制与下一步**：对照两个 CI APK 的 v2 签名块，签名证书 SHA-256 前缀分别为 `77f8e8fdde0e32e9`（D8 `fd4ce72`）和 `010de1d80e5bccba`（D9 `9901323`）。包名相同、证书不同，无法直接覆盖安装。保留旧版和应用数据，不自动卸载。真机视觉验收请用未安装旧版的测试设备，或经确认后使用独立包名构建测试版。尚未在真机上安装 D9 或执行任何真实模型、插件动作。
 
 ## 变更日志
 
@@ -414,4 +425,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：记录 D8 首次 CI #52305715928 的三项成功与模拟器失败；修正服务端测试连接清理和插件字符串解析，保留原仪器测试脚本。
 - 2026-12-28：`fd4ce72` 通过 D8 CI #52307282404，JVM 62/62、模拟器 4/4；核验 APK SHA-256 和仪器报告，D8 余同机 Termux 真机验收。
 - 2026-12-28：推进 D9，加入明暗配色、系统栏与启动背景、对话和审批语义色，以及 Compose 明暗切换回归；保留 D8 真机验收和 D10 需求。
+- 2026-12-28：`9901323` 通过 CI #52328572417，JVM 62/62、模拟器 5/5，核对四项产物。记录 D8 与 D9 调试签名不一致，D9 保留 `[~]` 待真机验收。
 
