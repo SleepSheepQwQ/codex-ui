@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -368,7 +369,7 @@ private fun ConnectionBar(
             OutlinedTextField(
                 value = endpoint,
                 onValueChange = onEndpointChange,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("endpoint"),
                 singleLine = true,
                 shape = RectangleShape,
                 label = { Text("app-server 地址") },
@@ -484,7 +485,7 @@ private fun Composer(
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChange,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("composer"),
                 minLines = 1,
                 maxLines = 4,
                 shape = RectangleShape,

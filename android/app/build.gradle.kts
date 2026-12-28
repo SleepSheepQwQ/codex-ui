@@ -14,7 +14,11 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.1.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    // Use the same schema-checked frames as the JVM tests, never in the shipped APK.
+    sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
 
     buildTypes {
         release {
@@ -53,4 +57,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling:1.7.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.7.4")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginDefaults
@@ -97,7 +98,7 @@ fun PluginEditor(
         OutlinedTextField(
             value = code,
             onValueChange = { code = it },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("pluginCode"),
             minLines = 8,
             maxLines = 16,
             shape = RectangleShape,

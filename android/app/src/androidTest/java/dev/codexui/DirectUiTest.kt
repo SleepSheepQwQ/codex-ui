@@ -1,0 +1,215 @@
+package dev.codexui
+
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.codexui.domain.ConversationState
+import dev.codexui.plugin.SharedPreferencesPluginStore
+import dev.codexui.state.CodexViewModel
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class DirectUiTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val server = LoopbackServer()
+    private lateinit var model: CodexViewModel
+
+    private fun awaitState(predicate: (ConversationState) -> Boolean) {
+        ui.waitUntil(15_000) { predicate(model.state.value) }
+        ui.waitForIdle()
+    }
+
+    private fun icon(description: String) = ui.onNodeWithContentDescription(description)
+    private fun text(value: String) = ui.onNodeWithText(value)
+    private fun compose(message: String) =
+        ui.onNodeWithTag("composer").performTextReplacement(message)
+
+    @Before
+    fun connect() {
+        val activity = ui.activity
+        model = ui.runOnIdle { ViewModelProvider(activity)[CodexViewModel::class.java] }
+        val endpoint = server.listen()
+        ui.onNodeWithTag("endpoint").performTextReplacement(endpoint)
+        compose("hello")
+        icon("发送").assertIsNotEnabled()
+        text("连接").performClick()
+        server.handshake()
+        server.loadLists()
+        awaitState { it.ready && it.models.size == 2 && it.threads.size == 1 }
+        icon("发送").assertIsEnabled()
+        assertNull(model.state.value.threadId)
+    }
+
+    @After
+    fun disconnect() {
+        try {
+            if (::model.isInitialized) ui.runOnIdle { model.disconnect() }
+        } finally {
+            server.close()
+        }
+    }
+
+    private fun startTurn(selected: Boolean = false): JsonObject {
+        icon("发送").performClick()
+        val reply = if (selected) {
+            """{"thread":{"id":"t","cwd":"/example"},"model":"m","reasoningEffort":"high"}"""
+        } else """{"thread":{"id":"t","cwd":"/example"}}"""
+        val create = server.reply("thread/start", reply)
+        if (selected) {
+            assertEquals("m", create.getValue("model").jsonPrimitive.content)
+            val config = create.getValue("config").jsonObject
+            assertEquals("high", config.getValue("model_reasoning_effort").jsonPrimitive.content)
+        }
+        val params = server.startTurn()
+        assertEquals("t", params.getValue("threadId").jsonPrimitive.content)
+        assertEquals("hello", params.getValue("input").jsonArray.single().jsonObject["text"]?.jsonPrimitive?.content)
+        awaitState { it.ready && it.turnId == "r" }
+        icon("中断").assertIsEnabled()
+        return params
+    }
+
+    @Test
+    fun selectModelSaveAndRunPlugin() {
+        icon("设置").performClick()
+        text("模型：base").performClick()
+        text("m").performClick()
+        text("推理强度：low").performClick()
+        text("high").performClick()
+        val script = """return "check-" + ctx.model + "-" + ctx.effort;"""
+        ui.onNodeWithTag("pluginCode").performScrollTo().performTextReplacement(script)
+        text("保存并运行").performScrollTo().performClick()
+        ui.waitUntil(10_000) { model.pluginLogs.value.any { it.endsWith("→ check-m-high") } }
+        ui.onNodeWithText("→ check-m-high", substring = true).performScrollTo().assertIsDisplayed()
+        val saved = SharedPreferencesPluginStore(ui.activity).load()
+        assertEquals(script, saved.first().code)
+        icon("返回对话").performClick()
+        val sent = startTurn(selected = true)
+        assertEquals("m", sent.getValue("model").jsonPrimitive.content)
+        assertEquals("high", sent.getValue("effort").jsonPrimitive.content)
+    }
+
+    @Test
+    fun streamAndScroll() {
+        startTurn()
+        val expected = (1..200).associate { "i$it" to "row-$it-end" }
+        val started = SystemClock.elapsedRealtime()
+        var deltas = 0
+        for (batch in (1..expected.size).chunked(20)) {
+            // Interleave multiple items; don't give the reducer a final snapshot
+            // that could mask missing or duplicated deltas.
+            for (part in 0..2) {
+                for (index in batch) {
+                    val delta = when (part) {
+                        0 -> "row-"
+                        1 -> index.toString()
+                        else -> "-end"
+                    }
+                    server.send("""{"method":"item/agentMessage/delta","params":{
+                        "threadId":"t","turnId":"r","itemId":"i$index","delta":"$delta"}}""")
+                    deltas++
+                }
+            }
+            awaitState { it.lastAgentText == "row-${batch.last()}-end" }
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            text("row-${batch.last()}-end").assertIsDisplayed()
+        }
+        server.send("""{"method":"turn/completed","params":{"threadId":"t",
+            "turn":{"id":"r","status":"completed","items":[]}}}""")
+        awaitState { it.lastTurnStatus == "completed" }
+        val elapsedMs = SystemClock.elapsedRealtime() - started
+        val items = model.state.value.items.values
+        val ids = items.map { it.id }
+        val missing = (expected.keys - ids.toSet()).size
+        val duplicates = ids.size - ids.toSet().size
+        val invalid = items.count { !it.completed || it.turnId != "r" || it.text != expected[it.id] }
+        Log.i("CodexUiD8", "rows=${items.size} deltas=$deltas elapsedMs=$elapsedMs " +
+            "missing=$missing duplicates=$duplicates invalid=$invalid")
+        assertEquals(expected.keys.toList(), ids)
+        assertEquals(0, invalid)
+        for (index in listOf(1, 100, 200)) {
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(expected.size - index)
+            text("row-$index-end").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun resumeAfterRestartKeepsDraft() {
+        startTurn()
+        server.sendFixture("completed")
+        awaitState { it.lastTurnStatus == "completed" }
+        text("hello!").assertIsDisplayed()
+        compose("still editing")
+        server.restart()
+        server.handshake()
+        val resume = server.reply("thread/resume", """{"thread":{"id":"t"}}""")
+        assertEquals("t", resume.getValue("threadId").jsonPrimitive.content)
+        server.reply("thread/turns/list", """{"data":[{"id":"r","status":"completed",
+            "items":[{"id":"i","type":"agentMessage","text":"recovered"}]}]}""")
+        server.loadLists()
+        awaitState { it.ready && it.lastAgentText == "recovered" && it.models.size == 2 }
+        text("recovered").assertIsDisplayed()
+        ui.onNodeWithTag("composer").assertTextContains("still editing")
+        icon("发送").assertIsEnabled()
+        server.assertIdle()
+    }
+
+    @Test
+    fun steerAnswerDeclineAndInterrupt() {
+        startTurn()
+        compose("more")
+        icon("插话").performClick()
+        val params = server.reply("turn/steer", """{"turnId":"r"}""")
+        assertEquals("r", params.getValue("expectedTurnId").jsonPrimitive.content)
+        assertEquals("more", params.getValue("input").jsonArray.single().jsonObject["text"]?.jsonPrimitive?.content)
+        awaitState { it.ready }
+        server.sendFixture("questions")
+        awaitState { it.requests.size == 1 }
+        text("提交").assertIsNotEnabled()
+        text("B\nSecond").performScrollTo().performClick()
+        text("提交").assertIsNotEnabled()
+        ui.onNodeWithTag("answer:notes").performScrollTo().performTextReplacement("custom")
+        text("提交").assertIsEnabled().performClick()
+        server.expectFixture("answered")
+        awaitState { it.requests.isEmpty() }
+        server.sendFixture("approval")
+        awaitState { it.requests.size == 1 }
+        text("pwd").assertIsDisplayed()
+        text("拒绝").performClick()
+        server.expectFixture("commandDeclined")
+        awaitState { it.requests.isEmpty() }
+        icon("中断").performClick()
+        val interrupt = server.reply("turn/interrupt", "{}")
+        assertEquals("t", interrupt.getValue("threadId").jsonPrimitive.content)
+        assertEquals("r", interrupt.getValue("turnId").jsonPrimitive.content)
+        server.send("""{"method":"turn/completed","params":{"threadId":"t",
+            "turn":{"id":"r","status":"interrupted","items":[]}}}""")
+        awaitState { it.ready && !it.busy }
+        text("回合 1 · 已中断").assertIsDisplayed()
+        icon("发送").assertIsNotEnabled()
+        server.assertIdle()
+    }
+}

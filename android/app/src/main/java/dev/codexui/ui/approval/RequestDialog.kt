@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -177,7 +178,7 @@ private fun AnswerField(question: Question, value: String, onChange: (String) ->
             value = value,
             onValueChange = onChange,
             label = { Text(if (question.options.isEmpty()) "回答" else "其他回答") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("answer:${question.id}"),
             singleLine = question.secret,
             keyboardOptions = if (question.secret) KeyboardOptions(keyboardType = KeyboardType.Password)
                 else KeyboardOptions.Default,

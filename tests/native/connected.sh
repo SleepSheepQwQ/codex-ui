@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# CI only. Instrumentation runs both peers on the emulator's own loopback.
+set -euo pipefail
+cd android
+adb logcat -c
+metrics() { adb logcat -d -v raw CodexUiD8:I "*:S" | tee stream-metrics.txt; }
+trap metrics EXIT
+gradle connectedDebugAndroidTest --no-daemon
+trap - EXIT
+metrics
+grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
+python3 - <<'PY'
+from pathlib import Path
+from xml.etree import ElementTree
+
+required = {
+    "streamAndScroll", "selectModelSaveAndRunPlugin",
+    "resumeAfterRestartKeepsDraft", "steerAnswerDeclineAndInterrupt",
+}
+for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
+    for case in ElementTree.parse(report).iter("testcase"):
+        if case.get("classname") != "dev.codexui.DirectUiTest":
+            continue
+        if not any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+            print(f"{case.get('name')}: {case.get('time')}s")
+            required.discard(case.get("name"))
+if required:
+    raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
+PY

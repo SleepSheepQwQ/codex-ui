@@ -83,7 +83,7 @@ await api.archive(old);
 await api.send("接手这份交接说明：\n" + summary, { threadId: next });
 ```
 
-## 运行
+## 运行网页端（Node 桥）
 
 ```sh
 npm install
@@ -107,10 +107,11 @@ npm start            # http://127.0.0.1:8787
 **先核对版本。** `109d9c5` 的桥接版 APK 仍须按上面的网页端步骤启动 `npm start`，
 使用 `http://127.0.0.1:8787`。仅更换地址不能让旧 APK 直连。
 
-以下适用于 `android/` 的**直连开发版**（目标 CLI `0.178.0`，待 CI 和设备验收）。
-它通过 OkHttp WebSocket 连接同机 Termux，无需 `server.mjs`：
+`android/` 的**直连开发版**通过 OkHttp WebSocket 连接同机 Termux，无需 `server.mjs`。
+CLI `0.178.0` 的隔离握手、JVM 测试及 APK 构建已在 `aaa8199` 通过；
+这不是同机真机验收。WebSocket 协议仍属实验性，其他版本须重新验证。
 
-1. Termux 里明确启动后端：`codex app-server --listen ws://127.0.0.1:8787`
+1. 在 Termux 进入目标工作目录，手动启动后端：`codex app-server --listen ws://127.0.0.1:8787`
 2. 安装对应提交的 CI 产物 `codex-ui-android.apk`，打开后保持默认
    `ws://127.0.0.1:8787`，点连接。旧 HTTP 或 `/ws` 地址须先确认迁移；握手成功才保存地址。
    如果启用了 capability-token 鉴权，在连接栏输入令牌；它只通过
@@ -121,15 +122,19 @@ npm start            # http://127.0.0.1:8787
 上述无鉴权命令仅供联调；其他本机应用也可能访问回环端口。日常使用可在启动命令后添加
 `--ws-auth capability-token --ws-token-file /absolute/path/to/token`，在 APK 单独输入
 该文件中的令牌，不要放进 URL。鉴权失败不匿名重试；可在设置页断开连接。
-网页端与直连版同时运行时应使用不同端口。直连版不会自动回退到旧桥。
+若同时使用网页端，另开终端运行 `PORT=8788 npm start`，浏览器打开
+`http://127.0.0.1:8788`。APK 仍用 `8787`，不会自动回退到旧桥。
+临时断线时，前台最多重试 6 次，只恢复该地址上最近确认的会话；
+发送结果未知时，请先核对历史，应用不会自动重发。
 
 APK 设置页也提供同一套插件契约：插件保存在应用偏好设置中，可编辑、手动运行，
 并按 app-server 事件触发。原生侧使用 Kotlin 数据沙箱解释器，不依赖 WebView，
 也没有 `eval`、反射或任意网络/文件系统权限。网页桥启动后可在
 `http://127.0.0.1:8787/native-preview.html` 查看早期布局静态示意，实际界面以 APK 为准。
 
-CI 执行 `gradle testDebugUnitTest assembleDebug`；桥接回归测试
-`node --test tests/bridge.test.mjs` 使用模拟后端。手机上无需构建或运行集成实验。
+解压 CI 的 `codex-ui-apk` 后，在同一目录执行 `sha256sum -c codex-ui-android.apk.sha256`。
+`android-compose-device` 在模拟器内用模拟 WebSocket 运行 `connectedDebugAndroidTest`。
+真机验收状态及构建记录见[协调文档](docs/NATIVE_REWRITE_COORDINATION.md)。
 
 ## 测试
 
@@ -146,8 +151,8 @@ npm test
 
 ## 发行
 
-GitHub Actions 每次推送都跑两套测试并打包 `codex-ui.zip`（附 `.sha256`）；
-打 `v*` 标签会把它们挂到 Release。
+GitHub Actions 在推送到 `main`、PR、手动触发和 `v*` 标签时构建网页 ZIP 和调试 APK，
+附 SHA-256。只有标签构建会将产物挂到 Release。
 
 ## 安全
 

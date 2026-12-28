@@ -89,7 +89,7 @@ await api.archive(old);
 await api.send("Continue from this handoff note:\n" + summary, { threadId: next });
 ```
 
-## Run
+## Run the web client (Node bridge)
 
 ```sh
 npm install
@@ -115,11 +115,12 @@ should share the bridge rather than spawn their own.
 bridge: run `npm start` as above and use `http://127.0.0.1:8787`. Changing
 the address alone cannot enable direct connections in that APK.
 
-These steps are for the **direct development build** in `android/` (target
-CLI `0.178.0`, pending CI and device validation). It uses OkHttp WebSocket
-to reach Termux on the same phone without `server.mjs`:
+The **direct development build** in `android/` uses OkHttp WebSocket to reach
+Termux on the same phone without `server.mjs`. The isolated CLI `0.178.0`
+handshake, JVM tests and APK build passed at `aaa8199`. Same-phone validation
+is pending. The WebSocket protocol is experimental; retest other CLI versions.
 
-1. In Termux, start the server explicitly:
+1. In Termux, enter your project directory and start the server explicitly:
    `codex app-server --listen ws://127.0.0.1:8787`
 2. Install `codex-ui-android.apk` from the matching CI build, keep the default
    `ws://127.0.0.1:8787`, and tap connect. Confirm migration of old HTTP or
@@ -134,8 +135,12 @@ to reach Termux on the same phone without `server.mjs`:
 The unauthenticated command is for testing; other local apps can reach loopback.
 For regular use, append `--ws-auth capability-token --ws-token-file /absolute/path/to/token`
 and enter the file's token in the APK, never in the URL. Authentication failures
-do not trigger anonymous retries. Disconnect in Settings. Use different ports
-when running the web bridge and direct client together; there is no fallback.
+do not trigger anonymous retries. Disconnect in Settings. To use the web client
+alongside the APK, run `PORT=8788 npm start` in another terminal and open
+`http://127.0.0.1:8788`. The APK stays on `8787` and never falls back to the bridge.
+After a transient disconnect it retries up to six times in the foreground and
+resumes only the last confirmed thread for that address. Check history if a
+send is unconfirmed; it is never retried automatically.
 
 The native settings screen also includes the same plugin contract: plugins are
 stored in app preferences, can be edited or run manually, and can subscribe to
@@ -143,8 +148,10 @@ app-server events. The APK uses a Kotlin data-only interpreter (no WebView,
 `eval`, reflection, or arbitrary network/filesystem access). The static preview
 at `http://127.0.0.1:8787/native-preview.html` is only an early layout mockup.
 
-CI runs `gradle testDebugUnitTest assembleDebug` and exercises a fake stdio
-backend with `node --test tests/bridge.test.mjs`. No phone build is required.
+Extract the `codex-ui-apk` CI artifact and run `sha256sum -c codex-ui-android.apk.sha256`
+in that directory. `android-compose-device` runs `connectedDebugAndroidTest`
+against a mock WebSocket inside the emulator. See the [coordination notes](docs/NATIVE_REWRITE_COORDINATION.md)
+for build evidence and phone validation status.
 
 ## Test
 
@@ -161,8 +168,9 @@ npm test
 
 ## Release
 
-GitHub Actions runs both suites on every push and packages `codex-ui.zip`
-(+ `.sha256`). Tagging `v*` attaches them to the release.
+GitHub Actions builds the web ZIP and debug APK with SHA-256 files on pushes
+to `main`, pull requests, manual dispatches and `v*` tags. Only tag builds
+attach the artifacts to a release.
 
 ## Security
 
