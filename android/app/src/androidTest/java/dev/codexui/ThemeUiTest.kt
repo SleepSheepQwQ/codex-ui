@@ -1,5 +1,8 @@
 package dev.codexui
 
+import android.app.UiModeManager
+import android.content.res.Configuration
+import android.view.WindowInsetsController
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.ColorScheme
@@ -9,11 +12,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -21,13 +26,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
 import dev.codexui.ui.conversation.Conversation
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +45,44 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class ThemeUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 31)
+    fun previewWindowAndControlsFollowNightMode() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        // Never override the regular app's mode or the device-wide preference.
+        assumeTrue(context.packageName == "dev.codexui.preview")
+        assertEquals("dev.codexui.preview.test", instrumentation.context.packageName)
+        assertEquals("Codex UI Preview", context.applicationInfo.loadLabel(context.packageManager).toString())
+        val modes = checkNotNull(context.getSystemService(UiModeManager::class.java))
+        try {
+            for (dark in listOf(false, true)) {
+                modes.setApplicationNightMode(if (dark) UiModeManager.MODE_NIGHT_YES else UiModeManager.MODE_NIGHT_NO)
+                ui.waitUntil(10_000) {
+                    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                        if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+                }
+                instrumentation.waitForIdleSync()
+                val background = if (dark) Color(0xFF101416) else Color(0xFFF7F8F8)
+                ui.activityRule.scenario.onActivity {
+                    val window = it.window
+                    assertEquals(background.toArgb(), window.statusBarColor)
+                    assertEquals(background.toArgb(), window.navigationBarColor)
+                    val flags = checkNotNull(window.insetsController).systemBarsAppearance
+                    val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    assertEquals(if (dark) 0 else light, flags and light)
+                }
+                checkText("输入消息", if (dark) Color(0xFF171C1F) else background)
+                ui.onNodeWithText("连接").assertIsEnabled()
+                checkText("连接", if (dark) Color(0xFFB9CFDE) else Color(0xFF425362))
+            }
+        } finally {
+            modes.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
+            instrumentation.waitForIdleSync()
+        }
+    }
 
     @Test
     fun conversationFollowsSystemTheme() {
@@ -95,7 +142,8 @@ class ThemeUiTest {
     // Check the rendered text area, not just the palette: swapping speakers or
     // overriding the inherited content color must also fail this test.
     private fun checkText(text: String, background: Color) {
-        val pixels = ui.onNodeWithText(text).assertIsDisplayed().captureToImage().toPixelMap()
+        val pixels = ui.onNodeWithText(text, useUnmergedTree = true)
+            .assertIsDisplayed().captureToImage().toPixelMap()
         val base = background.luminance()
         var matching = 0
         var contrasting = 0

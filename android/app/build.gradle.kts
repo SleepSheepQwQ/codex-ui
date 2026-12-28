@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// The emulator and physical device must use the same app/test APK pair.
+// A separate application ID keeps existing installs and their preferences intact.
+val previewDebug = providers.gradleProperty("codexPreview").orNull == "true"
+
 android {
     namespace = "dev.codexui"
     compileSdk = 34
@@ -14,6 +18,7 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.1.1"
+        manifestPlaceholders["appLabel"] = "Codex UI"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -21,6 +26,13 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
 
     buildTypes {
+        getByName("debug") {
+            if (previewDebug) {
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-preview"
+                manifestPlaceholders["appLabel"] = "Codex UI Preview"
+            }
+        }
         release {
             isMinifyEnabled = false
         }

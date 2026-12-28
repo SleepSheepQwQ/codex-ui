@@ -390,6 +390,12 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 **安装限制与下一步**：对照两个 CI APK 的 v2 签名块，签名证书 SHA-256 前缀分别为 `77f8e8fdde0e32e9`（D8 `fd4ce72`）和 `010de1d80e5bccba`（D9 `9901323`）。包名相同、证书不同，无法直接覆盖安装。保留旧版和应用数据，不自动卸载。真机视觉验收请用未安装旧版的测试设备，或经确认后使用独立包名构建测试版。尚未在真机上安装 D9 或执行任何真实模型、插件动作。
 
+### D9 并行安装（2026-12-28 UTC）
+
+基于 `940e6d9`，分支 `ci/native-direct-d9-preview-20261228`。仅 `-PcodexPreview=true` 的 Debug 使用 `dev.codexui.preview`（桌面名 Codex UI Preview），普通构建仍为 `dev.codexui`。CI 模拟器执行 `gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon`，校验包名、入口类、仪器目标与签名后上传同一对 APK 到独立产物 `codex-ui-preview`，不进入发布附件。
+
+同机先检查包名是否空闲并核验 `SHA256SUMS`，仅在新预览版上运行 `dev.codexui.ThemeUiTest`。系统栏测试仅覆盖应用自身的模式，结束后恢复跟随系统。不得卸载原版或覆盖其他签名。模拟测试不连接用户后端，不能替代 D8。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -426,4 +432,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：`fd4ce72` 通过 D8 CI #52307282404，JVM 62/62、模拟器 4/4；核验 APK SHA-256 和仪器报告，D8 余同机 Termux 真机验收。
 - 2026-12-28：推进 D9，加入明暗配色、系统栏与启动背景、对话和审批语义色，以及 Compose 明暗切换回归；保留 D8 真机验收和 D10 需求。
 - 2026-12-28：`9901323` 通过 CI #52328572417，JVM 62/62、模拟器 5/5，核对四项产物。记录 D8 与 D9 调试签名不一致，D9 保留 `[~]` 待真机验收。
+- 2026-12-28：推进 D9 并行安装，新增独立包名预览构建、同签名仪器包、窗口和输入控件明暗回归，待 CI 与真机验收。
 

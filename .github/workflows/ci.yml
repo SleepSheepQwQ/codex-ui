@@ -150,6 +150,14 @@ jobs:
           enable-hw-keyboard: true
           disable-spellchecker: true
           script: bash tests/native/connected.sh
+      - name: Verify and package the tested preview APKs
+        run: bash tests/native/package-preview.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-ui-preview
+          path: dist/preview/
+          if-no-files-found: error
+          compression-level: 0
       - name: Upload instrumented test evidence
         if: always()
         uses: actions/upload-artifact@v4

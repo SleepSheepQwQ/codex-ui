@@ -111,6 +111,12 @@ should share the bridge rather than spawn their own.
 
 ## Android APK
 
+**Side-by-side install:** Extract `codex-ui-preview` from CI, run `sha256sum -c SHA256SUMS`
+and install only `codex-ui-preview.apk` (Codex UI Preview, `dev.codexui.preview`).
+Its data is separate. `codex-ui-preview-test.apk` is only for instrumentation with the
+matching build. CI debug signatures can differ across runs. Don't uninstall an app
+with data you need if an update is rejected.
+
 **Check your build first.** The APK built from `109d9c5` still needs the web
 bridge: run `npm start` as above and use `http://127.0.0.1:8787`. Changing
 the address alone cannot enable direct connections in that APK.
