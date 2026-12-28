@@ -141,7 +141,7 @@ error
 | D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
-| D9 | 视觉语义色与夜间主题 | D4 | [~] | `9901323` [CI #52328572417](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52328572417) 四项通过，JVM 62/62、模拟器 5/5，含明暗切换与渲染对比度。待独立测试设备或经确认的并行安装方案完成真机检查。 |
+| D9 | 视觉语义色与夜间主题 | D4 | [~] | `9901323` 四项通过；并行预览 `214c30b` 的系统栏断言失败，修正 Android 14 上的主题读取方式后待重跑 CI。真机验收单独记录。 |
 | D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | 需求已登记：右侧只读预览、下拉刷新与批量操作、每个会话独立模型和推理强度。待 D8。 |
 
 ### CI 构建执行规则
@@ -396,6 +396,12 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 同机先检查包名是否空闲并核验 `SHA256SUMS`，仅在新预览版上运行 `dev.codexui.ThemeUiTest`。系统栏测试仅覆盖应用自身的模式，结束后恢复跟随系统。不得卸载原版或覆盖其他签名。模拟测试不连接用户后端，不能替代 D8。
 
+### D9 预览版首次 CI（2026-12-28 UTC）
+
+`214c30b` [CI #52333051414](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52333051414)：`app-server-contract`、`test-and-package`、`android-native-apk` 通过（JVM 62/62）。`android-compose-device` 失败，`gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon` 报告 5/6，未生成预览包。普通 APK 的 `sha256sum -c codex-ui-android.apk.sha256` 通过，不能作为预览包安装。
+
+`previewWindowAndControlsFollowNightMode` 在 Android 14 下读到浅色系统栏标志 `0`（预期 `24`）。[AOSP 的变更说明](https://android.googlesource.com/platform/frameworks/base/+/07cc5b73b870fb96896d95a67a036ff88362ba20) 解释了仅用窗口主题设置标志时的读取差异。仪器测试在 API 31–34 查看 DecorView，API 35 起查看 InsetsController，分别断言两条系统栏，保留背景和像素对比度检查。未改应用主题。`git diff --check`、对 `tests/native/connected.sh` 和 `tests/native/package-preview.sh` 分别执行 `bash -n` 通过；下一步重跑四项 CI。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -433,4 +439,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：推进 D9，加入明暗配色、系统栏与启动背景、对话和审批语义色，以及 Compose 明暗切换回归；保留 D8 真机验收和 D10 需求。
 - 2026-12-28：`9901323` 通过 CI #52328572417，JVM 62/62、模拟器 5/5，核对四项产物。记录 D8 与 D9 调试签名不一致，D9 保留 `[~]` 待真机验收。
 - 2026-12-28：推进 D9 并行安装，新增独立包名预览构建、同签名仪器包、窗口和输入控件明暗回归，待 CI 与真机验收。
+- 2026-12-28：记录 D9 预览版首次 CI 的单项失败，修正 Android 14 上对 XML 主题系统栏标志的读取，待 CI 复验。
 

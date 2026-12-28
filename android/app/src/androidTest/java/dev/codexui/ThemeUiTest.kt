@@ -2,6 +2,9 @@ package dev.codexui
 
 import android.app.UiModeManager
 import android.content.res.Configuration
+import android.os.Build
+import android.view.View
+import android.view.Window
 import android.view.WindowInsetsController
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -69,10 +72,7 @@ class ThemeUiTest {
                     val window = it.window
                     assertEquals(background.toArgb(), window.statusBarColor)
                     assertEquals(background.toArgb(), window.navigationBarColor)
-                    val flags = checkNotNull(window.insetsController).systemBarsAppearance
-                    val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    assertEquals(if (dark) 0 else light, flags and light)
+                    assertLightSystemBars(window, expected = !dark)
                 }
                 checkText("输入消息", if (dark) Color(0xFF171C1F) else background)
                 ui.onNodeWithText("连接").assertIsEnabled()
@@ -82,6 +82,25 @@ class ThemeUiTest {
             modes.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
             instrumentation.waitForIdleSync()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun assertLightSystemBars(window: Window, expected: Boolean) {
+        // Through Android 14, PhoneWindow applies XML light-bar attributes to
+        // the decor view only. The insets getter then reports 0 even in light mode.
+        val status: Boolean
+        val navigation: Boolean
+        if (Build.VERSION.SDK_INT >= 35) {
+            val flags = checkNotNull(window.insetsController).systemBarsAppearance
+            status = flags and WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS != 0
+            navigation = flags and WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS != 0
+        } else {
+            val flags = window.decorView.systemUiVisibility
+            status = flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR != 0
+            navigation = flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR != 0
+        }
+        assertEquals("Light status bar", expected, status)
+        assertEquals("Light navigation bar", expected, navigation)
     }
 
     @Test
