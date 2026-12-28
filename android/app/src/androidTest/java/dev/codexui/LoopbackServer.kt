@@ -101,7 +101,8 @@ internal class LoopbackServer : AutoCloseable {
     fun assertIdle() = assertFalse("Unexpected extra client frame", frames.isNotEmpty())
 
     override fun close() {
-        if (::peer.isInitialized) peer.cancel()
+        // Only the client has an OkHttp Call to cancel. MockWebServer owns the
+        // upgraded server socket and closes it on shutdown.
         server.shutdown()
     }
 }

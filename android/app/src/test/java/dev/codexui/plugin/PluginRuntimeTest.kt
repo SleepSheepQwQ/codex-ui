@@ -75,6 +75,19 @@ class PluginRuntimeTest {
     }
 
     @Test
+    fun quotedOperatorsAndDelimitersRemainStrings() = runBlocking {
+        val runtime = PluginRuntime()
+        val host = FakeHost()
+        val script = """return "check-" + ctx.model + "-" + ctx.effort;"""
+        assertEquals("check-model-high", runtime.run(script, host))
+        assertEquals("!+;})", runtime.run("""return "!" + "+" + ";" + "}" + ")";""", host))
+        assertEquals(";", runtime.run("""return ";";""", host))
+        assertEquals(-3L, runtime.run("return 1 - 4;", host))
+        runtime.run("""api.log(")");""", host)
+        assertEquals(listOf(")"), host.logs)
+    }
+
+    @Test
     fun checkRejectsUnsupportedSyntaxAndStopGuardsLoops() = runBlocking {
         val runtime = PluginRuntime()
         assertTrue(runtime.check("var x = ;").ok.not())

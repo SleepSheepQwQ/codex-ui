@@ -102,7 +102,8 @@ class DirectUiTest {
         val script = """return "check-" + ctx.model + "-" + ctx.effort;"""
         ui.onNodeWithTag("pluginCode").performScrollTo().performTextReplacement(script)
         text("保存并运行").performScrollTo().performClick()
-        ui.waitUntil(10_000) { model.pluginLogs.value.any { it.endsWith("→ check-m-high") } }
+        ui.waitUntil(10_000) { model.pluginLogs.value.isNotEmpty() }
+        assertEquals("check-m-high", model.pluginLogs.value.last().substringAfter("→ "))
         ui.onNodeWithText("→ check-m-high", substring = true).performScrollTo().assertIsDisplayed()
         val saved = SharedPreferencesPluginStore(ui.activity).load()
         assertEquals(script, saved.first().code)

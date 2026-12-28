@@ -306,7 +306,7 @@ private class Parser(private val tokens: List<Token>) {
     private fun assignment(): Expression {
         val left = binary(0)
         val operator = peek().text
-        if (operator in setOf("=", "+=", "-=", "*=", "/=")) {
+        if (at(TokenKind.SYMBOL) && operator in setOf("=", "+=", "-=", "*=", "/=")) {
             cursor++
             if (left !is Expression.Identifier && left !is Expression.Member) error("左边不能被赋值")
             return Expression.Assignment(left, operator, assignment())
@@ -316,7 +316,7 @@ private class Parser(private val tokens: List<Token>) {
 
     private fun binary(minPrecedence: Int): Expression {
         var left = unary()
-        while (true) {
+        while (at(TokenKind.SYMBOL)) {
             val operator = peek().text
             val precedence = PRECEDENCE[operator] ?: break
             if (precedence < minPrecedence) break
@@ -333,7 +333,7 @@ private class Parser(private val tokens: List<Token>) {
 
     private fun unary(): Expression {
         if (accept("await")) return Expression.Await(unary())
-        if (peek().text in setOf("!", "-", "+")) {
+        if (at(TokenKind.SYMBOL) && peek().text in setOf("!", "-", "+")) {
             val operator = peek().text
             cursor++
             return Expression.Unary(operator, unary())
@@ -443,7 +443,7 @@ private class Parser(private val tokens: List<Token>) {
     }
 
     private fun accept(text: String): Boolean {
-        if (peek().text != text || peek().kind == TokenKind.STRING || peek().kind == TokenKind.NUMBER) return false
+        if (!at(text)) return false
         cursor++
         return true
     }
@@ -465,7 +465,9 @@ private class Parser(private val tokens: List<Token>) {
         return token.text
     }
 
-    private fun at(text: String): Boolean = peek().text == text
+    // Quoted operators, delimiters and keywords are data even in lookahead.
+    private fun at(text: String): Boolean =
+        (at(TokenKind.SYMBOL) || at(TokenKind.IDENT)) && peek().text == text
     private fun at(kind: TokenKind): Boolean = peek().kind == kind
     private fun atEnd(): Boolean = at(TokenKind.END)
     private fun peek(): Token = tokens[cursor]

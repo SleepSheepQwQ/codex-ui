@@ -329,7 +329,17 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 基于 `84cbcbb`，分支 `ci/native-direct-d8-20261228`。`android-compose-device` 在 API 34 模拟器中执行 `gradle connectedDebugAndroidTest --no-daemon`，由测试 APK 在 `127.0.0.1` 随机端口提供模拟 WebSocket。测试使用 `MainActivity`、真实 ViewModel 和传输客户端；命令只做拒绝，插件只读上下文。用例覆盖连接、模型与推理强度、插件保存运行、多题回答、插话、中断、重连恢复草稿及长列表滚动。流式测试分 10 批交错发送 200 条消息的 600 个增量，检查所有条目的顺序、内容和终态，并抽查界面。要求四项 JUnit 报告通过及 `stream-metrics.txt` 的缺失、重复和内容错误计数均为 0。
 
-`git diff --check`、`bash -n tests/native/connected.sh`、工作流 YAML 解析通过；不替代 CI。下一步核对四个 job、APK 本体 SHA-256 和模拟器报告。同机 Termux 真机测试尚未进行；需先取得真实模型和动作授权，不得用模拟结果替代。
+`git diff --check`、`bash -n tests/native/connected.sh`、工作流 YAML 解析通过。用内存 XML 测试报告检查器：接受四项通过，拒绝空报告、缺项、跳过、错误和失败。静态检查不替代 CI。
+
+### D8 CI 记录（2026-12-28 UTC）
+
+`ci/native-direct-d8-20261228` 的 `c57c7d88127a5d0a8a3c9e83c9a98a2104dac774`，[GitHub Actions #52305715928](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52305715928)：
+
+- `app-server-contract` 通过。已下载 `contract.json`，确认 `codex-cli 0.178.0`、12 份 schema、5 条脱敏实测帧，构造样例与仓库一致。隔离 CLI 仅执行握手及空 `thread/list`。
+- `test-and-package` 通过。引擎 30/30、设置页 smoke 通过、模拟桥接 1/1；`sha256sum -c codex-ui.zip.sha256` 和 ZIP CRC 均通过。
+- `android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM **61/61**（含 WebSocket 33/33）。已下载 [codex-ui-apk](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52305715928/artifacts/18054133854)，`codex-ui-android.apk` 本体 17,237,556 字节，SHA-256 `7b233dcea007f7ba464535fcafd920cc571a64664e2f6bede7ad2aa9109ba6fd`，与日志和 `sha256sum -c codex-ui-android.apk.sha256` 一致。CRC、清单、资源和 11 个 DEX 检查通过；未打包仪器测试、模拟服务和测试样例。
+
+- `android-compose-device` **失败**。`gradle connectedDebugAndroidTest --no-daemon` 的 XML 记录 4/4 在清理时因服务端 `RealWebSocket.cancel()` 空指针失败；设备日志另显示插件结果等待超时。流式计数 200 条、600 增量、2,964 ms，缺失/重复/内容错误均为 0，但不作为通过证据。改为由 `MockWebServer.shutdown()` 关闭模拟服务；修正解释器把引号内 `"-"` 当成一元负号的问题并补 JVM 用例。需在修复提交重跑全部 CI。未安装真机或调用真实模型。
 
 ## 变更日志
 
@@ -363,4 +373,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：推进 D7，加入连接/会话/回合作用域的插件等待日志、快速完成回放、重连隔离、只读调用参数白名单和按插件隔离的存储；新增插件事件与策略单测。
 - 2026-12-28：`aaa8199` 通过 CI #52280571851，D6/D7 的 JVM 61/61、Debug APK 构建、隔离 app-server 契约和网页回归全部通过；记录 APK SHA-256，设备验收留到 D8。
 - 2026-12-28：推进 D8：新增设备侧模拟 WebSocket 与 4 个 Compose 仪器用例，接入 CI 报告与 APK 校验文件，更新三语启动和恢复说明。
+- 2026-12-28：记录 D8 首次 CI #52305715928 的三项成功与模拟器失败；修正服务端测试连接清理和插件字符串解析，保留原仪器测试脚本。
 
