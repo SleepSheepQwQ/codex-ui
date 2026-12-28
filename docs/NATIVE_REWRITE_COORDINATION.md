@@ -141,7 +141,7 @@ error
 | D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
-| D9 | 视觉语义色与夜间主题 | D4 | [~] | `9901323` 四项通过；并行预览 `214c30b` 的系统栏断言失败，修正 Android 14 上的主题读取方式后待重跑 CI。真机验收单独记录。 |
+| D9 | 视觉语义色与夜间主题 | D4 | [~] | `1e14741` 模拟器 6/6，预览包校验被系统图标解析阻塞。改为解析 APK 清单，待重跑 CI 和真机验收。 |
 | D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | 需求已登记：右侧只读预览、下拉刷新与批量操作、每个会话独立模型和推理强度。待 D8。 |
 
 ### CI 构建执行规则
@@ -401,6 +401,12 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 `214c30b` [CI #52333051414](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52333051414)：`app-server-contract`、`test-and-package`、`android-native-apk` 通过（JVM 62/62）。`android-compose-device` 失败，`gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon` 报告 5/6，未生成预览包。普通 APK 的 `sha256sum -c codex-ui-android.apk.sha256` 通过，不能作为预览包安装。
 
 `previewWindowAndControlsFollowNightMode` 在 Android 14 下读到浅色系统栏标志 `0`（预期 `24`）。[AOSP 的变更说明](https://android.googlesource.com/platform/frameworks/base/+/07cc5b73b870fb96896d95a67a036ff88362ba20) 解释了仅用窗口主题设置标志时的读取差异。仪器测试在 API 31–34 查看 DecorView，API 35 起查看 InsetsController，分别断言两条系统栏，保留背景和像素对比度检查。未改应用主题。`git diff --check`、对 `tests/native/connected.sh` 和 `tests/native/package-preview.sh` 分别执行 `bash -n` 通过；下一步重跑四项 CI。
+
+### D9 预览版打包排障（2026-12-28 UTC）
+
+`1e14741` [CI #52336749457](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52336749457)：契约、网页、普通 APK 通过，JVM 62/62。普通 APK SHA-256 `f9bcbc722b9fd5aa37e966a404fa275517d431c18b511d39be4b96989629ec12`。Android 14 模拟器 6/6（30.258 秒），两项主题测试通过，200 条消息、600 个增量，2,994 ms，缺失、重复、错误均为 0。后续 `aapt dump badging` 无法解析系统图标 `0x01080093`，`android-compose-device` 整体失败。
+
+改用 `apkanalyzer manifest print` 解析成品，检查包名、标签、同一过滤器内的启动动作和类别、导出状态及唯一仪器目标；保留 `apksigner verify`。`bash -n tests/native/package-preview.sh`、`git diff --check` 及模拟清单检查（1 个正例、10 个反例）通过。需用同一提交重跑四项 CI。
 
 ## 变更日志
 
