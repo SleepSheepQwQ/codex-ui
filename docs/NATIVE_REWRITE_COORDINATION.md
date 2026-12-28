@@ -141,7 +141,7 @@ error
 | D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
-| D9 | 视觉语义色与夜间主题 | D4 | [~] | `1e14741` 模拟器 6/6，预览包校验被系统图标解析阻塞。改为解析 APK 清单，待重跑 CI 和真机验收。 |
+| D9 | 视觉语义色与夜间主题 | D4 | [~] | `f31ae43` 模拟器 6/6，清单校验通过；预览包证书比较失败，改用验签后的证书，待重跑 CI 和真机验收。 |
 | D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | 需求已登记：右侧只读预览、下拉刷新与批量操作、每个会话独立模型和推理强度。待 D8。 |
 
 ### CI 构建执行规则
@@ -408,6 +408,10 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 改用 `apkanalyzer manifest print` 解析成品，检查包名、标签、同一过滤器内的启动动作和类别、导出状态及唯一仪器目标；保留 `apksigner verify`。`bash -n tests/native/package-preview.sh`、`git diff --check` 及模拟清单检查（1 个正例、10 个反例）通过。需用同一提交重跑四项 CI。
 
+`f31ae43` [CI #52338417495](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52338417495)：契约、网页、普通 APK 通过，JVM 62/62。普通 APK SHA-256 `b329661cc5053383965ea0167d3b8eaf44403f6281cbfb4c55176bc357c10947`。模拟器 6/6（35.121 秒，流式 2,896 ms，三项错误计数均为 0），预览清单检查通过，`android-compose-device` 在比较签名时失败，未上传预览包。旧脚本只识别 `Signer #1`，日志不能区分提取失败与证书不一致。改用 `apksigner verify --print-certs-pem`，要求每包恰好一个不同的证书值、两包证书逐字节一致并记录指纹。
+
+将清单和证书检查提取到 `tests/native/verify_preview.py`，在模拟器任务启动前先执行 `python3 -B tests/native/test_verify_preview.py`。本地 6/6 通过，覆盖签名标签变化、重复报告、异常或缺失证书、异签、验签失败、错误包名和入口、错误仪器目标。`bash -n tests/native/package-preview.sh`、工作流 YAML 解析和 `git diff --check` 通过。模拟报告只验证检查逻辑，实际打包仍需 SDK 对两份 APK 分别验签。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -446,4 +450,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：`9901323` 通过 CI #52328572417，JVM 62/62、模拟器 5/5，核对四项产物。记录 D8 与 D9 调试签名不一致，D9 保留 `[~]` 待真机验收。
 - 2026-12-28：推进 D9 并行安装，新增独立包名预览构建、同签名仪器包、窗口和输入控件明暗回归，待 CI 与真机验收。
 - 2026-12-28：记录 D9 预览版首次 CI 的单项失败，修正 Android 14 上对 XML 主题系统栏标志的读取，待 CI 复验。
+- 2026-12-28：D9 模拟器两次 6/6；依次修正预览清单检查及证书提取，保留同签名门槛，待 CI 复验。
 
