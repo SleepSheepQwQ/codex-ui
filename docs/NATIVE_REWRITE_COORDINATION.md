@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**直连版已通过 D1–D7 的 CI 验收，最新验证提交 `aaa8199`，设备验收留到 D8。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
+> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；`fd4ce72` 通过 D8 的四项 CI（含 Android 14 模拟器），仍待同机 Termux 真机验收。** `109d9c5` 是桥接版，不能只换地址就直连。
 
 ## 目标与启动方式
 
@@ -140,7 +140,7 @@ error
 | D5 | 审批与工具提问 | D3 | [x] | `16ee94d` [JVM 49/49 和 Debug APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52252537512/job/161586996696) 通过。模拟覆盖命令与文件单次审批、补丁更新、原 ID 多题回复、跨客户端解决、防重和未知请求拒绝。设备交互留到 D8。 |
 | D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
-| D8 | CI、设备验收与交付 | D1–D7 | [~] | 新增模拟器回环测试、APK 校验文件和三语说明。待同一提交通过契约、网页、JVM、APK 与模拟器 CI，并单独取得同机 Termux 验收证据。 |
+| D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
 
 ### CI 构建执行规则
 
@@ -341,6 +341,22 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 - `android-compose-device` **失败**。`gradle connectedDebugAndroidTest --no-daemon` 的 XML 记录 4/4 在清理时因服务端 `RealWebSocket.cancel()` 空指针失败；设备日志另显示插件结果等待超时。流式计数 200 条、600 增量、2,964 ms，缺失/重复/内容错误均为 0，但不作为通过证据。改为由 `MockWebServer.shutdown()` 关闭模拟服务；修正解释器把引号内 `"-"` 当成一元负号的问题并补 JVM 用例。需在修复提交重跑全部 CI。未安装真机或调用真实模型。
 
+### D8 修复后复验（2026-12-28 UTC）
+
+分支 `ci/native-direct-d8-20261228`，提交 `fd4ce725b9e903c2706c29558126d0f084ac77e1`，[GitHub Actions #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404)。
+
+- `app-server-contract` 通过；`contract.json` 为 CLI `0.178.0`，12 份 schema，5 条脱敏实测帧，空 `thread/list`，构造样例与仓库一致。
+- `test-and-package` 通过；引擎 30/30、设置页 smoke 通过、模拟桥接 1/1。下载网页 ZIP 后 SHA-256 和 CRC 均通过，三语 README 与该提交逐字节一致。
+- `android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM **62/62**（插件运行时 5/5，直连 WebSocket 33/33）。已下载 [codex-ui-apk](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404/artifacts/18053434580)，`codex-ui-android.apk` 本体 17,237,556 字节，SHA-256 `0f4197638b95041b0ba9de3e8b3c2d23fcd98d0e0addb9403abcd0fefd980579`，与构建日志及校验文件一致。CRC、清单、资源、11 个 DEX 及测试代码与样例隔离检查通过。
+- `android-compose-device` 通过。`gradle connectedDebugAndroidTest --no-daemon`，已下载[仪器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404/artifacts/18053594492)并核对 XML 和 `stream-metrics.txt`。Android 14 x86_64 模拟器 **4/4**，无跳过，套件耗时 23.721 秒。插话/表单/拒绝审批/中断 8.749 秒，长列表 4.709 秒，重连恢复 3.612 秒，模型/插件 5.019 秒。长列表中流式阶段 2,180 ms，200 条消息、600 个增量，缺失 0、重复 0、内容或终态错误 0。该计时含批间 UI 等待与滚动，不代表真机性能。
+- 非标签构建，`attach-release-assets` 跳过。模拟器使用模拟服务，真实 CLI 仅与隔离探针对接；两者均不代表 APK 已直连真实 Termux。不在本机启动后端、执行插件动作或请求模型。
+
+**同机 Termux 验收：待明确授权。** 使用上面复验提交对应的 APK，先核对文件 SHA-256。记录 Android 版本、CLI 版本、鉴权模式和各项结果，禁止记录令牌、真实会话内容或个人路径。
+
+1. 不运行 Node 桥。在同机 Termux 的测试目录启动仅监听回环的后端；确认 APK 能加载模型和历史，连接本身不创建新回合。
+2. 仅在获准的测试会话发送一条约定的无工具消息，核对一次发送、一次回复和正确终态；不启用会发起真实动作的插件。
+3. 输入未发送的草稿，切换前后台、重启测试后端，核对自动恢复原会话、历史不重复、草稿保留且未发出。主动断开后检查不再重试。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -374,4 +390,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：`aaa8199` 通过 CI #52280571851，D6/D7 的 JVM 61/61、Debug APK 构建、隔离 app-server 契约和网页回归全部通过；记录 APK SHA-256，设备验收留到 D8。
 - 2026-12-28：推进 D8：新增设备侧模拟 WebSocket 与 4 个 Compose 仪器用例，接入 CI 报告与 APK 校验文件，更新三语启动和恢复说明。
 - 2026-12-28：记录 D8 首次 CI #52305715928 的三项成功与模拟器失败；修正服务端测试连接清理和插件字符串解析，保留原仪器测试脚本。
+- 2026-12-28：`fd4ce72` 通过 D8 CI #52307282404，JVM 62/62、模拟器 4/4；核验 APK SHA-256 和仪器报告，D8 余同机 Termux 真机验收。
 
