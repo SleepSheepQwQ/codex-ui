@@ -15,7 +15,9 @@ import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
 import dev.codexui.domain.threadSelection
 import dev.codexui.domain.toPluginContext
+import dev.codexui.plugin.PluginCallPolicy
 import dev.codexui.plugin.PluginDefinition
+import dev.codexui.plugin.PluginEventHub
 import dev.codexui.plugin.PluginHost
 import dev.codexui.plugin.PluginRuntime
 import dev.codexui.plugin.PluginStore
@@ -26,11 +28,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -47,7 +46,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import kotlinx.coroutines.channels.BufferOverflow
 
 class CodexViewModel(
     application: Application,
@@ -87,12 +85,10 @@ class CodexViewModel(
     val plugins: StateFlow<List<PluginDefinition>> = _plugins.asStateFlow()
     private val _pluginLogs = MutableStateFlow<List<String>>(emptyList())
     val pluginLogs: StateFlow<List<String>> = _pluginLogs.asStateFlow()
-    private val pluginEvents = MutableSharedFlow<CodexEvent>(
-        extraBufferCapacity = 64,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
+    private val pluginEventHub = PluginEventHub()
+    private var pluginConnection = 0L
     private val pluginJobs = mutableMapOf<String, Job>()
-    private val pluginData = mutableMapOf<String, Any?>()
+    private val pluginData = mutableMapOf<String, MutableMap<String, Any?>>()
     private val pluginStop = mutableSetOf<String>()
 
     fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) =
@@ -176,6 +172,7 @@ class CodexViewModel(
 
     fun deletePlugin(id: String) {
         stopPlugin(id)
+        pluginData.remove(id)
         _plugins.value = _plugins.value.filterNot { it.id == id }
         pluginStore.save(_plugins.value)
     }
@@ -184,6 +181,7 @@ class CodexViewModel(
         pluginJobs.values.forEach { it.cancel() }
         pluginJobs.clear()
         pluginStop.clear()
+        pluginData.clear()
         _plugins.value = pluginStore.reset()
     }
 
@@ -213,19 +211,6 @@ class CodexViewModel(
         connection.disconnect()
         client.close()
         super.onCleared()
-    }
-
-    private fun loadBackend() {
-        preferences.edit().putString(ENDPOINT_KEY, state.value.endpoint).apply()
-        refreshThreads()
-        session.launch {
-            try {
-                reduce(CodexAction.ModelsLoaded(chat.models()))
-            } catch (e: Exception) {
-                ensureActive()
-                reduce(CodexAction.Error("读取模型失败：${e.message}"))
-            }
-        }
     }
 
     fun refreshThreads() = loadThreads(null)
@@ -291,27 +276,52 @@ class CodexViewModel(
         refreshThreads()
     }
 
+    private fun loadBackend() {
+        pluginConnection++
+        pluginEventHub.begin(pluginConnection)
+        preferences.edit().putString(ENDPOINT_KEY, state.value.endpoint).apply()
+        refreshThreads()
+        session.launch {
+            try {
+                reduce(CodexAction.ModelsLoaded(chat.models()))
+            } catch (e: Exception) {
+                ensureActive()
+                reduce(CodexAction.Error("读取模型失败：${e.message}"))
+            }
+        }
+    }
+
     private fun notifyPlugins(event: CodexEvent) {
         if (!connection.foreground || client.state.value != SocketState.READY ||
             state.value.connection != ConnectionStatus.CONNECTED ||
             state.value.deliveryUncertain || state.value.resumeFailed) return
-        pluginEvents.tryEmit(event)
-        firePlugins(event)
+        val record = pluginEventHub.emit(
+            connection = pluginConnection,
+            event = event,
+            threadId = state.value.threadId ?: event.threadId,
+            turnId = event.turnId() ?: state.value.turnId,
+        )
+        firePlugins(event, record?.sequence ?: pluginEventHub.cursor())
     }
 
-    private fun firePlugins(event: CodexEvent) {
+    private fun firePlugins(event: CodexEvent, cursor: Long) {
         _plugins.value
             .filter { it.enabled && it.trigger == event.method }
-            .forEach { startPlugin(it, event) }
+            .forEach { startPlugin(it, event, cursor) }
     }
 
-    private fun startPlugin(plugin: PluginDefinition, event: CodexEvent?) {
+    private fun startPlugin(
+        plugin: PluginDefinition,
+        event: CodexEvent?,
+        cursor: Long = pluginEventHub.cursor(),
+    ) {
         if (event == null && (!state.value.ready || state.value.deliveryUncertain || state.value.resumeFailed)) {
             pluginLog("请先连接并核对目标会话，再运行插件。")
             return
         }
         if (pluginJobs[plugin.id]?.isActive == true) return
         pluginStop -= plugin.id
+        val connectionId = pluginConnection
         pluginJobs[plugin.id] = session.launch {
             try {
                 val check = runtime.check(plugin.code)
@@ -320,7 +330,7 @@ class CodexViewModel(
                     return@launch
                 }
                 val result = withTimeout(300_000) {
-                    runtime.run(plugin.code, pluginHost(event, plugin.id))
+                    runtime.run(plugin.code, pluginHost(event, plugin.id, connectionId, cursor))
                 }
                 pluginLog("${plugin.name} → ${result ?: "null"}")
             } catch (e: Exception) {
@@ -338,9 +348,17 @@ class CodexViewModel(
         _pluginLogs.update { (it + line).takeLast(300) }
     }
 
-    private fun pluginHost(event: CodexEvent?, pluginId: String): PluginHost =
+    private fun pluginHost(
+        event: CodexEvent?,
+        pluginId: String,
+        connection: Long,
+        startCursor: Long,
+    ): PluginHost =
         object : PluginHost {
             private val triggerEvent = event
+            private var cursor = startCursor
+            private var waitThreadId = state.value.threadId
+            private var waitTurnId = state.value.turnId
             override val context get() = state.value.toPluginContext(triggerEvent)
             override val event get() = triggerEvent
 
@@ -359,21 +377,31 @@ class CodexViewModel(
 
             override suspend fun send(text: String, options: Map<String, Any?>): Any? =
                 pluginSend(text, options).also {
+                    waitThreadId = options["threadId"]?.toString() ?: state.value.threadId
+                    waitTurnId = it?.toString()
                     pluginLog("$pluginId：发送消息（${text.length} 字）")
                 }
 
             override suspend fun wait(method: String, timeoutMs: Long): Any? {
-                val next = withTimeout(timeoutMs.coerceIn(1, 300_000)) {
-                    pluginEvents.filter { it.method == method }.first()
-                }
+                val next = pluginEventHub.await(
+                    connection = connection,
+                    threadId = waitThreadId,
+                    turnId = waitTurnId,
+                    method = method,
+                    afterSequence = cursor,
+                    timeoutMs = timeoutMs.coerceIn(1, 300_000),
+                )
+                cursor = next.sequence
                 return mapOf(
-                    "method" to next.method,
-                    "params" to jsonToAny(next.params),
+                    "method" to next.event.method,
+                    "params" to jsonToAny(next.event.params),
                 )
             }
 
             override suspend fun newThread(options: Map<String, Any?>): Any? =
                 pluginNewThread(options).also {
+                    waitThreadId = it?.toString()
+                    waitTurnId = null
                     pluginLog("$pluginId：新建会话 ${it ?: ""}")
                 }
 
@@ -408,7 +436,7 @@ class CodexViewModel(
             }
 
             override suspend fun list(options: Map<String, Any?>): Any? {
-                val params = anyToJsonObject(options)
+                val params = pluginParams("thread/list", options)
                 val result = client.call("thread/list", params)
                 val rows = when (result) {
                     is JsonArray -> result
@@ -448,17 +476,15 @@ class CodexViewModel(
             }
 
             override suspend fun call(method: String, params: Map<String, Any?>): Any? {
-                if (!PLUGIN_ALLOWED_CALL.matches(method)) {
-                    error("不允许调用 $method（只开放会话/回合/模型/用量）")
-                }
+                val safe = pluginParams(method, params)
                 pluginLog("$pluginId：调用 $method")
-                return jsonToAny(client.call(method, anyToJsonObject(params)))
+                return jsonToAny(client.call(method, safe))
             }
 
-            override fun get(key: String): Any? = pluginData[key]
+            override fun get(key: String): Any? = pluginData[pluginId]?.get(key)
 
             override fun set(key: String, value: Any?) {
-                pluginData[key] = value
+                pluginData.getOrPut(pluginId) { mutableMapOf() }[key] = value
             }
 
             override fun stop() {
@@ -544,11 +570,11 @@ class CodexViewModel(
     private companion object {
         const val PREFERENCES = "codexui"
         const val ENDPOINT_KEY = "endpoint"
+    }
 
-        val PLUGIN_ALLOWED_CALL = Regex(
-            "^(thread/(list|read|resume|start|fork|archive|unarchive|delete|turns/list|items/list|compact/start|name/set|goal/(get|set|clear))" +
-                "|turn/(start|steer|interrupt)|model/list|modelProvider/list|account/(read|usage/read|rateLimits/read)|skills/list|hooks/list|mcpServerStatus/list)$",
-        )
+    private fun pluginParams(method: String, values: Map<String, Any?>): JsonObject {
+        PluginCallPolicy.validate(method, values.keys)
+        return anyToJsonObject(values)
     }
 
     private fun reduce(action: CodexAction) {
@@ -564,4 +590,7 @@ class CodexViewModel(
 
     private fun JsonObject.responseTurnId(): String? =
         string("turnId") ?: (this["turn"] as? JsonObject)?.string("id")
+
+    private fun CodexEvent.turnId(): String? =
+        params.string("turnId") ?: (params["turn"] as? JsonObject)?.string("id")
 }
