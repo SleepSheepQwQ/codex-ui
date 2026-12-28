@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**当前推进：D1 隔离 CI 探针和 D2–D3 直连实现已写入工作区，待同一提交的 CI 验收。** 当前已构建的 `109d9c5` 是桥接版，不能只换地址就直连。下文描述的是下一版目标。
+> 本文件是原生 APK 的产品规格和任务状态依据。**`9c88141` 已通过 D1–D3 的 CI 验收，下一项 D4。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
 
 ## 目标与启动方式
 
@@ -133,9 +133,9 @@ error
 
 | ID | 任务 | 依赖 | 状态 | 交付与验收 |
 |---|---|---|---|---|
-| D1 | 核对目标 CLI 与协议 | 无 | [!] | 已核对 `0.178.0` 的公开 schema，新增 `app-server-contract`。本机不运行真实服务；等待隔离 CI 生成 schema、完成回环握手并核对脱敏产物。 |
-| D2 | Kotlin 原生传输 | D1 | [~] | 严格校验初始化响应，按连接隔离请求；新增同号双向请求、逆序返回、拒绝、畸形帧、超时、取消和断线等回归。待 CI 编译并运行 JVM 测试。 |
-| D3 | 连接、鉴权与地址迁移 | D2 | [~] | 限回环地址，显式迁移，握手成功才保存地址；令牌只走握手头，不跟随重定向；显示初始化状态并可取消或断开。待 CI 验证无令牌、有令牌、401/403 和旧桥场景。 |
+| D1 | 核对目标 CLI 与协议 | 无 | [x] | `9c88141` 的 [隔离 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52222705398/job/161492152521) 已通过：CLI `0.178.0`、8 份生成的 schema、回环握手及空 `thread/list`，已核验脱敏产物。 |
+| D2 | Kotlin 原生传输 | D1 | [x] | `9c88141` [JVM 传输测试](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52222705398/job/161492152232) 16/16：初始化屏障、双向同号、乱序、超时、取消、畸形帧和断线等通过。 |
+| D3 | 连接、鉴权与地址迁移 | D2 | [x] | 同批测试通过回环限制、迁移建议、无令牌及 Bearer 握手、401/403、重定向与旧桥识别。Compose 编译通过；设备端交互和真实鉴权联调留到 D8。 |
 | D4 | 会话、模型与流式聊天 | D3 | [ ] | 复用 Compose、StateFlow 和 reducer，验证会话切换、历史分页、发送、插话、中断、推理、工具、模型和用量。 |
 | D5 | 审批与工具提问 | D3 | [ ] | 命令、文件审批可允许或拒绝；多题表单按原 ID 回复，已处理请求消失；未知请求安全拒绝。 |
 | D6 | 自动重连与状态恢复 | D4、D5 | [ ] | 模拟断网、前后台切换及后端重启，恢复原会话，不重复发送、不误应答、不混入旧连接消息。 |
@@ -144,7 +144,7 @@ error
 
 ### 第一项可交付结果：D1
 
-在隔离的 CI 环境记录 `codex --version`、`codex app-server --help` 和 `codex app-server generate-json-schema --out ./schemas` 的结果。启动仅监听回环的实际 `app-server`，由测试客户端执行握手及 `thread/list`，验证响应可解析后关闭进程。无需启动旧桥，不使用个人会话、账号凭据或真实模型请求。当前用户明确禁止向模型发送真实请求和打开新对话，因此本地不执行这一项；保留 `[!]`，待隔离 CI 环境补齐证据，不静默换成最新版。
+在隔离的 CI 环境记录 `codex --version`、`codex app-server --help` 和 `codex app-server generate-json-schema --out ./schemas` 的结果。启动仅监听回环的实际 `app-server`，由测试客户端执行握手及 `thread/list`，验证响应可解析后关闭进程。无需启动旧桥，不使用个人会话、账号凭据或真实模型请求。按用户安全约束不在本地运行真实后端，不发送模型请求，不打开新会话。升级时明确指定版本后重跑，不静默换成最新版。
 
 将握手、错误、流式增量和服务端请求整理成可复用的测试样例；实测帧与按 schema 构造的样例分开标注。**D1 只验证服务端契约；D2–D3 才验证 APK 客户端。**
 
@@ -243,14 +243,23 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - `android-native-apk`：在 `android/` 执行 `gradle testDebugUnitTest assembleDebug --no-daemon` 成功。下载 `codex-ui-apk` 后验证 APK 的 ZIP CRC、清单、资源及 DEX 中的原生入口、插件运行时和 ViewModel 均通过。
 - `test-and-package`：`node tests/engine.test.mjs`（30/30）、`node tests/ui.smoke.mjs`、`node --test tests/bridge.test.mjs`（模拟 stdio）全部通过。下载 `codex-ui-dist` 后运行 `sha256sum -c codex-ui.zip.sha256` 通过。
 
-### 直连工作区检查（2026-12-28）
+### 直连工作区检查（2026-12-28，提交 CI 前）
 
 - 已通过 `git diff --check` 和变更 Kotlin 文件的 UTF-8 检查；新增 MockWebServer 用例覆盖原生帧、单次握手、服务端请求、ID 类型隔离和未初始化拒绝。
 - 本环境没有 JDK/Gradle/Node，未在本地执行 Android 编译或测试；不把静态检查当成 D2 验收，待 CI 运行 `gradle testDebugUnitTest assembleDebug --no-daemon`。
 - 按用户安全约束没有启动或连接真实 app-server，没有发送模型请求，也没有创建新会话。
 - D3 离线检查覆盖 capability-token 仅进 `Authorization` 头、URL 不含令牌、旧地址迁移建议和超时后初始化状态清理；仍待 CI 编译/运行单测。
 - `python -B` 调用 `tests/native/contract.py` 的 `validate_samples`，用 `jsonschema.Draft7Validator` 对照 [rust-v0.178.0 官方 schema](https://github.com/openai/codex/tree/rust-v0.178.0/codex-rs/app-server-protocol/schema/json) 检查 `android/app/src/test/resources/app-server-0.178.0.json`：8 份 schema、10 项校验通过。`validate_response` 拒绝 6 个错误信封。未在本地运行探针入口。
-- `git diff --check`、`yaml.safe_load`、`bash -n`（新增工作流脚本）、Python AST、XML 和 JSON 解析通过。`CodexWebSocketClientTest` 现有 16 个用例，未执行。下一步在包含上述文件的分支运行 `build` 工作流，检查 `app-server-contract` 及 `android-native-apk`（`gradle testDebugUnitTest assembleDebug --no-daemon`）；通过前不改为 `[x]`。
+- `git diff --check`、`yaml.safe_load`、`bash -n`（新增工作流脚本）、Python AST、XML 和 JSON 解析通过。未在本机执行 Gradle。
+
+### 直连 CI 结果（2026-12-28 UTC）
+
+分支 `ci/native-direct-d1-d3-20261228`，构建提交 `9c88141ccef86ce246988f67ab42a172fe69447d`，[GitHub Actions #52222705398](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52222705398) 成功。非标签构建，跳过发布。
+
+- `app-server-contract`：容器禁用外网，`codex --version` 为 `codex-cli 0.178.0`。已下载并核对 `contract.json`：`--help` 含 `--listen`、`--ws-auth` 和 `--ws-token-file`；使用 CLI 生成的 8 份 schema 验证样例和实测响应，真实回环 `initialize` → `initialized` → `thread/list` 返回空列表。未创建会话、未请求模型。
+- `android-native-apk`：`gradle testDebugUnitTest assembleDebug --no-daemon` 成功，JVM 29/29（传输 16、插件 4、reducer 2、历史 4、提问 3）。`codex-ui-apk` 中的 `codex-ui-android.apk` 为 17,172,020 字节，SHA-256 `9b7779e7c4d03b5e50fef32970d23b2aea8301a8f2b895b3bb0d63916a492084`。ZIP CRC、清单、资源及 11 个 DEX 检查通过；本机副本 `codex-ui-direct-9c88141.apk` 校验一致。
+- `test-and-package`：`node tests/engine.test.mjs` 30/30，`node tests/ui.smoke.mjs` 通过，`node --test tests/bridge.test.mjs` 1/1；`sha256sum -c codex-ui.zip.sha256` 通过。
+- 两条验证链独立：真实 CLI 对接隔离探针，Android 传输对接 MockWebServer。尚未实际安装 APK、运行仪器测试或在同机 Termux 联调。下一步 D4 先用模拟服务验证会话切换、分页与流式终态；真实模型调用仍须另行授权。
 
 ## 变更日志
 
@@ -275,4 +284,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-27：按安全约束暂停 D1 的真实 app-server 探测；未发送模型请求、未创建新会话。推进 D2 离线实现：原生 WebSocket 帧、单次 initialize/initialized 握手屏障、请求/通知/服务端请求解析、ID 类型隔离、超时与断线清理，以及 MockWebServer 回归用例；待 CI 编译验收。
 - 2026-12-28：离线推进 D3：令牌仅以内存值通过 `Authorization: Bearer` 发送，不写入偏好设置、状态、日志或插件；旧 HTTP/`/ws` 地址只显示迁移建议，由用户确认后替换；新增模拟握手和迁移单测。待 CI 编译验收。
 - 2026-12-28：推进 D1–D3：新增隔离 CLI 契约任务和 JVM 共用样例，修正 MockWebServer 监听器导入，收紧握手、错误帧、断线及地址鉴权边界，补充乱序和取消回归、取消连接与主动断开 UI，并同步三语启动说明。公开 schema 校验通过，真实回环及 APK 待 CI。
+- 2026-12-28：`9c88141` 通过 CI #52222705398，完成 D1–D3 的隔离协议、模拟传输和构建验收。已核对契约报告、APK 和网页 ZIP，真机验收未做。
 
