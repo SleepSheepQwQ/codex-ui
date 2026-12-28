@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**直连版已通过 D1–D5 的 CI 验收，最新验证提交 `16ee94d`，D6（自动重连与状态恢复）待 CI。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
+> 本文件是原生 APK 的产品规格和任务状态依据。**直连版已通过 D1–D7 的 CI 验收，最新验证提交 `aaa8199`，设备验收留到 D8。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
 
 ## 目标与启动方式
 
@@ -138,8 +138,8 @@ error
 | D3 | 连接、鉴权与地址迁移 | D2 | [x] | 同批测试通过回环限制、迁移建议、无令牌及 Bearer 握手、401/403、重定向与旧桥识别。Compose 编译通过；设备端交互和真实鉴权联调留到 D8。 |
 | D4 | 会话、模型与流式聊天 | D3 | [x] | `80993de` [JVM 38/38 和 Debug APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52244337401/job/161560801263) 通过。模拟直连与状态测试覆盖切换、预览、分页、发送、插话、中断、流式终态、推理、工具、模型和用量。设备联调留到 D8。 |
 | D5 | 审批与工具提问 | D3 | [x] | `16ee94d` [JVM 49/49 和 Debug APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52252537512/job/161586996696) 通过。模拟覆盖命令与文件单次审批、补丁更新、原 ID 多题回复、跨客户端解决、防重和未知请求拒绝。设备交互留到 D8。 |
-| D6 | 自动重连与状态恢复 | D4、D5 | [~] | 已接入退避重连、生命周期、原会话恢复和发送结果核对。待 CI 模拟断线、前后台切换及后端重启。 |
-| D7 | 插件迁移与沙箱 | D6 | [~] | 已补连接/会话/回合作用域的事件等待、快速完成回放、断线隔离和只读 `api.call` 参数白名单；同一提交必须执行 CI 构建并记录结果，待 CI 与设备验收。 |
+| D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
+| D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [ ] | 同一提交通过直连测试、JVM 单测和 APK 构建；完成设备验收、更新三语 README，记录产物和已知限制。 |
 
 ### CI 构建执行规则
@@ -314,7 +314,16 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 插件等待改为连接作用域的有界事件日志：`api.wait` 按连接、会话和目标回合匹配，并能消费注册前已快速完成的事件；重连会清空旧连接事件和等待项。插件仍只在前台、就绪、已确认会话上由实时事件触发，历史同步不转发给插件。`api.call` 收紧为只读方法及逐方法参数白名单，拒绝归档、删除、回合启动和嵌套 `config`/权限字段；插件数据按插件 ID 隔离。
 
 - 新增 `PluginEventHubTest`（快速完成回放、连接边界、历史上限）和 `PluginCallPolicyTest`（只读白名单与嵌套参数拒绝）。
-- `git diff --check` 通过；本环境没有 JDK/Gradle/Node，未在本地执行 JVM 测试或 APK 构建。D6/D7 仍待 CI 编译、运行测试和设备验收；未启动真实 app-server、发送模型请求或执行真实插件动作。
+- `git diff --check` 通过；本环境没有 JDK/Gradle/Node，未在本地执行 JVM 测试或 APK 构建。CI 编译和 JVM 回归已由 #52280571851 完成；设备验收仍待 D8，未启动真实 app-server、发送模型请求或执行真实插件动作。
+
+### D6/D7 CI 结果（2026-12-28 UTC）
+
+分支 `ci/native-direct-d6-20261228`，提交 `aaa819996a5b63968b526d31fd9806752e0256ff`，[GitHub Actions #52280571851](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52280571851) 成功。`test-and-package`、`android-native-apk`、`app-server-contract` 均成功；非标签构建的 `attach-release-assets` 按设计跳过。
+
+- `android-native-apk`：执行 `gradle testDebugUnitTest assembleDebug --no-daemon`。JVM **61/61**：`PluginCallPolicyTest` 2/2、`PluginEventHubTest` 3/3、`PluginRuntimeTest` 4/4、`ChatApiTest` 3/3、`CodexReducerTest` 4/4、`ThreadHistoryTest` 6/6、`UserInputTest` 6/6、`CodexWebSocketClientTest` 33/33。APK 产物 `codex-ui-android.apk`（artifact `18042234524`，外层 ZIP 17,237,710 字节）；已提取 APK 17,237,556 字节，SHA-256 `37ce78b7e00ac45f198321b718b41e851706dbe91ff0793a88ad951d0e4573dc`。
+- `app-server-contract`：artifact `18044216310`，报告中的 CLI 为 `codex-cli 0.178.0`，12 份 schema 校验通过，实测脱敏帧 5 条；隔离探针只执行握手和空 `thread/list`，未创建会话或请求模型。
+- `test-and-package`：引擎 30/30，设置页 smoke 全部通过，桥接测试 1/1；网页 ZIP artifact `18044705586`，57,132 字节。
+- 本次 CI 仍不等于设备验收：尚未安装 APK、切换真实 Termux 前后台或执行真实模型/插件动作；这些项目保留在 D8。
 
 ## 变更日志
 
@@ -345,5 +354,6 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：推进 D5，加入单次审批、补丁核对、敏感多题表单和过期请求保护；离线协议检查通过，待 CI 验收。
 - 2026-12-28：`16ee94d` 通过 CI #52252537512，完成 D5 模拟审批、JVM 49/49 和 Debug APK 构建验收；产物下载受阻，下一项 D6。
 - 2026-12-28：推进 D6，接入限次重连、原会话同步、未确认发送保护和前后台控制；补充模拟后端重启、鉴权和失败恢复测试，待 CI。
-- 2026-12-28：推进 D7，加入连接/会话/回合作用域的插件等待日志、快速完成回放、重连隔离、只读调用参数白名单和按插件隔离的存储；新增插件事件与策略单测，待 CI。
+- 2026-12-28：推进 D7，加入连接/会话/回合作用域的插件等待日志、快速完成回放、重连隔离、只读调用参数白名单和按插件隔离的存储；新增插件事件与策略单测。
+- 2026-12-28：`aaa8199` 通过 CI #52280571851，D6/D7 的 JVM 61/61、Debug APK 构建、隔离 app-server 契约和网页回归全部通过；记录 APK SHA-256，设备验收留到 D8。
 
