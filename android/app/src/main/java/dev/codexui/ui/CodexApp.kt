@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -35,11 +34,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,34 +61,6 @@ import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.settings.Settings
-
-@Composable
-fun CodexUiTheme(content: @Composable () -> Unit) {
-    val square = RoundedCornerShape(0.dp)
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Color(0xFF1B1B1B),
-            onPrimary = Color.White,
-            secondary = Color(0xFF404040),
-            onSecondary = Color.White,
-            background = Color(0xFFF7F7F7),
-            onBackground = Color(0xFF1B1B1B),
-            surface = Color(0xFFF7F7F7),
-            onSurface = Color(0xFF1B1B1B),
-            surfaceVariant = Color(0xFFE4E4E4),
-            onSurfaceVariant = Color(0xFF404040),
-            outline = Color(0xFF6B6B6B),
-        ),
-        shapes = Shapes(
-            extraSmall = square,
-            small = square,
-            medium = square,
-            large = square,
-            extraLarge = square,
-        ),
-        content = content,
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -179,15 +147,22 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                     },
                 )
             }
-            state.connectionMessage?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+            val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+            state.connectionMessage?.let { message ->
+                // Request failures can arrive while the socket is still connected.
+                val tone = when (state.connection) {
+                    ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
+                    ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> NoticeTone.INFO
+                    else -> NoticeTone.ERROR
+                }
+                Notice(message, tone, noticePadding)
             }
             if (connected && state.resumeFailed) {
-                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
-                        modifier = Modifier.weight(1f),
-                    )
+                Notice(
+                    "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
+                    NoticeTone.WARNING,
+                    noticePadding,
+                ) {
                     TextButton(
                         enabled = state.ready,
                         onClick = { settings = false; history = true; viewModel.refreshThreads() },
@@ -195,12 +170,11 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                 }
             }
             if (state.deliveryUncertain) {
-                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                Notice(
+                    "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
+                    NoticeTone.WARNING,
+                    noticePadding,
+                ) {
                     if (connected && !state.resumeFailed) {
                         TextButton(onClick = viewModel::confirmDeliveryChecked, enabled = state.ready) {
                             Text("已核对")
@@ -396,11 +370,10 @@ private fun ConnectionBar(
             visualTransformation = PasswordVisualTransformation(),
         )
         migration?.let { suggestion ->
-            Text(
+            Notice(
                 "检测到旧版地址。请确认后迁移为：$suggestion",
-                color = MaterialTheme.colorScheme.error,
+                NoticeTone.WARNING,
                 modifier = Modifier.padding(top = 6.dp),
-                style = MaterialTheme.typography.bodySmall,
             )
             OutlinedButton(
                 onClick = { onEndpointChange(suggestion) },
@@ -419,9 +392,9 @@ private fun ConnectionBar(
 @Composable
 private fun StatusDot(status: ConnectionStatus) {
     val color = when (status) {
-        ConnectionStatus.CONNECTED -> Color(0xFF2E7D32)
+        ConnectionStatus.CONNECTED -> MaterialTheme.colorScheme.secondary
         ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
-        ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> Color(0xFFF9A825)
+        ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> MaterialTheme.colorScheme.tertiary
         ConnectionStatus.ERROR -> MaterialTheme.colorScheme.error
         ConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.outline
     }

@@ -26,6 +26,8 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.string
+import dev.codexui.ui.Notice
+import dev.codexui.ui.NoticeTone
 
 @Composable
 fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(state.threadId) {
@@ -38,7 +40,7 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
     ) {
         state.lastError?.let { error ->
             item {
-                Text(error.string("message") ?: error.toString(), color = MaterialTheme.colorScheme.error)
+                Notice(error.string("message") ?: error.toString(), NoticeTone.ERROR)
             }
         }
         if (rows.isEmpty()) {
@@ -77,11 +79,18 @@ private fun Message(item: StreamItem) {
         "plan" -> "计划"
         else -> item.type
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = if (item.type == "userMessage") MaterialTheme.colorScheme.surfaceVariant
-            else MaterialTheme.colorScheme.surface,
-    ) {
+    val colors = MaterialTheme.colorScheme
+    val container = when (item.type) {
+        "userMessage" -> colors.secondaryContainer
+        "agentMessage" -> colors.primaryContainer
+        "reasoning", "plan" -> colors.surfaceContainerHigh
+        else -> when (item.status) {
+            "failed" -> colors.errorContainer
+            "declined", "interrupted" -> colors.tertiaryContainer
+            else -> colors.surfaceVariant
+        }
+    }
+    Surface(modifier = Modifier.fillMaxWidth(), color = container) {
         Column(Modifier.padding(10.dp)) {
             val status = item.status ?: if (item.completed) null else "…"
             Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelLarge)

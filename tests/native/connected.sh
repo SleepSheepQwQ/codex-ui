@@ -13,17 +13,20 @@ python3 - <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree
 
-required = {
+required = {("dev.codexui.DirectUiTest", name) for name in (
     "streamAndScroll", "selectModelSaveAndRunPlugin",
     "resumeAfterRestartKeepsDraft", "steerAnswerDeclineAndInterrupt",
-}
+)}
+required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
-        if case.get("classname") != "dev.codexui.DirectUiTest":
+        key = (case.get("classname"), case.get("name"))
+        if key not in required:
             continue
-        if not any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
-            print(f"{case.get('name')}: {case.get('time')}s")
-            required.discard(case.get("name"))
+        if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+            raise SystemExit(f"Compose test did not pass: {key}")
+        print(f"{case.get('name')}: {case.get('time')}s")
+        required.remove(key)
 if required:
     raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
 PY

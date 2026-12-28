@@ -39,6 +39,8 @@ import dev.codexui.domain.blocking
 import dev.codexui.domain.canApprove
 import dev.codexui.domain.questions
 import dev.codexui.domain.text
+import dev.codexui.ui.Notice
+import dev.codexui.ui.NoticeTone
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -97,7 +99,7 @@ private fun RequestDetails(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val thread = request.params.text("threadId")
-                    if (thread != currentThreadId) Text("来自其他会话", color = MaterialTheme.colorScheme.error)
+                    if (thread != currentThreadId) Notice("来自其他会话", NoticeTone.WARNING)
                     Text("会话：$thread", style = MaterialTheme.typography.bodySmall)
                     Text("回合：${request.params.text("turnId")}", style = MaterialTheme.typography.bodySmall)
                     if (count > 1) TextButton(onClick = onNext) { Text("查看下一项") }
@@ -156,7 +158,7 @@ private fun ApprovalDetails(request: ServerRequest) {
         }
     }
     if (!request.canApprove) {
-        Text("操作详情不完整或超出单次授权范围，无法允许。", color = MaterialTheme.colorScheme.error)
+        Notice("操作详情不完整或超出单次授权范围，无法允许。", NoticeTone.ERROR)
     }
 }
 
