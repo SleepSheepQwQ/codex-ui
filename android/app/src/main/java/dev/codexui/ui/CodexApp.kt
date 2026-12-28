@@ -180,13 +180,12 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
             state.connectionMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
             }
-            if (connected) state.requests.firstOrNull()?.let { request ->
+            if (connected && state.requests.isNotEmpty()) {
                 RequestDialog(
-                    request = request,
-                    count = state.requests.size,
-                    onDecision = { viewModel.respond(request, it) },
-                    onAnswer = { viewModel.answer(request, it) },
-                    onUnsupported = { viewModel.rejectUnsupported(request) },
+                    requests = state.requests,
+                    onDecision = viewModel::respond,
+                    onAnswer = viewModel::answer,
+                    currentThreadId = state.threadId,
                 )
             }
             when {

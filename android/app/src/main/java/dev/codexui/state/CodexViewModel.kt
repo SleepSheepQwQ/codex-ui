@@ -11,8 +11,6 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ServerRequest
 import dev.codexui.domain.ThreadSummary
-import dev.codexui.domain.answerResult
-import dev.codexui.domain.approvalMethods
 import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
 import dev.codexui.domain.threadSelection
@@ -177,22 +175,11 @@ class CodexViewModel(
     }
 
     fun respond(request: ServerRequest, approved: Boolean) {
-        if (request.method !in approvalMethods) return
-        val result = buildJsonObject {
-            put("decision", if (approved) "accept" else "decline")
-        }
-        reply(request, result)
+        reply(request) { client.decide(request, approved) }
     }
 
     fun answer(request: ServerRequest, answers: Map<String, String>) {
-        reply(request, request.answerResult(answers) ?: return)
-    }
-
-    fun rejectUnsupported(request: ServerRequest) {
-        reply(request, error = buildJsonObject {
-            put("code", -32601)
-            put("message", "Unsupported server request: ${request.method}")
-        })
+        reply(request) { client.answer(request, answers) }
     }
 
     fun savePlugin(plugin: PluginDefinition) {
@@ -235,12 +222,12 @@ class CodexViewModel(
         pluginJobs.remove(id)?.cancel()
     }
 
-    private fun reply(request: ServerRequest, result: JsonObject? = null, error: JsonObject? = null) {
-        if (request !in state.value.requests) return
-        if (client.respond(request.id, result, error)) {
+    private fun reply(request: ServerRequest, send: () -> Boolean) {
+        if (state.value.requests.none { it === request }) return
+        if (send()) {
             reduce(CodexAction.RequestResolved(request.id))
         } else {
-            reduce(CodexAction.Error("回复未送达，请检查连接"))
+            _state.update { it.copy(connectionMessage = "未发送回复，请核对请求是否已更新或结束。") }
         }
     }
 
@@ -352,19 +339,19 @@ class CodexViewModel(
         when (message) {
             is CodexMessage.Notification -> {
                 val event = CodexEvent(message.method, message.params)
+                if (event.method == "serverRequest/resolved") {
+                    reduce(CodexAction.Notification(event))
+                    return
+                }
                 opening?.record(event)
-                if (event.method != "serverRequest/resolved" && event.threadId != null &&
-                    event.threadId != state.value.threadId) return
+                if (event.threadId != null && event.threadId != state.value.threadId) return
                 reduce(CodexAction.Notification(event))
                 pluginEvents.tryEmit(event)
                 firePlugins(event)
             }
 
-            is CodexMessage.Request -> reduce(
-                CodexAction.RequestReceived(
-                    ServerRequest(message.id, message.method, message.params),
-                ),
-            )
+            is CodexMessage.Request -> reduce(CodexAction.RequestReceived(message.value))
+            is CodexMessage.RequestExpired -> reduce(CodexAction.RequestResolved(message.id))
 
             is CodexMessage.Opened -> {
                 handshake?.cancel()

@@ -26,6 +26,7 @@ data class ServerRequest(
     val method: String,
     val params: JsonObject,
     val receivedAt: Long = System.currentTimeMillis(),
+    val changes: List<FileEdit> = emptyList(),
 )
 
 data class ModelOption(

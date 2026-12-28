@@ -1,5 +1,6 @@
 package dev.codexui.transport
 
+import dev.codexui.domain.ServerRequest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -28,11 +29,10 @@ sealed interface CodexMessage {
         val params: JsonObject,
     ) : CodexMessage
 
-    data class Request(
-        val id: JsonPrimitive,
-        val method: String,
-        val params: JsonObject,
-    ) : CodexMessage
+    data class Request(val value: ServerRequest) : CodexMessage
+
+    // Local queue update, not a synthetic app-server notification.
+    data class RequestExpired(val id: JsonPrimitive) : CodexMessage
 
     data class Opened(val endpoint: String) : CodexMessage
 
@@ -78,7 +78,7 @@ internal fun Json.decodeFrame(text: String): CodexMessage {
             else -> return invalid()
         }
         return if (id == null) CodexMessage.Notification(method, params)
-        else CodexMessage.Request(id, method, params)
+        else CodexMessage.Request(ServerRequest(id, method, params))
     }
     if (id == null || result == error) return invalid()
     val failure = if (error) {

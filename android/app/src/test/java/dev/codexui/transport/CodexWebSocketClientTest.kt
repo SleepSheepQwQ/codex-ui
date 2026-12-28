@@ -3,6 +3,8 @@ package dev.codexui.transport
 import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ServerRequest
+import dev.codexui.domain.canApprove
 import dev.codexui.state.ChatApi
 import dev.codexui.state.CodexReducer
 import dev.codexui.state.ThreadSync
@@ -145,14 +147,14 @@ class CodexWebSocketClientTest {
         val request = withTimeout(5_000) {
             client.messages.firstOfType<CodexMessage.Request>()
         }
-        assertEquals(JsonPrimitive(0), request.id)
-        assertTrue(client.respond(request.id, buildJsonObject { put("decision", "decline") }))
+        assertEquals(JsonPrimitive(0), request.value.id)
+        assertTrue(client.decide(request.value, false))
 
         val result = client.call("thread/list", buildJsonObject { put("limit", 1) }, 5_000)
         assertEquals(sample("listed")["result"], result)
         assertTrue(runCatching { client.call("initialize", timeoutMs = 500) }.isFailure)
         assertEquals(listOf(sample("initialize"), sample("initialized"),
-            Json.parseToJsonElement("""{"id":0,"result":{"decision":"decline"}}"""), sample("list")),
+            sample("commandDeclined"), sample("list")),
             listener.snapshot())
         val delta = withTimeout(5_000) { client.messages.firstOfType<CodexMessage.Notification>() }
         assertEquals("item/agentMessage/delta", delta.method)
@@ -175,7 +177,7 @@ class CodexWebSocketClientTest {
         open()
         val failure = runCatching { client.call("thread/list") }
         assertTrue(failure.isFailure)
-        assertFalse(client.respond(JsonPrimitive(0)))
+        assertFalse(client.decide(sampleRequest("approval"), true))
         assertTrue(listener.snapshot().isEmpty())
     }
 
@@ -227,6 +229,149 @@ class CodexWebSocketClientTest {
         open()
         client.call("initialize", sample("initialize").getValue("params").jsonObject, 5_000)
         listener.frame(1)
+    }
+
+    private suspend fun nextRequest(): ServerRequest = withTimeout(5_000) {
+        client.messages.firstOfType<CodexMessage.Request>().value
+    }
+
+    @Test
+    fun oneTimeApprovalsRequireTheCurrentPatchAndOriginalTypedId() = runBlocking {
+        readyForManualReplies()
+        val peer = listener.peer
+        peer.send(sample("approval").toString())
+        peer.send(sample("fileStarted").toString())
+        peer.send(sample("fileApproval").toString())
+        val command = nextRequest()
+        val initial = nextRequest()
+        assertEquals("/example/a.txt", initial.changes.single().path)
+        peer.send(sample("fileUpdated").toString())
+        val revised = nextRequest()
+        assertEquals("/example/b.txt", revised.changes.single().target)
+        assertFalse(client.decide(initial, true))
+        assertTrue(client.decide(revised, true))
+        assertFalse(client.decide(revised, false))
+        assertTrue(client.decide(command, true))
+        assertFalse(client.decide(command, true))
+        assertEquals(sample("fileAccepted"), listener.frame(2))
+        assertEquals(sample("commandAccepted"), listener.frame(3))
+    }
+
+    @Test
+    fun missingPatchCannotBeAcceptedAndDuplicatesDoNotReopen() = runBlocking {
+        readyForManualReplies()
+        val peer = listener.peer
+        peer.send(sample("fileApproval").toString())
+        peer.send(sample("fileApproval").toString())
+        val request = nextRequest()
+        assertFalse(request.canApprove)
+        assertFalse(client.decide(request, true))
+        assertTrue(client.decide(request, false))
+        assertEquals(sample("fileDeclined"), listener.frame(2))
+        peer.send(sample("fileApproval").toString())
+        peer.send(sample("approval").toString())
+        assertEquals(JsonPrimitive(0), nextRequest().id)
+    }
+
+    @Test
+    fun anotherClientResolvingARequestInvalidatesTheDialogBeforeUiDispatch() = runBlocking {
+        readyForManualReplies()
+        val peer = listener.peer
+        peer.send(sample("approval").toString())
+        peer.send(sample("fileStarted").toString())
+        peer.send(sample("fileApproval").toString())
+        val numeric = nextRequest()
+        val string = nextRequest()
+        assertTrue(string.canApprove)
+        val pending = CodexReducer.reduce(ConversationState(threadId = "other"), CodexAction.RequestReceived(string))
+        peer.send(sample("resolved").toString())
+        val note = withTimeout(5_000) { client.messages.firstOfType<CodexMessage.Notification>() }
+        assertFalse(client.decide(string, true))
+        val resolved = CodexReducer.reduce(pending, CodexAction.Notification(CodexEvent(note.method, note.params)))
+        assertTrue(resolved.requests.isEmpty())
+        assertTrue(client.decide(numeric, false))
+        assertEquals(sample("commandDeclined"), listener.frame(2))
+    }
+
+    @Test
+    fun endingATurnInvalidatesOnlyItsOwnPendingRequests() = runBlocking {
+        readyForManualReplies()
+        val peer = listener.peer
+        peer.send(sample("approval").toString())
+        peer.send(sample("questions").withParams("""{"threadId":"other"}""").toString())
+        val command = nextRequest()
+        val form = nextRequest()
+        peer.send(sample("completed").toString())
+        val expired = withTimeout(5_000) { client.messages.firstOfType<CodexMessage.RequestExpired>() }
+        assertEquals(command.id, expired.id)
+        assertFalse(client.decide(command, true))
+        assertTrue(client.answer(form, mapOf("choice" to "B", "notes" to "custom")))
+        assertEquals(sample("answered"), listener.frame(2))
+    }
+
+    @Test
+    fun conflictingRequestsNeverAuthorizeEitherAction() = runBlocking {
+        readyForManualReplies()
+        listener.peer.send(sample("approval").toString())
+        val old = nextRequest()
+        listener.peer.send(sample("approval").withParams("""{"command":"other"}""").toString())
+        withTimeout(5_000) { client.messages.firstOfType<CodexMessage.Closed>() }
+        assertFalse(client.decide(old, true))
+        assertEquals(2, listener.snapshot().size)
+    }
+
+    @Test
+    fun aReusedIdOnANewSocketCannotAcceptAnOldDialogOrPatch() = runBlocking {
+        readyForManualReplies()
+        listener.peer.send(sample("fileStarted").toString())
+        listener.peer.send(sample("fileApproval").toString())
+        val old = nextRequest()
+        assertTrue(old.canApprove)
+        listener = RecordingListener().apply {
+            initializeReply = JsonObject(sample("success") + ("id" to JsonPrimitive(2))).toString()
+        }
+        readyForManualReplies()
+        listener.peer.send(sample("fileApproval").toString())
+        val current = nextRequest()
+        assertFalse(current.canApprove)
+        assertFalse(client.decide(old, true))
+        assertFalse(client.decide(old, false))
+        assertTrue(client.decide(current, false))
+        assertEquals(sample("fileDeclined"), listener.frame(2))
+    }
+
+    @Test
+    fun repliesToAllQuestionsOnceWithoutEchoingAnswersIntoConversation() = runBlocking {
+        readyForManualReplies()
+        listener.peer.send(sample("questions").toString())
+        val request = nextRequest()
+        val answers = mapOf("choice" to "B", "notes" to "custom")
+        assertFalse(client.decide(request, true))
+        assertFalse(client.answer(request, mapOf("choice" to "A")))
+        assertFalse(client.answer(request, answers + ("choice" to "not offered")))
+        assertTrue(client.answer(request, answers))
+        assertFalse(client.answer(request, answers))
+        assertEquals(sample("answered"), listener.frame(2))
+        listener.peer.send(sample("delta").toString())
+        val event = withTimeout(5_000) { client.messages.first() } as CodexMessage.Notification
+        assertEquals("item/agentMessage/delta", event.method)
+        assertFalse(request.params.toString().contains("custom"))
+    }
+
+    @Test
+    fun automaticallyRejectsUnknownMethodsAndInvalidFormsWithoutEchoingInput() = runBlocking {
+        readyForManualReplies()
+        val peer = listener.peer
+        peer.send("""{"id":0,"method":"unknown","params":{"value":"not-for-logs"}}""")
+        peer.send("""{"id":"0","method":"item/tool/requestUserInput","params":{"questions":[]}}""")
+        peer.send(sample("questions").toString())
+        assertEquals(JsonPrimitive("form"), nextRequest().id)
+        for ((index, code) in listOf(-32601, -32602).withIndex()) {
+            val frame = listener.frame(index + 2)
+            assertEquals(if (index == 0) JsonPrimitive(0) else JsonPrimitive("0"), frame["id"])
+            assertEquals(JsonPrimitive(code), frame.getValue("error").jsonObject["code"])
+            assertFalse("result" in frame || "not-for-logs" in frame.toString())
+        }
     }
 
     private var chatIndex = 2 // initialize, initialized
@@ -311,15 +456,15 @@ class CodexWebSocketClientTest {
         val second = async { client.call("model/list", timeoutMs = 5_000) }
         val b = listener.frame(3).getValue("id")
         val ws = listener.peer
-        ws.send("""{"id":$a,"method":"item/tool/requestUserInput","params":{}}""")
-        ws.send("""{"id":"$a","method":"item/tool/requestUserInput","params":{}}""")
+        ws.send(JsonObject(sample("approval") + ("id" to a)).toString())
+        ws.send(JsonObject(sample("approval") + ("id" to JsonPrimitive(a.toString()))).toString())
         ws.send("""{"id":$b,"result":"models"}""")
         assertEquals(JsonPrimitive("models"), second.await())
         assertFalse(first.isCompleted)
         for (expected in listOf(a, JsonPrimitive(a.toString()))) {
             val request = withTimeout(5_000) { client.messages.firstOfType<CodexMessage.Request>() }
-            assertEquals(expected, request.id)
-            assertTrue(client.respond(request.id, buildJsonObject {}))
+            assertEquals(expected, request.value.id)
+            assertTrue(client.decide(request.value, false))
         }
         assertEquals(a, listener.frame(4)["id"])
         assertEquals(JsonPrimitive(a.toString()), listener.frame(5)["id"])
@@ -357,7 +502,7 @@ class CodexWebSocketClientTest {
         assertFalse(closed.reason.contains("untrusted-content"))
         assertEquals(SocketState.DISCONNECTED, client.state.value)
         assertTrue(pending.await().exceptionOrNull() is IllegalStateException)
-        assertFalse(client.respond(JsonPrimitive(0)))
+        assertFalse(client.decide(sampleRequest("approval"), true))
     }
 
     @Test
@@ -368,7 +513,7 @@ class CodexWebSocketClientTest {
         listener = RecordingListener()
         open()
         assertTrue(pending.await().exceptionOrNull() is IllegalStateException)
-        assertFalse(client.respond(JsonPrimitive(1)))
+        assertFalse(client.decide(sampleRequest("approval"), true))
         assertTrue(runCatching { client.call("thread/list") }.isFailure)
         client.disconnect()
         assertEquals(SocketState.DISCONNECTED, client.state.value)
@@ -420,6 +565,12 @@ class CodexWebSocketClientTest {
 private val samples = checkNotNull(CodexWebSocketClientTest::class.java.getResource("/app-server-0.178.0.json"))
     .openStream().bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
 private fun sample(name: String): JsonObject = samples.getValue(name).jsonObject
+private fun JsonObject.withParams(overrides: String): JsonObject {
+    val params = getValue("params").jsonObject + Json.parseToJsonElement(overrides).jsonObject
+    return JsonObject(this + ("params" to JsonObject(params)))
+}
+private fun sampleRequest(name: String): ServerRequest =
+    (Json.decodeFrame(sample(name).toString()) as CodexMessage.Request).value
 
 private suspend inline fun <reified T : CodexMessage> kotlinx.coroutines.flow.Flow<CodexMessage>.firstOfType(): T =
     first { it is T } as T

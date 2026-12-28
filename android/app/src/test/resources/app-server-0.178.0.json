@@ -53,6 +53,40 @@
     "method": "item/agentMessage/delta",
     "params": {"threadId": "t", "turnId": "r", "itemId": "i", "delta": "hello"}
   },
+  "fileStarted": {
+    "method": "item/started",
+    "params": {
+      "threadId":"t","turnId":"r","startedAtMs":1000,
+      "item":{"id":"f","type":"fileChange","status":"inProgress","changes":[
+        {"path":"/example/a.txt","kind":{"type":"add"},"diff":"+first"}
+      ]}
+    }
+  },
+  "fileUpdated": {
+    "method":"item/fileChange/patchUpdated",
+    "params":{"threadId":"t","turnId":"r","itemId":"f","changes":[
+      {"path":"/example/a.txt","kind":{"type":"update","move_path":"/example/b.txt"},"diff":"-first\n+second"}
+    ]}
+  },
+  "fileApproval": {
+    "id":"0","method":"item/fileChange/requestApproval",
+    "params":{"threadId":"t","turnId":"r","itemId":"f","startedAtMs":1234,"reason":"Update documentation"}
+  },
+  "questions": {
+    "id":"form","method":"item/tool/requestUserInput",
+    "params":{"threadId":"t","turnId":"r","itemId":"ask","isBlocking":true,"questions":[
+      {"id":"choice","header":"Pick","question":"Which one?","options":[
+        {"label":"A","description":"First"},{"label":"B","description":"Second"}]},
+      {"id":"notes","header":"Notes","question":"Any details?","isSecret":true,"isOther":true,"options":[
+        {"label":"Skip","description":"None"}]}
+    ]}
+  },
+  "resolved": {"method":"serverRequest/resolved","params":{"requestId":"0","threadId":"t"}},
+  "commandAccepted": {"id":0,"result":{"decision":"accept"}},
+  "commandDeclined": {"id":0,"result":{"decision":"decline"}},
+  "fileAccepted": {"id":"0","result":{"decision":"accept"}},
+  "fileDeclined": {"id":"0","result":{"decision":"decline"}},
+  "answered": {"id":"form","result":{"answers":{"choice":{"answers":["B"]},"notes":{"answers":["custom"]}}}},
   "approval": {
     "id": 0,
     "method": "item/commandExecution/requestApproval",

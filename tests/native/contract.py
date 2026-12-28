@@ -31,13 +31,26 @@ def validate_samples(samples, validate):
     validate("v2/ThreadTurnsListResponse", samples["historyPage"])
     validate("ServerNotification", samples["completed"])
     validate("ServerRequest", samples["approval"])
+    # D5 request/response pairs are constructed, never sent to the CLI.
+    for key in ("fileStarted", "fileUpdated", "resolved"):
+        validate("ServerNotification", samples[key])
+    for key in ("fileApproval", "questions"):
+        validate("ServerRequest", samples[key])
+    for request, schema, replies in (
+        ("approval", "CommandExecutionRequestApprovalResponse", ("commandAccepted", "commandDeclined")),
+        ("fileApproval", "FileChangeRequestApprovalResponse", ("fileAccepted", "fileDeclined")),
+        ("questions", "ToolRequestUserInputResponse", ("answered",)),
+    ):
+        for key in replies:
+            validate_response(samples[key], samples[request], schema, validate)
     validate_response(samples["success"], samples["initialize"], "v1/InitializeResponse", validate)
     validate_response(samples["listed"], samples["list"], "v2/ThreadListResponse", validate)
 
 
 def validate_response(frame, request, schema, validate):
     if (not isinstance(frame, dict) or "error" in frame or "method" in frame
-            or "jsonrpc" in frame or type(frame.get("id")) is not int
+            or "jsonrpc" in frame or type(frame.get("id")) not in (int, str)
+            or type(frame["id"]) is not type(request["id"])
             or frame["id"] != request["id"] or "result" not in frame):
         raise ValueError(f"invalid {schema} envelope")
     validate("JSONRPCResponse", frame)

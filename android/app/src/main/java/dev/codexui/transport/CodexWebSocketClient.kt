@@ -1,5 +1,9 @@
 package dev.codexui.transport
 
+import dev.codexui.domain.ServerRequest
+import dev.codexui.domain.answerResult
+import dev.codexui.domain.decision
+import dev.codexui.domain.invalidRequestCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
@@ -58,6 +62,7 @@ class CodexWebSocketClient(
 
     private val sequence = AtomicLong(1)
     private val pending = mutableMapOf<String, CompletableDeferred<CodexMessage.Result>>()
+    private var inbox = ServerRequestInbox()
     private val _state = MutableStateFlow(SocketState.DISCONNECTED)
     private val incoming = Channel<Pair<Long, CodexMessage>>(Channel.BUFFERED)
     private val generation = AtomicLong()
@@ -110,12 +115,34 @@ class CodexWebSocketClient(
                         // Late, duplicate and wrong-type responses must not reach the event queue.
                         reply?.complete(message)
                     }
-                    else -> {
-                        val ready = synchronized(this@CodexWebSocketClient) {
-                            socket === webSocket && state.value == SocketState.READY
+                    is CodexMessage.Request -> {
+                        val request = try {
+                            synchronized(this@CodexWebSocketClient) {
+                                if (socket !== webSocket || state.value != SocketState.READY) return
+                                inbox.receive(message.value) ?: return
+                            }
+                        } catch (error: ServerRequestInbox.ConflictingId) {
+                            return fail(webSocket, error.message.orEmpty())
                         }
-                        if (ready) emit(message)
+                        val code = request.invalidRequestCode()
+                        if (code == null) {
+                            emit(CodexMessage.Request(request))
+                        } else if (!reply(request, error = buildJsonObject {
+                            put("code", code)
+                            put("message", if (code == -32601) "Unsupported server request" else "Invalid request parameters")
+                        })) {
+                            fail(webSocket, "无法拒绝不支持的请求，请重新连接")
+                        }
                     }
+                    is CodexMessage.Notification -> {
+                        val updates = synchronized(this@CodexWebSocketClient) {
+                            if (socket !== webSocket || state.value != SocketState.READY) return
+                            inbox.observe(message)
+                        }
+                        updates.forEach { emit(it) }
+                        emit(message)
+                    }
+                    else -> Unit
                 }
             }
 
@@ -206,19 +233,29 @@ class CodexWebSocketClient(
         }
     }
 
-    /**
-     * Replies to a server-initiated request, preserving its original ID type.
-     */
+    fun decide(request: ServerRequest, allow: Boolean): Boolean {
+        val result = request.decision(allow) ?: return false
+        return reply(request, result)
+    }
+
+    fun answer(request: ServerRequest, answers: Map<String, String>): Boolean {
+        val result = request.answerResult(answers) ?: return false
+        return reply(request, result)
+    }
+
+    /** Socket replacement, remote resolution and reply admission share one lock. */
     @Synchronized
-    fun respond(id: JsonPrimitive, result: JsonObject? = null, error: JsonObject? = null): Boolean {
+    private fun reply(request: ServerRequest, result: JsonObject? = null, error: JsonObject? = null): Boolean {
         val ws = socket ?: return false
-        if (state.value != SocketState.READY) return false
+        if (state.value != SocketState.READY || !inbox.isCurrent(request)) return false
         val frame = buildJsonObject {
-            put("id", id)
+            put("id", request.id)
             if (error != null) put("error", error)
-            else put("result", result ?: JsonObject(emptyMap()))
+            else put("result", checkNotNull(result))
         }
-        return ws.send(frame.toString())
+        if (!ws.send(frame.toString())) return false
+        inbox.retire(request.id)
+        return true
     }
 
     @Synchronized
@@ -249,6 +286,7 @@ class CodexWebSocketClient(
     }
 
     private fun failPending(reason: String) {
+        inbox = ServerRequestInbox()
         val waiting = pending.values.toList()
         pending.clear()
         waiting.forEach { it.completeExceptionally(IllegalStateException(reason)) }

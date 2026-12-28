@@ -6,9 +6,11 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.blocking
 import dev.codexui.domain.objects
 import dev.codexui.domain.streamItem
 import dev.codexui.domain.string
+import dev.codexui.domain.text
 import dev.codexui.domain.threadCwd
 import dev.codexui.domain.TokenUsage
 import kotlinx.serialization.json.JsonObject
@@ -42,9 +44,13 @@ object CodexReducer {
 
             is CodexAction.Notification -> reduceNotification(state, action.event)
 
-            is CodexAction.RequestReceived -> state.copy(
-                requests = state.requests.filterNot { it.id == action.request.id } + action.request,
-            )
+            is CodexAction.RequestReceived -> {
+                val pending = state.requests.toMutableList()
+                val index = pending.indexOfFirst { it.id == action.request.id }
+                if (index < 0) pending.add(action.request) else pending[index] = action.request
+                // A deferred, non-blocking question must not hide the next approval.
+                state.copy(requests = pending.sortedByDescending { it.blocking })
+            }
 
             is CodexAction.RequestResolved -> state.copy(
                 requests = state.requests.filterNot { it.id == action.id },
@@ -149,6 +155,8 @@ object CodexReducer {
         val p = event.params
         if (event.method == "serverRequest/resolved") {
             val id = p["requestId"] as? JsonPrimitive ?: return state
+            val threadId = p.text("threadId") ?: return state
+            if (state.requests.none { it.id == id && it.params.text("threadId") == threadId }) return state
             return reduce(state, CodexAction.RequestResolved(id))
         }
         val thread = p["thread"] as? JsonObject

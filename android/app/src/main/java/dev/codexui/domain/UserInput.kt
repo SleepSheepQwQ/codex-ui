@@ -1,5 +1,7 @@
 package dev.codexui.domain
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -8,7 +10,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val USER_INPUT = "item/tool/requestUserInput"
-val approvalMethods = setOf("item/commandExecution/requestApproval", "item/fileChange/requestApproval")
+const val COMMAND_APPROVAL = "item/commandExecution/requestApproval"
+const val FILE_APPROVAL = "item/fileChange/requestApproval"
+val approvalMethods = setOf(COMMAND_APPROVAL, FILE_APPROVAL)
+
+internal val ServerRequest.blocking: Boolean
+    get() = method != USER_INPUT || params["isBlocking"] != JsonPrimitive(false)
+
+internal fun JsonObject.text(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+private fun JsonObject.flag(key: String): Boolean? {
+    val value = this[key] ?: return false
+    return (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+}
 
 data class Question(
     val id: String,
@@ -21,16 +36,28 @@ data class Question(
 
 fun ServerRequest.questions(): List<Question> {
     if (method != USER_INPUT) return emptyList()
-    val questions = params.objects("questions").map { raw ->
-        val options = raw.objects("options").associate {
-            (it.string("label") ?: return emptyList()) to it.string("description")
+    val rows = params["questions"] as? JsonArray ?: return emptyList()
+    val questions = rows.map { row ->
+        val raw = row as? JsonObject ?: return emptyList()
+        val options = linkedMapOf<String, String?>()
+        val choices = when (val value = raw["options"]) {
+            null, JsonNull -> emptyList()
+            is JsonArray -> value
+            else -> return emptyList()
         }
+        for (choice in choices) {
+            val option = choice as? JsonObject ?: return emptyList()
+            val label = option.text("label") ?: return emptyList()
+            if (label in options) return emptyList()
+            options[label] = option.text("description")
+        }
+        val other = raw.flag("isOther") ?: return emptyList()
         Question(
-            id = raw.string("id") ?: return emptyList(),
-            header = raw.string("header"),
-            text = raw.string("question") ?: return emptyList(),
-            secret = (raw["isSecret"] as? JsonPrimitive)?.booleanOrNull == true,
-            allowText = options.isEmpty() || (raw["isOther"] as? JsonPrimitive)?.booleanOrNull == true,
+            id = raw.text("id") ?: return emptyList(),
+            header = raw.text("header"),
+            text = raw.text("question") ?: return emptyList(),
+            secret = raw.flag("isSecret") ?: return emptyList(),
+            allowText = options.isEmpty() || other,
             options = options,
         )
     }
