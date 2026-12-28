@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；D9 `9901323` 四项 CI 通过（含 Android 14 模拟器），仍待 D8 同机 Termux 与 D9 真机视觉验收。D9 与 D8 `fd4ce72` 的调试证书不同，不能覆盖安装。** `109d9c5` 是桥接版，不能只换地址就直连。
+> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；D9 `b1ae0fd` 四项 CI 通过，已生成可与原版并行安装的 [Codex UI Preview](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925/artifacts/18068609926)。** 仍待 D8 同机 Termux 与 D9 真机视觉验收。请保留原版和数据，不要用不同签名的普通包覆盖安装。`109d9c5` 是桥接版，不能只换地址就直连。
 
 ## 目标与启动方式
 
@@ -141,7 +141,7 @@ error
 | D6 | 自动重连与状态恢复 | D4、D5 | [x] | `aaa8199` 的 CI 已通过断线、前后台、后端重启、鉴权失败、恢复失败和未确认发送测试；设备验收留到 D8。 |
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
-| D9 | 视觉语义色与夜间主题 | D4 | [~] | `f31ae43` 模拟器 6/6，清单校验通过；预览包证书比较失败，改用验签后的证书，待重跑 CI 和真机验收。 |
+| D9 | 视觉语义色与夜间主题 | D4 | [~] | `b1ae0fd` [CI #52341480925](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925) 四项通过，模拟器 6/6；预览应用和仪器包已验签并核对 SHA-256。下一步在真机上检查明暗模式。 |
 | D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | 需求已登记：右侧只读预览、下拉刷新与批量操作、每个会话独立模型和推理强度。待 D8。 |
 
 ### CI 构建执行规则
@@ -412,6 +412,20 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 将清单和证书检查提取到 `tests/native/verify_preview.py`，在模拟器任务启动前先执行 `python3 -B tests/native/test_verify_preview.py`。本地 6/6 通过，覆盖签名标签变化、重复报告、异常或缺失证书、异签、验签失败、错误包名和入口、错误仪器目标。`bash -n tests/native/package-preview.sh`、工作流 YAML 解析和 `git diff --check` 通过。模拟报告只验证检查逻辑，实际打包仍需 SDK 对两份 APK 分别验签。
 
+### D9 预览版复验（2026-12-28 UTC）
+
+分支 `ci/native-direct-d9-preview-20261228`，提交 `b1ae0fd376d3c52d5ebfc0963e9ea2c7306947b3`，[GitHub Actions #52341480925](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925)。
+
+- `app-server-contract` 通过。下载核对 `contract.json`：CLI `0.178.0`、12 份 schema、5 条脱敏帧，隔离环境中的 `thread/list` 为空，构造样例与提交一致。
+- `test-and-package` 通过。引擎 30/30、设置页 smoke 和模拟桥接 1/1 通过。网页 ZIP 通过 `sha256sum -c codex-ui.zip.sha256`、CRC 检查，24 个文件与提交逐字节一致。
+- `android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 62/62。普通包 `codex-ui-android.apk` 为 17,237,816 字节，SHA-256 `08f02bd59d212306751c0ae4e13ad2778552c5196a3e9c67b59d6eacfa47e6c0`，与 CI 日志和校验文件一致。CRC、清单、资源及 11 个 DEX 检查通过。
+- `android-compose-device` 通过。打包检查 6/6；`gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon` 在 Android 14 模拟器 6/6。核对[仪器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925/artifacts/18071050147)，共 37.183 秒，无失败、错误或跳过。流式阶段 3,441 ms，200 条消息、600 个增量，缺失、重复和错误均为 0。
+- `bash tests/native/package-preview.sh` 确认预览包名、标签、入口及仪器目标；两个 APK 均通过 `apksigner verify`，证书 SHA-256 均为 `ef81fcbc690c8d1f0b04c8cb08c2e1071b34d6dbbb6cbf57207db212c0020135`。下载同一任务上传的[预览包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925/artifacts/18068609926)，`sha256sum -c SHA256SUMS` 及 CRC 通过，仪器用例和样例只在测试包中。以下为 APK 本体 SHA-256，不能用于其他构建：
+  - `codex-ui-preview.apk`：`540cb89554e45c1d36af5ea7d32e2a76b63bfd859e3991d635fa14a051d352be`
+  - `codex-ui-preview-test.apk`：`d9b94523cc2ca3156e825b14ad6a9a81238b0493bfe422c9d592a30cf479f2b4`
+
+非标签构建，未发布。未安装预览版，未在真机连接后端、发送消息或测试插件。后续使用同一次构建的预览包按上文 D9 视觉规则验收；D8 真实消息测试仍须明确授权。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -451,4 +465,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：推进 D9 并行安装，新增独立包名预览构建、同签名仪器包、窗口和输入控件明暗回归，待 CI 与真机验收。
 - 2026-12-28：记录 D9 预览版首次 CI 的单项失败，修正 Android 14 上对 XML 主题系统栏标志的读取，待 CI 复验。
 - 2026-12-28：D9 模拟器两次 6/6；依次修正预览清单检查及证书提取，保留同签名门槛，待 CI 复验。
+- 2026-12-28：`b1ae0fd` 通过四项 CI，首次生成同签名预览应用和仪器包并核验下载产物。D8、D9 的真机项仍未验收。
 
