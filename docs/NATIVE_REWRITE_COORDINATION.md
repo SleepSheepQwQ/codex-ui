@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**直连版已通过 D1–D4 的 CI 验收，最新验证提交 `80993de`，D5（审批与工具提问）待 CI。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
+> 本文件是原生 APK 的产品规格和任务状态依据。**直连版已通过 D1–D5 的 CI 验收，最新验证提交 `16ee94d`，下一项 D6（自动重连与状态恢复）。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
 
 ## 目标与启动方式
 
@@ -137,7 +137,7 @@ error
 | D2 | Kotlin 原生传输 | D1 | [x] | `9c88141` [JVM 传输测试](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52222705398/job/161492152232) 16/16：初始化屏障、双向同号、乱序、超时、取消、畸形帧和断线等通过。 |
 | D3 | 连接、鉴权与地址迁移 | D2 | [x] | 同批测试通过回环限制、迁移建议、无令牌及 Bearer 握手、401/403、重定向与旧桥识别。Compose 编译通过；设备端交互和真实鉴权联调留到 D8。 |
 | D4 | 会话、模型与流式聊天 | D3 | [x] | `80993de` [JVM 38/38 和 Debug APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52244337401/job/161560801263) 通过。模拟直连与状态测试覆盖切换、预览、分页、发送、插话、中断、流式终态、推理、工具、模型和用量。设备联调留到 D8。 |
-| D5 | 审批与工具提问 | D3 | [~] | 已实现命令、文件单次审批、多题表单、跨客户端解决和未知请求拒绝。待 CI 验证协议、模拟双向请求和 Debug APK。 |
+| D5 | 审批与工具提问 | D3 | [x] | `16ee94d` [JVM 49/49 和 Debug APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52252537512/job/161586996696) 通过。模拟覆盖命令与文件单次审批、补丁更新、原 ID 多题回复、跨客户端解决、防重和未知请求拒绝。设备交互留到 D8。 |
 | D6 | 自动重连与状态恢复 | D4、D5 | [ ] | 模拟断网、前后台切换及后端重启，恢复原会话，不重复发送、不误应答、不混入旧连接消息。 |
 | D7 | 插件迁移与沙箱 | D6 | [ ] | 保留脚本和编辑器，验证上下文、触发器、等待、动作白名单和停止保护；后台事件与历史同步不误触发。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [ ] | 同一提交通过直连测试、JVM 单测和 APK 构建；完成设备验收、更新三语 README，记录产物和已知限制。 |
@@ -285,6 +285,15 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - `git diff --check` 通过。`python -B` 调用 `tests/native/contract.py` 的 `validate_samples`，使用离线 `0.178.0` schema 和 `Draft7Validator`，12 份 schema、39 项校验通过；`validate_response` 拒绝 6 个错误 ID。
 - 新增 8 个模拟 WebSocket 用例和 3 个表单、队列及权限边界用例。下一步由 CI 执行 `gradle testDebugUnitTest assembleDebug --no-daemon` 和隔离契约任务。审批与回答均为构造样例；未在本地启动后端或执行真实动作。
 
+### D5 CI 结果（2026-12-28 UTC）
+
+分支 `ci/native-direct-d5-20261228`，提交 `16ee94d50924d1679c4aa09b195b5f24d9be42b0`，[GitHub Actions #52252537512](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52252537512) 成功。非标签构建，跳过发布。
+
+- `app-server-contract`：从 `gh run view 52252537512 --log` 解析报告，CLI `0.178.0`、12 份 schema，`constructed` 与仓库样例一致。隔离实测仅握手与空 `thread/list`；审批和工具提问由模拟服务验证。
+- `android-native-apk`：`gradle testDebugUnitTest assembleDebug --no-daemon` 成功。JVM 49/49（传输 26、表单与审批 6、ChatApi 3、reducer 4、历史 6、插件 4）。[codex-ui-apk](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52252537512/artifacts/18032975971) 已上传。日志与 API 一致：**外层 ZIP** 的 SHA-256 为 `e0ebbde54f279f37bafa83173a889ac4470fa951b6ce60cb200152280b40e52e`，不是 APK 哈希。
+- `test-and-package`：`node tests/engine.test.mjs` 30/30，`node tests/ui.smoke.mjs` 通过，`node --test tests/bridge.test.mjs` 1/1。
+- `gh run download` 在产物存储端 TLS 握手时返回 EOF，未核验 APK 文件、DEX 和网页 ZIP。网络恢复后可重试下载。未安装 APK 或进行真机联调。下一步 D6 先模拟断线、重新握手、原会话恢复和禁止自动重发。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -312,4 +321,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：推进 D4，接入分页、预览、会话恢复与回合控制，按回合和条目合并流式内容；补充模拟直连和状态回归测试，离线契约校验通过，待 CI。
 - 2026-12-28：`80993de` 通过 CI #52244337401，D4 的模拟直连、JVM 38/38 和 Debug APK 验收完成；核对了契约报告、网页 ZIP 和 APK，下一项 D5。
 - 2026-12-28：推进 D5，加入单次审批、补丁核对、敏感多题表单和过期请求保护；离线协议检查通过，待 CI 验收。
+- 2026-12-28：`16ee94d` 通过 CI #52252537512，完成 D5 模拟审批、JVM 49/49 和 Debug APK 构建验收；产物下载受阻，下一项 D6。
 
