@@ -49,7 +49,11 @@ fun Settings(
         Text("当前会话", style = MaterialTheme.typography.titleMedium)
         Text(state.threadId ?: "未创建")
         state.cwd?.let { Text("工作目录：$it") }
-        Text("已结束回合：${state.turnCount}")
+        Text(when {
+            state.threadId == null -> "已结束回合：—"
+            state.knownTurnCount == null -> "已加载的结束回合：${state.turnCount}（部分历史）"
+            else -> "已结束回合：${state.turnCount}"
+        })
         val usage = state.usage
         Text("上下文：${usage?.lastInputTokens ?: "—"} / ${usage?.modelContextWindow ?: "—"}")
         Text("累计 Token：${usage?.totalTokens ?: "—"}")

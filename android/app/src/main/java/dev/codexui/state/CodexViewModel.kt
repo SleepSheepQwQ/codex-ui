@@ -9,7 +9,6 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
-import dev.codexui.domain.ModelOption
 import dev.codexui.domain.ServerRequest
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.answerResult
@@ -41,6 +40,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
@@ -53,8 +53,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.channels.BufferOverflow
@@ -84,6 +82,10 @@ class CodexViewModel(
     private val backend = SupervisorJob(viewModelScope.coroutineContext[Job])
     private val session = CoroutineScope(viewModelScope.coroutineContext + backend)
     private var handshake: Job? = null
+    private val chat = ChatApi(client::call)
+    private var opening: ThreadSync? = null
+    private var threadListJob: Job? = null
+    private var historyJob: Job? = null
     private val runtime = PluginRuntime()
     private val _plugins = MutableStateFlow(pluginStore.load())
     val plugins: StateFlow<List<PluginDefinition>> = _plugins.asStateFlow()
@@ -135,7 +137,7 @@ class CodexViewModel(
                 ensureActive()
                 reduce(CodexAction.Error(e.message ?: "请求失败"))
             } finally {
-                _state.update { it.copy(submitting = false) }
+                if (isActive) _state.update { it.copy(submitting = false, awaitingTurn = false) }
             }
         }
     }
@@ -151,6 +153,8 @@ class CodexViewModel(
     }
 
     fun selectEffort(effort: String?) {
+        val model = state.value.models.firstOrNull { it.id == state.value.model } ?: return
+        if (effort != null && effort !in model.supportedEfforts) return
         _state.update { it.copy(effort = effort) }
     }
 
@@ -158,43 +162,18 @@ class CodexViewModel(
         val message = text.trim()
         if (message.isEmpty() || (state.value.busy && state.value.turnId == null)) return
         submit {
-            val threadId = state.value.threadId ?: startThread()
-            val current = state.value
-            val steer = current.turnId != null && current.busy
-            val params = buildJsonObject {
-                put("threadId", threadId)
-                put("input", buildJsonArray {
-                    add(buildJsonObject {
-                        put("type", "text")
-                        put("text", message)
-                    })
-                })
-                if (steer) {
-                    put("expectedTurnId", current.turnId)
-                } else {
-                    current.model?.let { put("model", it) }
-                    current.effort?.let { put("effort", it) }
-                    current.cwd?.let { put("cwd", it) }
-                }
-            }
-            val result = client.call(if (steer) "turn/steer" else "turn/start", params)
-            (result as? JsonObject)?.responseTurnId()?.let { reduce(CodexAction.TurnSelected(it)) }
+            if (state.value.threadId == null) startThread()
+            _state.update { it.copy(awaitingTurn = !it.busy) }
+            val sent = chat.send(state.value, message)
+            reduce(sent)
             onSent()
         }
     }
 
     fun interrupt() {
-        val threadId = state.value.threadId ?: return
-        val turnId = state.value.turnId ?: return
-        submit {
-            client.call(
-                "turn/interrupt",
-                buildJsonObject {
-                    put("threadId", threadId)
-                    put("turnId", turnId)
-                },
-            )
-        }
+        val current = state.value
+        if (current.threadId == null || current.turnId == null) return
+        submit { chat.interrupt(current) }
     }
 
     fun respond(request: ServerRequest, approved: Boolean) {
@@ -291,7 +270,7 @@ class CodexViewModel(
         refreshThreads()
         session.launch {
             try {
-                refreshModels()
+                reduce(CodexAction.ModelsLoaded(chat.models()))
             } catch (e: Exception) {
                 ensureActive()
                 reduce(CodexAction.Error("读取模型失败：${e.message}"))
@@ -299,84 +278,83 @@ class CodexViewModel(
         }
     }
 
-    private suspend fun refreshModels() {
-        val modelsPayload = client.call("model/list", timeoutMs = 15_000)
-        val models = when (modelsPayload) {
-            is JsonArray -> modelsPayload
-            is JsonObject -> (modelsPayload["data"] ?: modelsPayload["models"])
-                as? JsonArray
-            else -> null
-        }?.mapNotNull(::modelOption).orEmpty()
-        reduce(CodexAction.ModelsLoaded(models))
+    fun refreshThreads() = loadThreads(null)
+
+    fun moreThreads() {
+        if (state.value.loadingThreads) return
+        loadThreads(state.value.threadsCursor ?: return)
     }
 
-    fun refreshThreads() {
+    private fun loadThreads(cursor: String?) {
         if (state.value.connection != ConnectionStatus.CONNECTED) return
-        session.launch {
-            runCatching {
-                val result = client.call(
-                    "thread/list",
-                    buildJsonObject { put("limit", 100) },
-                    timeoutMs = 15_000,
-                )
-                val rows = when (result) {
-                    is JsonArray -> result
-                    is JsonObject -> result["data"] ?: result["threads"]
-                    else -> null
-                }
-                val threads = (rows as? JsonArray)?.mapNotNull(::threadSummary)
-                    .orEmpty()
-                    .distinctBy { it.id }
-                reduce(CodexAction.ThreadsLoaded(threads))
-            }.onFailure { error ->
+        threadListJob?.cancel()
+        _state.update { it.copy(loadingThreads = true) }
+        threadListJob = session.launch {
+            try {
+                reduce(chat.threads(cursor))
+            } catch (e: Exception) {
                 ensureActive()
-                reduce(CodexAction.Error(error.message ?: "读取会话失败"))
+                _state.update { it.copy(loadingThreads = false) }
+                reduce(CodexAction.Error("读取会话失败：${e.message}"))
             }
         }
     }
 
-    fun resumeThread(thread: ThreadSummary) {
+    fun previewThread(thread: ThreadSummary, onLoaded: (ConversationState) -> Unit) {
         submit {
-            val result = client.call(
-                "thread/resume",
-                buildJsonObject { put("threadId", thread.id) },
-                timeoutMs = 30_000,
-            ) as? JsonObject ?: error("未返回会话")
-            val selection = result.threadSelection(thread.id)
-            val history = if ((result["thread"] as? JsonObject)?.get("turns") is JsonArray) {
-                selection.turns
-            } else {
-                val snapshot = client.call("thread/read", buildJsonObject {
-                    put("threadId", thread.id)
-                    put("includeTurns", true)
-                }) as? JsonObject ?: error("未返回历史记录")
-                snapshot.threadSelection(thread.id).turns
-            }
-            reduce(selection.copy(turns = history, cwd = selection.cwd ?: thread.cwd))
+            val snapshot = chat.open(thread.id, preview = true)
+            onLoaded(CodexReducer.reduce(ConversationState(), snapshot))
         }
     }
 
-    private suspend fun startThread(): String {
-        val result = client.call(
-            "thread/start",
-            buildJsonObject {
-                state.value.cwd?.let { put("cwd", it) }
-                state.value.model?.let { put("model", it) }
-                state.value.effort?.let {
-                    put("config", buildJsonObject { put("model_reasoning_effort", it) })
-                }
-            },
-        )
-        val selection = (result as? JsonObject)?.threadSelection() ?: error("新建会话失败")
-        reduce(selection.copy(cwd = selection.cwd ?: state.value.cwd))
+    fun resumeThread(thread: ThreadSummary, onLoaded: () -> Unit) {
+        submit {
+            val sync = ThreadSync(thread.id)
+            opening = sync
+            try {
+                val selected = chat.open(thread.id, preview = false)
+                _state.update { sync.restore(it, selected.copy(cwd = selected.cwd ?: thread.cwd)) }
+                historyJob?.cancel()
+                onLoaded()
+            } finally {
+                if (opening === sync) opening = null
+            }
+        }
+    }
+
+    fun olderTurns() {
+        val current = state.value
+        val threadId = current.threadId ?: return
+        val cursor = current.historyCursor ?: return
+        if (!current.ready || current.loadingHistory) return
+        _state.update { it.copy(loadingHistory = true, connectionMessage = null) }
+        historyJob = session.launch {
+            try {
+                val page = chat.history(threadId, cursor)
+                reduce(CodexAction.OlderTurns(threadId, cursor, page.rows, page.next))
+            } catch (e: Exception) {
+                ensureActive()
+                if (state.value.threadId != threadId || state.value.historyCursor != cursor) return@launch
+                _state.update { it.copy(loadingHistory = false) }
+                reduce(CodexAction.Error("加载更早回合失败：${e.message}"))
+            }
+        }
+    }
+
+    private suspend fun startThread() {
+        val selection = chat.start(state.value)
+        historyJob?.cancel()
+        reduce(selection)
         refreshThreads()
-        return selection.threadId
     }
 
     private fun onMessage(message: CodexMessage) {
         when (message) {
             is CodexMessage.Notification -> {
                 val event = CodexEvent(message.method, message.params)
+                opening?.record(event)
+                if (event.method != "serverRequest/resolved" && event.threadId != null &&
+                    event.threadId != state.value.threadId) return
                 reduce(CodexAction.Notification(event))
                 pluginEvents.tryEmit(event)
                 firePlugins(event)
@@ -606,7 +584,7 @@ class CodexViewModel(
         val method = if (steer) "turn/steer" else "turn/start"
         val result = client.call(method, params) as? JsonObject
         val turnId = result?.responseTurnId()
-        turnId?.let { reduce(CodexAction.TurnSelected(it)) }
+        turnId?.let { reduce(CodexAction.TurnSelected(it, threadId)) }
         return turnId
     }
 
@@ -674,36 +652,6 @@ class CodexViewModel(
             pluginEvents.tryEmit(event)
             firePlugins(event)
         }
-    }
-
-    private fun modelOption(element: JsonElement): ModelOption? {
-        val obj = element as? JsonObject ?: return null
-        val id = obj.string("id") ?: obj.string("model") ?: return null
-        return ModelOption(
-            id = id,
-            displayName = obj.string("displayName") ?: id,
-            isDefault = (obj["isDefault"] as? JsonPrimitive)?.contentOrNull?.toBoolean() == true,
-            supportedEfforts = (obj["supportedReasoningEfforts"] as? JsonArray)
-                ?.mapNotNull { effort ->
-                    (effort as? JsonObject)?.string("reasoningEffort")
-                        ?: (effort as? JsonPrimitive)?.contentOrNull
-                }
-                .orEmpty(),
-            defaultEffort = obj.string("defaultReasoningEffort"),
-        )
-    }
-
-    private fun threadSummary(element: JsonElement): ThreadSummary? {
-        val obj = element as? JsonObject ?: return null
-        val id = obj.string("id") ?: return null
-        return ThreadSummary(
-            id = id,
-            name = obj.string("name"),
-            preview = obj.string("preview"),
-            cwd = obj.threadCwd(),
-            updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull
-                ?: (obj["recencyAt"] as? JsonPrimitive)?.longOrNull,
-        )
     }
 
     private fun JsonObject.responseTurnId(): String? =

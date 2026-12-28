@@ -28,7 +28,7 @@ import dev.codexui.domain.StreamItem
 import dev.codexui.domain.string
 
 @Composable
-fun Conversation(state: ConversationState) = key(state.threadId) {
+fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(state.threadId) {
     val rows = remember(state.items) { state.items.values.toList().asReversed() }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -51,7 +51,16 @@ fun Conversation(state: ConversationState) = key(state.threadId) {
                 })
             }
         }
-        items(rows, key = { it.id }, contentType = { it.type }) { Message(it) }
+        items(rows, key = { it.key }, contentType = { it.type }) { Message(it) }
+        if (state.historyCursor != null && onOlder != null) {
+            item {
+                TextButton(
+                    onClick = onOlder,
+                    enabled = state.ready && !state.loadingHistory,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (state.loadingHistory) "正在加载…" else "加载更早回合") }
+            }
+        }
     }
 }
 
@@ -78,7 +87,7 @@ private fun Message(item: StreamItem) {
             Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
             SelectionContainer { Text(item.text) }
             if (item.output.isNotEmpty()) {
-                var expanded by remember(item.id) { mutableStateOf(false) }
+                var expanded by remember(item.key) { mutableStateOf(false) }
                 TextButton(onClick = { expanded = !expanded }) {
                     Text(if (expanded) "收起输出" else "查看输出")
                 }

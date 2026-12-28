@@ -33,6 +33,9 @@ object CodexReducer {
                 connectionMessage = action.message,
                 requests = emptyList(),
                 submitting = false,
+                awaitingTurn = false,
+                loadingHistory = false,
+                loadingThreads = false,
                 busy = false,
                 turnId = null,
             )
@@ -48,6 +51,9 @@ object CodexReducer {
             )
 
             is CodexAction.ModelsLoaded -> {
+                if (state.threadId != null && state.model != null && action.models.none { it.id == state.model }) {
+                    return state.copy(models = action.models)
+                }
                 val selected = action.models.firstOrNull { it.id == state.model }
                     ?: action.models.firstOrNull { it.isDefault } ?: action.models.firstOrNull()
                 state.copy(
@@ -58,14 +64,40 @@ object CodexReducer {
                 )
             }
 
-            is CodexAction.ThreadsLoaded -> state.copy(threads = action.threads)
+            is CodexAction.ThreadsLoaded -> state.copy(
+                threads = ((if (action.append) state.threads else emptyList()) + action.threads)
+                    .distinctBy { it.id },
+                threadsCursor = action.nextCursor,
+                loadingThreads = false,
+            )
 
             is CodexAction.ThreadSelected -> restore(state, action)
 
-            is CodexAction.TurnSelected -> state.copy(
-                turnId = action.turnId,
-                busy = true,
-            )
+            is CodexAction.OlderTurns -> {
+                if (action.threadId != state.threadId || state.historyCursor != action.cursor) return state
+                val earlier = restore(ConversationState(), CodexAction.ThreadSelected(
+                    threadId = action.threadId,
+                    turns = action.turns.filterNot {
+                        val id = it.string("id")
+                        id == null || id == state.turnId || id in state.finishedTurnIds
+                    },
+                ))
+                val more = earlier.finishedTurnIds
+                state.copy(
+                    items = earlier.items + state.items,
+                    turnCount = state.turnCount + more.size,
+                    finishedTurnIds = state.finishedTurnIds + more,
+                    loadingHistory = false,
+                    historyCursor = action.nextCursor,
+                )
+            }
+
+            is CodexAction.TurnSelected -> {
+                if (action.threadId != state.threadId || action.turnId in state.finishedTurnIds ||
+                    state.turnId != null) return state
+                state.copy(turnId = action.turnId, busy = true, awaitingTurn = false, lastAgentText = null,
+                    lastError = null, lastTurnStatus = null)
+            }
 
             is CodexAction.Error -> state.copy(
                 connectionMessage = action.message,
@@ -75,30 +107,36 @@ object CodexReducer {
 
     private fun restore(state: ConversationState, action: CodexAction.ThreadSelected): ConversationState {
         val items = linkedMapOf<String, StreamItem>()
-        var completed = 0
+        val completed = mutableSetOf<String>()
         var lastError: JsonObject? = null
         var lastAgentText: String? = null
         for (turn in action.turns) {
             val finished = turn.string("status") in setOf("completed", "failed", "interrupted")
-            if (finished) completed++
-            lastError = turn["error"] as? JsonObject ?: lastError
+            if (finished) turn.string("id")?.let { completed.add(it) }
+            lastError = turn["error"] as? JsonObject
+            lastAgentText = null
             for (raw in turn.objects("items")) {
                 val item = raw.streamItem(turn.string("id"), finished) ?: continue
-                items[item.id] = item
+                items[item.key] = item
                 if (item.type == "agentMessage") lastAgentText = item.text
             }
         }
         val active = action.turns.lastOrNull()?.takeIf { it.string("status") == "inProgress" }
-        val model = action.model ?: state.model
+        val model = action.model ?: state.models.firstOrNull { it.isDefault }?.id
         return state.copy(
             threadId = action.threadId,
             cwd = action.cwd,
             model = model,
-            effort = action.effort ?: if (model == state.model) state.effort
-                else state.models.firstOrNull { it.id == model }?.defaultEffort,
+            effort = action.effort ?: state.models.firstOrNull { it.id == model }?.defaultEffort,
             turnId = active?.string("id"),
             busy = active != null || action.active,
-            turnCount = completed,
+            awaitingTurn = false,
+            turnCount = completed.size,
+            finishedTurnIds = completed,
+            lastFinishedTurnId = completed.lastOrNull(),
+            lastTurnStatus = action.turns.lastOrNull()?.string("status"),
+            historyCursor = action.historyCursor,
+            loadingHistory = false,
             usage = state.usage.takeIf { state.threadId == action.threadId },
             events = emptyList(),
             items = items,
@@ -114,10 +152,21 @@ object CodexReducer {
             return reduce(state, CodexAction.RequestResolved(id))
         }
         val thread = p["thread"] as? JsonObject
-        val source = p.string("threadId") ?: thread?.string("id")
+        val source = event.threadId
         if (source != null && state.threadId != null && source != state.threadId) return state
         val turn = p["turn"] as? JsonObject
         val turnId = turn?.string("id") ?: p.string("turnId")
+            ?: state.turnId.takeIf { event.method.startsWith("item/") }
+        if (turnId != null && turnId in state.finishedTurnIds &&
+            (event.method.startsWith("turn/") || event.method == "error" ||
+                event.method.startsWith("item/") && event.method != "item/completed")
+        ) return state
+        if (turnId != null && state.turnId != null && state.turnId != turnId &&
+            (event.method.startsWith("item/") || event.method == "thread/tokenUsage/updated" ||
+                event.method == "error" || event.method == "turn/started")
+        ) return state
+        if (event.method == "thread/tokenUsage/updated" && turnId != null &&
+            turnId in state.finishedTurnIds && turnId != state.lastFinishedTurnId) return state
         // A history/replay snapshot can start mid-turn without a thread/started frame.
         // Bind the first scoped event before accepting further thread traffic.
         var next = state.copy(
@@ -135,34 +184,54 @@ object CodexReducer {
             }
 
             "turn/started" -> {
+                if (turnId != null && turnId == state.turnId) return next
                 next = next.copy(
                     turnId = turnId ?: state.turnId,
                     busy = true,
+                    awaitingTurn = false,
+                    lastError = null,
+                    lastAgentText = null,
+                    lastTurnStatus = null,
                 )
             }
 
             "turn/completed" -> {
-                // A completion without a currently selected turn is usually a
-                // replay/background notification. Do not let it invent a turn
-                // count for the visible conversation.
-                if (state.turnId == null) return state
-                if (turnId != null && turnId != state.turnId) return state
+                val id = turnId ?: state.turnId ?: return state
+                if (state.turnId != id && !(state.turnId == null && (state.awaitingTurn || state.busy) &&
+                        source != null && source == state.threadId)) return state
+                val items = state.items.toMutableMap()
+                var agent = state.lastAgentText.takeIf { id == state.turnId }
+                for (raw in turn?.objects("items").orEmpty()) {
+                    val itemId = raw.string("id") ?: continue
+                    val item = raw.streamItem(id, true, items[StreamItem.keyFor(id, itemId)]) ?: continue
+                    items[item.key] = item
+                    if (item.type == "agentMessage") agent = item.text
+                }
+                for ((key, value) in items) {
+                    if (value.turnId == id && !value.completed) items[key] = value.copy(completed = true)
+                }
                 val error = turn?.get("error") as? JsonObject
                 next = next.copy(
                     turnId = null,
                     busy = false,
+                    awaitingTurn = false,
                     turnCount = state.turnCount + 1,
-                    lastError = error ?: state.lastError,
+                    finishedTurnIds = state.finishedTurnIds + id,
+                    lastFinishedTurnId = id,
+                    lastTurnStatus = turn?.string("status"),
+                    items = items,
+                    lastAgentText = agent,
+                    lastError = error,
                 )
             }
 
             "thread/status/changed" -> {
                 val type = (p["status"] as? JsonObject)?.string("type")
                 next = next.copy(
-                    turnId = state.turnId.takeUnless { type == "idle" },
+                    // An idle notification can precede the turn's authoritative terminal event.
                     busy = when (type) {
                         "active" -> true
-                        "idle" -> false
+                        "idle" -> state.turnId != null
                         else -> state.busy
                     },
                 )
@@ -175,31 +244,32 @@ object CodexReducer {
             "item/started", "item/completed" -> {
                 val raw = p["item"] as? JsonObject ?: return next
                 val id = raw.string("id") ?: return next
-                val old = state.items[id]
+                val old = state.items[StreamItem.keyFor(turnId, id)]
                 if (old?.completed == true && event.method == "item/started") return next
                 val item = raw.streamItem(turnId, event.method == "item/completed", old) ?: return next
                 next = next.copy(
-                    items = state.items + (id to item),
-                    lastAgentText = if (item.type == "agentMessage" && item.text.isNotEmpty()) {
+                    items = state.items + (item.key to item),
+                    lastAgentText = if (item.type == "agentMessage" && item.text.isNotEmpty() &&
+                        (turnId == null || turnId !in state.finishedTurnIds)) {
                         item.text
                     } else state.lastAgentText,
                 )
             }
 
             "item/reasoning/textDelta", "item/reasoning/summaryTextDelta", "item/agentMessage/delta",
-            "item/commandExecution/outputDelta", "item/plan/delta" -> {
+            "item/commandExecution/outputDelta", "item/fileChange/outputDelta", "item/plan/delta" -> {
                 val id = p.string("itemId") ?: return next
                 val delta = p.string("delta") ?: return next
                 val type = event.method.substringAfter('/').substringBefore('/')
-                val old = state.items[id] ?: StreamItem(id, type, turnId = turnId)
+                val old = state.items[StreamItem.keyFor(turnId, id)] ?: StreamItem(id, type, turnId = turnId)
                 if (old.completed) return next
-                val item = if (type == "commandExecution") {
+                val item = if (type == "commandExecution" || type == "fileChange") {
                     old.copy(output = (old.output + delta).takeLast(MAX_TOOL_OUTPUT))
                 } else {
                     old.copy(text = old.text + delta)
                 }
                 next = next.copy(
-                    items = state.items + (id to item),
+                    items = state.items + (item.key to item),
                     lastAgentText = if (type == "agentMessage") item.text else state.lastAgentText,
                 )
             }

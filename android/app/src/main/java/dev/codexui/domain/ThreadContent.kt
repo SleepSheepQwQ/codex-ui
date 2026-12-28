@@ -13,14 +13,14 @@ fun JsonObject.threadCwd(): String? =
 
 fun JsonObject.threadSelection(expectedId: String? = null): CodexAction.ThreadSelected {
     val thread = this["thread"] as? JsonObject ?: error("未返回会话数据")
-    val id = thread.string("id") ?: error("未返回会话 ID")
+    val id = thread.string("id")?.takeIf { it.isNotBlank() } ?: error("未返回会话 ID")
     check(expectedId == null || id == expectedId) { "返回的会话 ID 不匹配" }
     return CodexAction.ThreadSelected(
         threadId = id,
         cwd = thread.threadCwd() ?: string("cwd"),
         turns = thread.objects("turns"),
-        model = string("model"),
-        effort = string("reasoningEffort"),
+        model = string("model") ?: thread.string("model"),
+        effort = string("reasoningEffort") ?: thread.string("reasoningEffort"),
         active = (thread["status"] as? JsonObject)?.string("type") == "active",
     )
 }
@@ -57,7 +57,8 @@ fun JsonObject.streamItem(turnId: String?, completed: Boolean, previous: StreamI
         turnId = turnId ?: previous?.turnId,
         completed = completed,
         status = string("status") ?: previous?.status,
-        output = (string("aggregatedOutput") ?: string("output") ?: previous?.output.orEmpty())
+        output = ((string("aggregatedOutput") ?: string("output"))?.takeIf { it.isNotEmpty() }
+            ?: previous?.output.orEmpty())
             .takeLast(MAX_TOOL_OUTPUT),
     )
 }

@@ -1,5 +1,11 @@
 package dev.codexui.transport
 
+import dev.codexui.domain.CodexAction
+import dev.codexui.domain.CodexEvent
+import dev.codexui.domain.ConversationState
+import dev.codexui.state.ChatApi
+import dev.codexui.state.CodexReducer
+import dev.codexui.state.ThreadSync
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -221,6 +227,80 @@ class CodexWebSocketClientTest {
         open()
         client.call("initialize", sample("initialize").getValue("params").jsonObject, 5_000)
         listener.frame(1)
+    }
+
+    private var chatIndex = 2 // initialize, initialized
+    private suspend fun reply(name: String, body: String) {
+        val frame = listener.frame(chatIndex++)
+        assertEquals(sample("chat")[name], JsonObject(frame - "id"))
+        assertTrue(listener.peer.send("""{"id":${frame.getValue("id")},"result":$body}"""))
+    }
+
+    @Test
+    fun directChatUsesPinnedFramesAndKeepsLiveUpdatesDuringResume() = runBlocking {
+        readyForManualReplies()
+        val chat = ChatApi(client::call)
+        suspend fun notification(): CodexEvent {
+            val note = withTimeout(5_000) { client.messages.firstOfType<CodexMessage.Notification>() }
+            return CodexEvent(note.method, note.params)
+        }
+
+        val models = async { chat.models() }
+        reply("models", """{"data":[{"id":"alias","model":"m","isDefault":true,
+            "supportedReasoningEfforts":[{"reasoningEffort":"high"}],"defaultReasoningEffort":"high"}]}""")
+        val initial = CodexReducer.reduce(ConversationState(cwd = "/example"), CodexAction.ModelsLoaded(models.await()))
+        val threads = async { chat.threads("p2") }
+        reply("threads", """{"data":[{"id":"t","cwd":"/example"}]}""")
+        val id = threads.await().threads.single().id
+
+        val preview = async { chat.open(id, preview = true) }
+        reply("preview", """{"thread":{"id":"t"}}""")
+        reply("recent", sample("historyPage").toString())
+        assertEquals(2, preview.await().turns.size)
+        assertNull(initial.threadId)
+
+        val sync = ThreadSync(id)
+        val resume = async { chat.open(id, preview = false) }
+        reply("resume", """{"thread":{"id":"t","cwd":"/example"},"model":"m","turnsBackwardsCursor":"anchor"}""")
+        listener.frame(chatIndex)
+        listener.peer.send("""{"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"r","itemId":"i","delta":"lo"}}""")
+        sync.record(notification())
+        reply("history", sample("historyPage").toString())
+        val active = sync.restore(initial, resume.await())
+        assertEquals(listOf("previous", "hello"), active.items.values.map { it.text })
+        assertNull(active.knownTurnCount)
+        val older = async { chat.history(id, active.historyCursor) }
+        reply("older", """{"data":[{"id":"old","status":"completed","itemsView":"notLoaded","items":[]}]}""")
+        reply("entries", """{"data":[{"turnId":"old","item":{"id":"u","type":"userMessage","content":[]}}]}""")
+        val page = older.await()
+        val hydrated = CodexReducer.reduce(active, CodexAction.OlderTurns(id, "older", page.rows, page.next))
+        assertEquals(2, hydrated.knownTurnCount)
+        assertEquals(listOf("u", "i", "i"), hydrated.items.values.map { it.id })
+        listener.peer.send(sample("completed").toString())
+        val done = CodexReducer.reduce(hydrated, CodexAction.Notification(notification()))
+        assertEquals("hello!", done.lastAgentText)
+        assertEquals(3, done.knownTurnCount)
+        assertFalse(done.busy)
+    }
+
+    @Test
+    fun directTurnCommandsMatchTheSchemaAndKeepTheSameTarget() = runBlocking {
+        readyForManualReplies()
+        val chat = ChatApi(client::call)
+        val initial = ConversationState(model = "m", effort = "high", cwd = "/example")
+        val create = async { chat.start(initial) }
+        reply("create", """{"thread":{"id":"t"},"model":"m","reasoningEffort":"high"}""")
+        val selected = CodexReducer.reduce(initial, create.await())
+        val send = async { chat.send(selected, "hello") }
+        reply("send", """{"turn":{"id":"r","status":"inProgress","items":[]}}""")
+        val started = CodexReducer.reduce(selected, send.await())
+        val steer = async { chat.send(started, "more") }
+        reply("steer", """{"turnId":"r"}""")
+        assertEquals(started, CodexReducer.reduce(started, steer.await()))
+        val interrupt = async { chat.interrupt(started) }
+        reply("interrupt", "{}")
+        interrupt.await()
+        assertTrue(started.busy) // The acknowledgement alone isn't the terminal event.
     }
 
     @Test

@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**`9c88141` 已通过 D1–D3 的 CI 验收，下一项 D4。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
+> 本文件是原生 APK 的产品规格和任务状态依据。**`9c88141` 已通过 D1–D3 的 CI 验收；D4 已接入原生界面，待 CI 验证。** `109d9c5` 是桥接版，不能只换地址就直连。直连 APK 尚未在设备上验证。
 
 ## 目标与启动方式
 
@@ -136,7 +136,7 @@ error
 | D1 | 核对目标 CLI 与协议 | 无 | [x] | `9c88141` 的 [隔离 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52222705398/job/161492152521) 已通过：CLI `0.178.0`、8 份生成的 schema、回环握手及空 `thread/list`，已核验脱敏产物。 |
 | D2 | Kotlin 原生传输 | D1 | [x] | `9c88141` [JVM 传输测试](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52222705398/job/161492152232) 16/16：初始化屏障、双向同号、乱序、超时、取消、畸形帧和断线等通过。 |
 | D3 | 连接、鉴权与地址迁移 | D2 | [x] | 同批测试通过回环限制、迁移建议、无令牌及 Bearer 握手、401/403、重定向与旧桥识别。Compose 编译通过；设备端交互和真实鉴权联调留到 D8。 |
-| D4 | 会话、模型与流式聊天 | D3 | [ ] | 复用 Compose、StateFlow 和 reducer，验证会话切换、历史分页、发送、插话、中断、推理、工具、模型和用量。 |
+| D4 | 会话、模型与流式聊天 | D3 | [~] | 已接入会话切换、只读预览、分页、回合控制、流式终态、推理、工具、模型和用量。离线样例校验通过，下一步在 CI 运行新增的 MockWebServer、JVM 回归和 APK 构建。 |
 | D5 | 审批与工具提问 | D3 | [ ] | 命令、文件审批可允许或拒绝；多题表单按原 ID 回复，已处理请求消失；未知请求安全拒绝。 |
 | D6 | 自动重连与状态恢复 | D4、D5 | [ ] | 模拟断网、前后台切换及后端重启，恢复原会话，不重复发送、不误应答、不混入旧连接消息。 |
 | D7 | 插件迁移与沙箱 | D6 | [ ] | 保留脚本和编辑器，验证上下文、触发器、等待、动作白名单和停止保护；后台事件与历史同步不误触发。 |
@@ -261,6 +261,14 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - `test-and-package`：`node tests/engine.test.mjs` 30/30，`node tests/ui.smoke.mjs` 通过，`node --test tests/bridge.test.mjs` 1/1；`sha256sum -c codex-ui.zip.sha256` 通过。
 - 两条验证链独立：真实 CLI 对接隔离探针，Android 传输对接 MockWebServer。尚未实际安装 APK、运行仪器测试或在同机 Termux 联调。下一步 D4 先用模拟服务验证会话切换、分页与流式终态；真实模型调用仍须另行授权。
 
+### D4 工作区检查（2026-12-28 UTC）
+
+分支 `ci/native-direct-d4-20261228`，基于 `a8542d7`。预览只读最近 3 个回合；恢复后从 `turnsBackwardsCursor` 开始，每页请求 20 个回合。列表和历史分开翻页，未读完时 `ctx.turns` 为 `null`。同步只合并目标会话的实时通知，不将历史转发给插件。完整终态以服务端为准；没有条目起始事件时，增量和快照之间没有可证明的文本分界，不按相同后缀猜测去重。
+
+- `git diff --check` 通过；`python -B` 检查 26 个 Kotlin 文件的 UTF-8、括号和项目内导入，解析 `tests/native/contract.py` 的 AST 和 JSON 样例，均通过。
+- `python -B` 调用 `tests/native/contract.py` 的 `validate_samples`，以 `jsonschema.Draft7Validator` 对照 `rust-v0.178.0` 离线 schema，9 份 schema、24 项校验通过。新增 12 个请求样例均在模拟 WebSocket 测试中引用。D4 样例只做结构验证，不发给真实 CLI。
+- 新增 9 个 JVM 用例（含 2 个 MockWebServer 用例），尚未执行。下一步：在该分支运行 GitHub Actions `build`，核对 `app-server-contract`、`android-native-apk`（`android/` 下 `gradle testDebugUnitTest assembleDebug --no-daemon`，预期共 38 个 JVM 用例）和 `test-and-package`。未在本机启动后端、创建会话或请求模型。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。
@@ -285,4 +293,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：离线推进 D3：令牌仅以内存值通过 `Authorization: Bearer` 发送，不写入偏好设置、状态、日志或插件；旧 HTTP/`/ws` 地址只显示迁移建议，由用户确认后替换；新增模拟握手和迁移单测。待 CI 编译验收。
 - 2026-12-28：推进 D1–D3：新增隔离 CLI 契约任务和 JVM 共用样例，修正 MockWebServer 监听器导入，收紧握手、错误帧、断线及地址鉴权边界，补充乱序和取消回归、取消连接与主动断开 UI，并同步三语启动说明。公开 schema 校验通过，真实回环及 APK 待 CI。
 - 2026-12-28：`9c88141` 通过 CI #52222705398，完成 D1–D3 的隔离协议、模拟传输和构建验收。已核对契约报告、APK 和网页 ZIP，真机验收未做。
+- 2026-12-28：推进 D4，接入分页、预览、会话恢复与回合控制，按回合和条目合并流式内容；补充模拟直连和状态回归测试，离线契约校验通过，待 CI。
 

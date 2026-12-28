@@ -25,6 +25,11 @@ def validate_samples(samples, validate):
     validate("ClientRequest", samples["list"])
     validate("JSONRPCError", samples["error"])
     validate("ServerNotification", samples["delta"])
+    # D4 is schema-only here. Only the three D1 methods above reach the CLI.
+    for frame in samples["chat"].values():
+        validate("ClientRequest", {"id": 3, **frame})
+    validate("v2/ThreadTurnsListResponse", samples["historyPage"])
+    validate("ServerNotification", samples["completed"])
     validate("ServerRequest", samples["approval"])
     validate_response(samples["success"], samples["initialize"], "v1/InitializeResponse", validate)
     validate_response(samples["listed"], samples["list"], "v2/ThreadListResponse", validate)

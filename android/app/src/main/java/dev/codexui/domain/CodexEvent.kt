@@ -17,7 +17,9 @@ data class CodexEvent(
     val method: String,
     val params: JsonObject,
     val receivedAt: Long = System.currentTimeMillis(),
-)
+) {
+    val threadId: String? get() = params.string("threadId") ?: (params["thread"] as? JsonObject)?.string("id")
+}
 
 data class ServerRequest(
     val id: JsonPrimitive,
@@ -50,7 +52,14 @@ data class StreamItem(
     val completed: Boolean = false,
     val status: String? = null,
     val output: String = "",
-)
+) {
+    val key: String get() = keyFor(turnId, id)
+
+    companion object {
+        // Item IDs can recur in other turns. A String also works as a saveable LazyColumn key.
+        fun keyFor(turnId: String?, id: String): String = "${turnId?.length ?: -1}:${turnId.orEmpty()}$id"
+    }
+}
 
 data class TokenUsage(
     val modelContextWindow: Long? = null,
@@ -102,7 +111,15 @@ data class ConversationState(
     val effort: String? = null,
     val busy: Boolean = false,
     val submitting: Boolean = false,
+    val awaitingTurn: Boolean = false,
     val turnCount: Int = 0,
+    val finishedTurnIds: Set<String> = emptySet(),
+    val lastFinishedTurnId: String? = null,
+    val lastTurnStatus: String? = null,
+    val historyCursor: String? = null,
+    val loadingHistory: Boolean = false,
+    val threadsCursor: String? = null,
+    val loadingThreads: Boolean = false,
     val usage: TokenUsage? = null,
     val models: List<ModelOption> = emptyList(),
     val threads: List<ThreadSummary> = emptyList(),
@@ -113,6 +130,7 @@ data class ConversationState(
     val lastAgentText: String? = null,
 ) {
     val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting
+    val knownTurnCount: Int? get() = turnCount.takeIf { threadId != null && historyCursor == null && !loadingHistory }
 }
 
 sealed interface CodexAction {
@@ -143,6 +161,8 @@ sealed interface CodexAction {
 
     data class ThreadsLoaded(
         val threads: List<ThreadSummary>,
+        val nextCursor: String? = null,
+        val append: Boolean = false,
     ) : CodexAction
 
     data class ThreadSelected(
@@ -152,10 +172,19 @@ sealed interface CodexAction {
         val model: String? = null,
         val effort: String? = null,
         val active: Boolean = false,
+        val historyCursor: String? = null,
+    ) : CodexAction
+
+    data class OlderTurns(
+        val threadId: String,
+        val cursor: String,
+        val turns: List<JsonObject>,
+        val nextCursor: String?,
     ) : CodexAction
 
     data class TurnSelected(
         val turnId: String,
+        val threadId: String,
     ) : CodexAction
 
     data class Error(

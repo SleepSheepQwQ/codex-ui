@@ -20,6 +20,31 @@
   "initialized": {"method": "initialized"},
   "list": {"id": 2, "method": "thread/list", "params": {"limit": 1}},
   "listed": {"id": 2, "result": {"data": [], "nextCursor": null}},
+  "chat": {
+    "models": {"method":"model/list","params":{"limit":100}},
+    "threads": {"method":"thread/list","params":{"limit":100,"cursor":"p2"}},
+    "preview": {"method":"thread/read","params":{"threadId":"t","includeTurns":false}},
+    "recent": {"method":"thread/turns/list","params":{"threadId":"t","limit":3,"sortDirection":"desc","itemsView":"full"}},
+    "resume": {"method":"thread/resume","params":{"threadId":"t","excludeTurns":true}},
+    "history": {"method":"thread/turns/list","params":{"threadId":"t","cursor":"anchor","limit":20,"sortDirection":"desc","itemsView":"full"}},
+    "older": {"method":"thread/turns/list","params":{"threadId":"t","cursor":"older","limit":20,"sortDirection":"desc","itemsView":"full"}},
+    "entries": {"method":"thread/items/list","params":{"threadId":"t","turnId":"old","limit":100,"sortDirection":"asc"}},
+    "create": {"method":"thread/start","params":{"cwd":"/example","model":"m","config":{"model_reasoning_effort":"high"}}},
+    "send": {"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"hello"}],"model":"m","effort":"high","cwd":"/example"}},
+    "steer": {"method":"turn/steer","params":{"threadId":"t","expectedTurnId":"r","input":[{"type":"text","text":"more"}]}},
+    "interrupt": {"method":"turn/interrupt","params":{"threadId":"t","turnId":"r"}}
+  },
+  "historyPage": {
+    "data":[
+      {"id":"r","status":"inProgress","itemsView":"full","items":[{"type":"agentMessage","id":"i","text":"hel"}]},
+      {"id":"previous","status":"completed","itemsView":"full","items":[{"type":"agentMessage","id":"i","text":"previous"}]}
+    ],
+    "nextCursor":"older"
+  },
+  "completed": {
+    "method":"turn/completed",
+    "params":{"threadId":"t","turn":{"id":"r","status":"completed","items":[{"type":"agentMessage","id":"i","text":"hello!"}]}}
+  },
   "error": {
     "id": 1,
     "error": {"code": -32600, "message": "Invalid request", "data": {"field": "clientInfo"}}

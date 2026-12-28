@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -201,14 +204,15 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                     onStopPlugin = viewModel::stopPlugin,
                 )
                 history && connected -> ThreadList(
-                    threads = state.threads,
-                    selectedId = state.threadId,
+                    state = state,
                     onRefresh = viewModel::refreshThreads,
-                    onSelect = { viewModel.resumeThread(it); history = false },
+                    onMore = viewModel::moreThreads,
+                    onPreview = viewModel::previewThread,
+                    onSelect = { viewModel.resumeThread(it) { history = false } },
                 )
                 else -> {
                     UsageSummary(state)
-                    Conversation(state)
+                    Conversation(state, onOlder = viewModel::olderTurns)
                 }
             }
         }
@@ -217,11 +221,25 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
 
 @Composable
 private fun ThreadList(
-    threads: List<ThreadSummary>,
-    selectedId: String?,
+    state: ConversationState,
     onRefresh: () -> Unit,
+    onMore: () -> Unit,
+    onPreview: (ThreadSummary, (ConversationState) -> Unit) -> Unit,
     onSelect: (ThreadSummary) -> Unit,
 ) {
+    var preview by remember { mutableStateOf<ConversationState?>(null) }
+    preview?.let { snapshot ->
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text("只读预览 · 最近 3 个回合") },
+            text = {
+                if (snapshot.items.isEmpty()) Text("暂无消息")
+                else Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) }
+            },
+            confirmButton = { TextButton(onClick = { preview = null }) { Text("关闭") } },
+        )
+    }
+    if (state.loadingThreads || state.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -232,54 +250,53 @@ private fun ThreadList(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (threads.isEmpty()) item { Text("暂无历史会话") }
+            if (state.threads.isEmpty() && !state.loadingThreads) item { Text("暂无历史会话") }
             itemsIndexed(
-                items = threads,
+                items = state.threads,
                 key = { _, thread -> thread.id },
             ) { _, thread ->
-                val selected = thread.id == selectedId
-                Surface(
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    shape = RectangleShape,
-                    onClick = { onSelect(thread) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                        Text(
-                            thread.name ?: thread.preview ?: thread.id,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        thread.cwd?.let {
+                val selected = thread.id == state.threadId
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        shape = RectangleShape,
+                        onClick = { onSelect(thread) },
+                        enabled = state.ready,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
                             Text(
-                                it,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                thread.name ?: thread.preview ?: thread.id,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
+                            thread.cwd?.let {
+                                Text(
+                                    it,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
+                    TextButton(
+                        enabled = state.ready,
+                        onClick = { onPreview(thread) { preview = it } },
+                    ) { Text("预览") }
+                }
+            }
+            if (state.threadsCursor != null) {
+                item {
+                    TextButton(enabled = !state.loadingThreads, onClick = onMore) { Text("加载更多会话") }
                 }
             }
         }
         Spacer(Modifier.width(6.dp))
         OutlinedButton(
             onClick = onRefresh,
+            enabled = !state.loadingThreads,
             shape = RectangleShape,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
         ) {
@@ -390,15 +407,22 @@ private fun StatusDot(status: ConnectionStatus) {
 
 @Composable
 private fun UsageSummary(state: ConversationState) {
-    val usage = state.usage ?: return
-    val percent = usage.usedPercent
+    if (state.threadId == null) return
+    val usage = state.usage
+    val percent = usage?.usedPercent
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         Text(
             text = buildString {
-                append("回合 ${state.turnCount}")
-                usage.lastInputTokens?.let { append(" · 输入 $it") }
-                usage.outputTokens?.let { append(" · 输出 $it") }
-                usage.freeTokens?.let { append(" · 剩余 $it") }
+                append(if (state.knownTurnCount == null) "已加载 ${state.turnCount} 回合" else "回合 ${state.turnCount}")
+                when {
+                    state.busy -> append(" · 进行中")
+                    state.lastTurnStatus == "interrupted" -> append(" · 已中断")
+                    state.lastTurnStatus == "failed" -> append(" · 失败")
+                    state.lastTurnStatus == "completed" -> append(" · 已完成")
+                }
+                usage?.lastInputTokens?.let { append(" · 输入 $it") }
+                usage?.outputTokens?.let { append(" · 输出 $it") }
+                usage?.freeTokens?.let { append(" · 剩余 $it") }
             },
             style = MaterialTheme.typography.labelSmall,
         )

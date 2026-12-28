@@ -37,10 +37,11 @@ class ThreadHistoryTest {
         """).threadSelection("t")
         val original = ConversationState(threadId = "old", usage = TokenUsage(1024))
         val state = CodexReducer.reduce(original, selected)
-        assertEquals(listOf("u", "r", "c", "a1", "a2"), state.items.keys.toList())
-        assertEquals("question", state.items.getValue("u").text)
-        assertEquals("summary", state.items.getValue("r").text)
-        assertEquals("/work", state.items.getValue("c").output)
+        val rows = state.items.values.associateBy { it.id }
+        assertEquals(listOf("u", "r", "c", "a1", "a2"), rows.keys.toList())
+        assertEquals("question", rows.getValue("u").text)
+        assertEquals("summary", rows.getValue("r").text)
+        assertEquals("/work", rows.getValue("c").output)
         assertNull(state.usage)
         assertTrue(state.busy)
         assertEquals("b", state.turnId)
@@ -70,10 +71,10 @@ class ThreadHistoryTest {
         val state = ConversationState()
             .note("item/agentMessage/delta", """{"itemId":"a","delta":"early"}""")
             .note("item/started", """{"item":{"type":"agentMessage","text":"","id":"a"}}""")
-        assertEquals("early", state.items.getValue("a").text)
+        assertEquals("early", state.items.values.single { it.id == "a" }.text)
         val done = state.note("item/completed", """{"item":{"type":"agentMessage","text":"final","id":"a"}}""")
             .note("item/agentMessage/delta", """{"itemId":"a","delta":"late"}""")
-        assertEquals("final", done.items.getValue("a").text)
+        assertEquals("final", done.items.values.single { it.id == "a" }.text)
         assertEquals(1, done.items.size)
     }
 
@@ -87,5 +88,46 @@ class ThreadHistoryTest {
         assertNull(missing.toPluginContext().usedPercent)
         val full = missing.note("thread/tokenUsage/updated", """{"modelContextWindow":100,"last":{"inputTokens":70}}""")
         assertEquals(30L, full.toPluginContext().free)
+    }
+
+    @Test
+    fun mergesBufferedEventsWithoutReplayingHistoryOrLosingRepeatedText() {
+        val sync = ThreadSync("t")
+        sync.record(CodexEvent("item/started", obj(
+            """{"threadId":"t","turnId":"r","item":{"id":"i","type":"agentMessage","text":""}}""",
+        )))
+        for (thread in listOf("t", "other", "t")) {
+            sync.record(CodexEvent("item/agentMessage/delta", obj(
+                """{"threadId":"$thread","turnId":"r","itemId":"i","delta":"ha"}""",
+            )))
+        }
+        val before = ConversationState(threadId = "other", usage = TokenUsage(42))
+        val snapshot = CodexAction.ThreadSelected("t", turns = listOf(obj("""
+            {"id":"r","status":"inProgress","items":[{"type":"agentMessage","id":"i","text":"ha"}]}
+        """)))
+        val state = sync.restore(before, snapshot)
+        assertEquals("haha", state.lastAgentText)
+        assertEquals("haha", state.items.values.single().text)
+        assertNull(state.usage)
+        assertEquals(1, state.events.size)
+        assertTrue(state.busy)
+    }
+
+    @Test
+    fun overlappingOlderPagesAndStaleResponsesCannotReplaceCurrentMessages() {
+        val latest = obj("""{"id":"r","status":"completed","items":[{"id":"i","type":"agentMessage","text":"latest"}]}""")
+        val older = obj("""{"id":"q","status":"completed","items":[{"id":"i","type":"agentMessage","text":"old"}]}""")
+        val selection = CodexAction.ThreadSelected("t", turns = listOf(latest), historyCursor = "p2")
+        val current = CodexReducer.reduce(ConversationState(), selection)
+        assertNull(current.toPluginContext().turns)
+        val page = CodexAction.OlderTurns("t", "p2", listOf(older, latest), null)
+        assertSame(current, CodexReducer.reduce(current, page.copy(threadId = "other")))
+        assertSame(current, CodexReducer.reduce(current, page.copy(cursor = "previous")))
+        val done = CodexReducer.reduce(current, page)
+        assertSame(done, CodexReducer.reduce(done, page))
+        assertEquals(listOf("old", "latest"), done.items.values.map { it.text })
+        assertEquals("latest", done.lastAgentText)
+        assertEquals(2, done.toPluginContext().turns)
+        assertTrue(done.events.isEmpty())
     }
 }
