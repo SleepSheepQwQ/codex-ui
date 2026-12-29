@@ -140,7 +140,9 @@ data class ConversationState(
     val resumeFailed: Boolean = false,
     val awaitingTurn: Boolean = false,
     val turnCount: Int = 0,
-    val finishedTurnIds: Set<String> = emptySet(),
+    // Keep turn outcomes separate from individual tool results. A terminal
+    // notification without a status still closes the turn for deduplication.
+    val finishedTurns: Map<String, String?> = emptyMap(),
     val lastFinishedTurnId: String? = null,
     val lastTurnStatus: String? = null,
     val historyCursor: String? = null,
@@ -164,6 +166,7 @@ data class ConversationState(
     val lastError: JsonObject? = null,
     val lastAgentText: String? = null,
 ) {
+    val finishedTurnIds: Set<String> get() = finishedTurns.keys
     val allThreads: List<ThreadSummary> get() = newThreads + threads
     val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !creatingThread && !batchRunning
     // thread/resume precedes model/list during reconnect. Do not silently

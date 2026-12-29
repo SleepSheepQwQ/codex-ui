@@ -47,6 +47,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Collections
 
 @RunWith(AndroidJUnit4::class)
 class DirectUiTest {
@@ -181,7 +182,7 @@ class DirectUiTest {
         // Observe ordinary browsing separately from the selection checks. Do
         // not make a timing threshold on a shared CI emulator a release gate.
         val window = ui.activity.window
-        val frames = mutableListOf<Long>()
+        val frames = Collections.synchronizedList(mutableListOf<Long>())
         var droppedReports = 0
         val listener = Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
             droppedReports += dropped
@@ -190,8 +191,14 @@ class DirectUiTest {
         }
         ui.runOnIdle { window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper())) }
         try {
-            list.performTouchInput { swipeUp() }
-            list.performTouchInput { swipeDown() }
+            // Compose advances gestures on a virtual clock. The window reports
+            // real frames asynchronously, sometimes after the next gesture.
+            repeat(6) {
+                list.performTouchInput { swipeUp() }
+                if (it == 0) title.assertIsNotDisplayed()
+                list.performTouchInput { swipeDown() }
+            }
+            ui.waitUntil(5_000) { frames.size >= 3 }
         } finally {
             ui.runOnIdle {
                 window.removeOnFrameMetricsAvailableListener(listener)
@@ -218,6 +225,39 @@ class DirectUiTest {
         check.performClick()
         check.assertDoesNotExist()
         assertNull(model.state.value.threadId)
+        server.assertIdle()
+    }
+
+    @Test
+    fun crossSectionSelectionStaysPutDuringChatDeltas() {
+        icon("新建会话").performClick()
+        server.reply("thread/start", """{"thread":{"id":"fresh","name":"Pending"}}""")
+        server.reply("thread/list", """{"data":[{"id":"t","name":"Indexed"}]}""")
+        awaitState { it.ready && !it.loadingThreads && it.threadId == "fresh" }
+        icon("发送").performClick()
+        server.reply("turn/start", """{"turn":{"id":"r","status":"inProgress"}}""")
+        awaitState { it.ready && it.turnId == "r" }
+        icon("历史会话").performClick()
+        val pending = ui.onNodeWithTag("threadTitle:fresh")
+        val indexed = ui.onNodeWithTag("threadTitle:t")
+        assertTrue(indexed.fetchSemanticsNode().boundsInRoot.height >= 48f * ui.activity.resources.displayMetrics.density - 1f)
+        pending.performTouchInput { longClick() }
+        indexed.performClick()
+        val before = indexed.fetchSemanticsNode().boundsInRoot
+        repeat(30) {
+            server.send("""{"method":"item/agentMessage/delta","params":{
+                "threadId":"fresh","turnId":"r","itemId":"reply","delta":"x"}}""")
+        }
+        awaitState { it.lastAgentText == "x".repeat(30) }
+        assertEquals(before, indexed.fetchSemanticsNode().boundsInRoot)
+        pending.assertTextContains("Pending")
+        indexed.assertTextContains("Indexed")
+        ui.onNodeWithTag("threadCheck:fresh").assertIsOn()
+        ui.onNodeWithTag("threadCheck:t").assertIsOn()
+        assertEquals(setOf("fresh", "t"), model.state.value.checkedThreads)
+        icon("退出多选").performClick()
+        icon("返回对话").performClick()
+        text("x".repeat(30)).assertIsDisplayed()
         server.assertIdle()
     }
 
@@ -250,6 +290,64 @@ class DirectUiTest {
         strip.performClick()
         text("result line").assertDoesNotExist()
         text("hello!").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
+    fun openOutputFollowsStreamingReplyAndShowsTurnInterruption() {
+        startTurn()
+        server.send("""{"method":"item/commandExecution/outputDelta","params":{
+            "threadId":"t","turnId":"r","itemId":"cmd","delta":"first"}}""")
+        awaitState { it.items.values.singleOrNull()?.output == "first" }
+        val strip = ui.onNodeWithTag("activityStrip")
+        strip.performClick()
+        text("查看输出").performClick()
+        text("first").assertIsDisplayed()
+        server.sendFixture("delta")
+        server.send("""{"method":"item/commandExecution/outputDelta","params":{
+            "threadId":"t","turnId":"r","itemId":"cmd","delta":" second"}}""")
+        awaitState { it.lastAgentText == "hel" && it.items.values.first().output == "first second" }
+        text("first second").assertIsDisplayed()
+        strip.performClick()
+        server.send("""{"method":"turn/completed","params":{"threadId":"t",
+            "turn":{"id":"r","status":"interrupted","items":[]}}}""")
+        awaitState { !it.busy }
+        text("回合已中断").assertIsDisplayed()
+        text("first second").assertDoesNotExist()
+        strip.performClick()
+        text("first second").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
+    fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
+        val history = """{"data":[{"id":"past","status":"failed","items":[
+            {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
+            {"id":"reply","type":"agentMessage","text":"saved reply"}]}]}"""
+        icon("历史会话").performClick()
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        awaitState { it.ready }
+        text("回合失败").assertIsDisplayed()
+        text("demo").assertDoesNotExist()
+        ui.onNodeWithTag("activityStrip").performClick()
+        text("查看输出").performClick()
+        text("ok").assertIsDisplayed()
+        text("关闭").performClick()
+        assertNull(model.state.value.threadId)
+        assertTrue(model.state.value.items.isEmpty())
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        awaitState { it.ready && it.threadId == "t" }
+        text("saved reply").assertIsDisplayed()
+        text("回合失败").assertIsDisplayed()
+        text("demo").assertDoesNotExist()
+        ui.onNodeWithTag("activityStrip").performClick()
+        text("命令 · completed").assertIsDisplayed()
+        text("ok").assertDoesNotExist()
+        ui.onNodeWithTag("composer").assertTextContains("hello")
         server.assertIdle()
     }
 

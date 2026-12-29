@@ -9,6 +9,8 @@ gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
+# Require actual frame reports, not a speed threshold on a shared emulator.
+grep -Eq '^rows=200 frames=[1-9][0-9]* p95Us=[1-9][0-9]* droppedReports=[0-9]+$' stream-metrics.txt
 python3 - <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree
@@ -20,7 +22,10 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows",
     "newThreadsRemainVisibleBeforeIndexing",
     "longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds",
+    "crossSectionSelectionStaysPutDuringChatDeltas",
     "streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput",
+    "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
+    "previewAndResumeShowFailedTurnWithoutSharingExpansion",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
     "implicitAndPluginStartsSurviveEmptyAndFailedRefreshes",
 )}

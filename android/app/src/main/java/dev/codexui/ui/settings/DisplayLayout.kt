@@ -1,6 +1,7 @@
 package dev.codexui.ui.settings
 
 import android.content.Context
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -10,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -18,6 +20,14 @@ import androidx.compose.ui.unit.dp
 
 private data class Screen(val system: Density, val scale: DisplayScale)
 private val LocalScreen = compositionLocalOf<Screen?> { null }
+
+// Custom clickable rows don't consult Material's minimum size. Reserve the
+// target in device dp, even when both global and local controls shrink.
+@Composable
+internal fun Modifier.touchHeight(): Modifier {
+    val system = LocalScreen.current?.system ?: LocalDensity.current
+    return heightIn(min = (48f * system.density / LocalDensity.current.density).dp)
+}
 
 @Composable
 internal fun AppDisplay(content: @Composable (openDisplay: () -> Unit) -> Unit) {

@@ -21,12 +21,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -42,11 +39,14 @@ import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
+import dev.codexui.ui.settings.touchHeight
 
 @Composable
 fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(state.threadId) {
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    // The lazy row key changes when a tool-only row moves under a new reply.
+    val visibleOutputs = remember { mutableStateMapOf<String, Boolean>() }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
@@ -70,16 +70,17 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
         }
         items(rows, key = { it.key }, contentType = { it.message?.type ?: "activity" }) { row ->
             Column {
-                row.message?.let { Message(it) }
+                row.message?.let { Message(it, visibleOutputs) }
                 if (row.activity.isNotEmpty()) {
                     // The first activity keeps its key when a streaming reply appears.
                     val id = row.activity.first().key
                     val open = expanded[id] == true
-                    ActivityStrip(row, open) {
+                    val outcome = row.activity.first().turnId?.let { state.finishedTurns[it] }
+                    ActivityStrip(row, open, outcome) {
                         if (open) expanded.remove(id) else expanded[id] = true
                     }
                     if (open) row.activity.forEach { item ->
-                        key(item.key) { ActivityDetail(item) }
+                        key(item.key) { ActivityDetail(item, visibleOutputs) }
                     }
                 }
             }
@@ -97,12 +98,12 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
 }
 
 @Composable
-private fun Message(item: StreamItem) {
+private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean>) {
     val colors = MaterialTheme.colorScheme
     val (label, element, container) = when (item.type) {
         "userMessage" -> Triple("你", Element.USER, colors.secondaryContainer)
         "agentMessage" -> Triple("Codex", Element.REPLY, colors.primaryContainer)
-        else -> return ActivityDetail(item)
+        else -> return ActivityDetail(item, visibleOutputs)
     }
     Sized(element) {
         Surface(Modifier.fillMaxWidth(), color = container) {
@@ -118,9 +119,16 @@ private fun Message(item: StreamItem) {
 }
 
 @Composable
-internal fun ActivityStrip(row: ConversationRow, open: Boolean, onToggle: () -> Unit) = Sized(Element.ACTIVITY) {
+internal fun ActivityStrip(
+    row: ConversationRow,
+    open: Boolean,
+    outcome: String? = null,
+    onToggle: () -> Unit,
+) = Sized(Element.ACTIVITY) {
     val colors = MaterialTheme.colorScheme
     val (status, color) = when {
+        outcome == "failed" -> "回合失败" to colors.errorContainer
+        outcome == "interrupted" -> "回合已中断" to colors.tertiaryContainer
         row.activity.any { it.status == "failed" } -> "失败" to colors.errorContainer
         row.activity.any { it.status == "declined" } -> "已拒绝" to colors.tertiaryContainer
         row.activity.any { it.status == "interrupted" } -> "已中断" to colors.tertiaryContainer
@@ -131,6 +139,7 @@ internal fun ActivityStrip(row: ConversationRow, open: Boolean, onToggle: () -> 
         Row(
             Modifier.testTag("activityStrip")
                 .clickable(role = Role.Button, onClickLabel = if (open) "收起过程" else "展开过程", onClick = onToggle)
+                .touchHeight()
                 .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -144,7 +153,10 @@ internal fun ActivityStrip(row: ConversationRow, open: Boolean, onToggle: () -> 
 }
 
 @Composable
-private fun ActivityDetail(item: StreamItem) = Sized(item.activityElement ?: Element.TOOLS) {
+private fun ActivityDetail(
+    item: StreamItem,
+    visibleOutputs: MutableMap<String, Boolean>,
+) = Sized(item.activityElement ?: Element.TOOLS) {
     val colors = MaterialTheme.colorScheme
     val container = when (item.status) {
         "failed" -> colors.errorContainer
@@ -154,14 +166,17 @@ private fun ActivityDetail(item: StreamItem) = Sized(item.activityElement ?: Ele
     Surface(Modifier.fillMaxWidth(), color = container) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
             val label = if (item.activityElement != null) item.activityLabel else item.type
-            Text(listOfNotNull(label, item.status).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+            val status = item.status?.takeUnless { item.completed && it == "inProgress" }
+            Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
             if (item.text.isNotEmpty()) SelectionContainer {
                 Text(item.text, style = MaterialTheme.typography.bodySmall,
                     fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)
             }
             if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
-                var expanded by remember(item.key) { mutableStateOf(false) }
-                TextButton(onClick = { expanded = !expanded }) {
+                val expanded = visibleOutputs[item.key] == true
+                TextButton(onClick = {
+                    if (expanded) visibleOutputs.remove(item.key) else visibleOutputs[item.key] = true
+                }) {
                     Text(if (expanded) "收起输出" else "查看输出")
                 }
                 if (expanded) SelectionContainer {

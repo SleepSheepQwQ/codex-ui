@@ -108,6 +108,25 @@ class CodexReducerTest {
     }
 
     @Test
+    fun turnOutcomesSurvivePagingWithoutOverwritingToolResultsOrLeakingToAnotherThread() {
+        val current = ConversationState(threadId = "t", turnId = "r", busy = true, historyCursor = "p2")
+            .note("item/completed", """{"turnId":"r","item":{
+                "id":"cmd","type":"commandExecution","status":"completed","aggregatedOutput":"ok"}}""")
+            .note("turn/completed", """{"turn":{"id":"r","status":"interrupted","items":[]}}""")
+        assertEquals("interrupted", current.finishedTurns["r"])
+        assertEquals("completed", current.items.values.single().status)
+        val older = Json.parseToJsonElement("""{"id":"old","status":"failed","items":[
+            {"id":"cmd","type":"commandExecution","command":"previous"}]}""").jsonObject
+        val paged = CodexReducer.reduce(current, CodexAction.OlderTurns("t", "p2", listOf(older), null))
+        assertEquals(mapOf("r" to "interrupted", "old" to "failed"), paged.finishedTurns)
+        assertEquals("r", paged.lastFinishedTurnId)
+        assertEquals(2, paged.items.size)
+        assertTrue(CodexReducer.reduce(paged, CodexAction.ThreadSelected("new")).finishedTurns.isEmpty())
+        assertTrue(CodexReducer.reduce(paged,
+            CodexAction.ThreadRemoved("t", ThreadOperation.ARCHIVE)).finishedTurns.isEmpty())
+    }
+
+    @Test
     fun combinesReasoningAndToolOutputAndPreservesMeasuredUsage() {
         val streaming = ConversationState(threadId = "t", busy = true, turnId = "r")
             .note("item/reasoning/summaryTextDelta", """{"turnId":"r","itemId":"think","delta":"plan"}""")

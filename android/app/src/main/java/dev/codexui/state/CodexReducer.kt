@@ -96,7 +96,7 @@ object CodexReducer {
                 if (id != state.threadId) return remaining
                 remaining.copy(
                     threadId = null, cwd = null, turnId = null, busy = false, awaitingTurn = false,
-                    turnCount = 0, finishedTurnIds = emptySet(), lastFinishedTurnId = null,
+                    turnCount = 0, finishedTurns = emptyMap(), lastFinishedTurnId = null,
                     lastTurnStatus = null, historyCursor = null, loadingHistory = false,
                     events = emptyList(), items = emptyMap(), lastError = null, lastAgentText = null,
                     usage = null, resumeFailed = false,
@@ -119,11 +119,10 @@ object CodexReducer {
                         id == null || id == state.turnId || id in state.finishedTurnIds
                     },
                 ))
-                val more = earlier.finishedTurnIds
                 state.copy(
                     items = earlier.items + state.items,
-                    turnCount = state.turnCount + more.size,
-                    finishedTurnIds = state.finishedTurnIds + more,
+                    turnCount = state.turnCount + earlier.finishedTurns.size,
+                    finishedTurns = earlier.finishedTurns + state.finishedTurns,
                     loadingHistory = false,
                     historyCursor = action.nextCursor,
                 )
@@ -167,12 +166,13 @@ object CodexReducer {
 
     private fun restore(state: ConversationState, action: CodexAction.ThreadSelected): ConversationState {
         val items = linkedMapOf<String, StreamItem>()
-        val completed = mutableSetOf<String>()
+        val completed = linkedMapOf<String, String?>()
         var lastError: JsonObject? = null
         var lastAgentText: String? = null
         for (turn in action.turns) {
-            val finished = turn.string("status") in setOf("completed", "failed", "interrupted")
-            if (finished) turn.string("id")?.let { completed.add(it) }
+            val status = turn.string("status")
+            val finished = status == "completed" || status == "failed" || status == "interrupted"
+            if (finished) turn.string("id")?.let { completed[it] = status }
             lastError = turn["error"] as? JsonObject
             lastAgentText = null
             for (raw in turn.objects("items")) {
@@ -196,8 +196,8 @@ object CodexReducer {
             busy = active != null || action.active,
             awaitingTurn = false,
             turnCount = completed.size,
-            finishedTurnIds = completed,
-            lastFinishedTurnId = completed.lastOrNull(),
+            finishedTurns = completed,
+            lastFinishedTurnId = completed.keys.lastOrNull(),
             lastTurnStatus = action.turns.lastOrNull()?.string("status"),
             historyCursor = action.historyCursor,
             loadingHistory = false,
@@ -277,14 +277,15 @@ object CodexReducer {
                     if (value.turnId == id && !value.completed) items[key] = value.copy(completed = true)
                 }
                 val error = turn?.get("error") as? JsonObject
+                val status = turn?.string("status")
                 next = next.copy(
                     turnId = null,
                     busy = false,
                     awaitingTurn = false,
                     turnCount = state.turnCount + 1,
-                    finishedTurnIds = state.finishedTurnIds + id,
+                    finishedTurns = state.finishedTurns + (id to status),
                     lastFinishedTurnId = id,
-                    lastTurnStatus = turn?.string("status"),
+                    lastTurnStatus = status,
                     items = items,
                     lastAgentText = agent,
                     lastError = error,

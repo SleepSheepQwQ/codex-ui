@@ -125,9 +125,11 @@ class ThemeUiTest {
         fun height(text: String) = ui.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.height
         val user = height("User")
         val reply = height("Assistant")
-        ui.runOnIdle { scale.value = DisplayScale().withControls(80) }
+        ui.runOnIdle { scale.value = DisplayScale().withControls(80).withLocal(Element.ACTIVITY, 80) }
         assertTrue(height("User") < user)
         assertTrue(height("Assistant") < reply)
+        val minTarget = 48f * ui.activity.resources.displayMetrics.density
+        assertTrue(ui.onNodeWithTag("activityStrip").fetchSemanticsNode().boundsInRoot.height >= minTarget - 1f)
         ui.runOnIdle { scale.value = DisplayScale().withLocal(Element.REPLY, 130) }
         assertEquals(user, height("User"), 1f)
         assertTrue(height("Assistant") > reply)

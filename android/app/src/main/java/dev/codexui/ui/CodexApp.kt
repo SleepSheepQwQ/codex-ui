@@ -77,6 +77,7 @@ import dev.codexui.ui.settings.AppDisplay
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Settings
 import dev.codexui.ui.settings.Sized
+import dev.codexui.ui.settings.touchHeight
 
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
@@ -505,9 +506,12 @@ private fun ThreadList(
                                 onLongClickLabel = "多选会话",
                                 onLongClick = if (actionsEnabled) toggle else null,
                                 onClick = { if (selectedCount > 0) toggle() else onSelect(thread) },
-                            ),
+                            ).touchHeight(),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Sized(Element.THREAD) {
                                 Text(
                                     thread.name ?: thread.preview ?: if (isNew) "新对话 · ${thread.id.takeLast(8)}" else thread.id,
