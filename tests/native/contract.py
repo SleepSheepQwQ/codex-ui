@@ -28,6 +28,8 @@ def validate_samples(samples, validate):
     # D4 is schema-only here. Only the three D1 methods above reach the CLI.
     for frame in samples["chat"].values():
         validate("ClientRequest", {"id": 3, **frame})
+    for key in ("archived", "deleted"):
+        validate("ServerNotification", samples[key])
     validate("v2/ThreadTurnsListResponse", samples["historyPage"])
     validate("ServerNotification", samples["completed"])
     validate("ServerRequest", samples["approval"])

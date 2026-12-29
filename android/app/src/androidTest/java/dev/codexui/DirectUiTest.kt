@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -215,6 +216,52 @@ class DirectUiTest {
     }
 
     @Test
+    fun deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows() {
+        icon("历史会话").performClick()
+        icon("会话操作").performClick()
+        text("刷新").performClick()
+        server.reply("thread/list", """{"data":[{"id":"t"},{"id":"first"},{"id":"second"}]}""")
+        awaitState { !it.loadingThreads && it.threads.size == 3 }
+        icon("会话操作").performClick()
+        text("全选").performClick()
+        fun openDelete() {
+            icon("会话操作").performClick()
+            text("删除所选").performClick()
+            text("删除").assertIsEnabled()
+        }
+        openDelete()
+        server.sendFixture("archived")
+        awaitState { it.checkedThreads == setOf("first", "second") }
+        text("删除").assertIsNotEnabled()
+        text("取消").performClick()
+        server.assertIdle()
+
+        openDelete()
+        text("删除").performClick()
+        val succeeded = server.reply("thread/delete", "{}")
+        assertEquals("first", succeeded.getValue("threadId").jsonPrimitive.content)
+        val failed = server.reject("thread/delete")
+        assertEquals("second", failed.getValue("threadId").jsonPrimitive.content)
+        // The failed row is no longer on page one, but must stay actionable.
+        server.reply("thread/list", """{"data":[{"id":"new"}],"nextCursor":"p2"}""")
+        awaitState { !it.loadingThreads && it.threadsCursor == "p2" }
+        assertEquals(setOf("second"), model.state.value.checkedThreads)
+        ui.onNodeWithTag("threadCheck:second").assertIsOn()
+        ui.onNodeWithTag("threadFailure:second").assertIsDisplayed()
+        text("删除失败：busy").assertIsDisplayed()
+
+        openDelete()
+        text("删除").performClick()
+        val retry = server.reply("thread/delete", "{}")
+        assertEquals("second", retry.getValue("threadId").jsonPrimitive.content)
+        server.reply("thread/list", """{"data":[{"id":"new"}]}""")
+        awaitState { !it.batchRunning && !it.loadingThreads && it.threadsCursor == null }
+        assertEquals(emptySet<String>(), model.state.value.checkedThreads)
+        assertEquals(emptyMap<String, String>(), model.state.value.threadFailures)
+        server.assertIdle()
+    }
+
+    @Test
     fun historySupportsPerThreadConfigurationAndBatchArchive() {
         icon("历史会话").performClick()
         icon("会话菜单").performClick()
@@ -228,6 +275,26 @@ class DirectUiTest {
         text("保存").performClick()
         awaitState { it.threadChoices["t"]?.model == "m" && it.threadChoices["t"]?.effort == "high" }
 
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        val preview = server.reply("thread/turns/list", """{"data":[]}""")
+        assertEquals("3", preview.getValue("limit").jsonPrimitive.content)
+        awaitState { it.ready }
+        text("关闭").performClick()
+        assertNull(model.state.value.threadId)
+        assertEquals("base", model.state.value.model)
+
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"},"model":"base"}""")
+        server.reply("thread/turns/list", """{"data":[]}""")
+        awaitState { it.ready && it.threadId == "t" }
+        icon("发送").performClick()
+        val sent = server.reply("turn/start", """{"turn":{"id":"r","status":"inProgress"}}""")
+        assertEquals("m", sent.getValue("model").jsonPrimitive.content)
+        assertEquals("high", sent.getValue("effort").jsonPrimitive.content)
+        server.sendFixture("completed")
+        awaitState { it.ready && it.lastTurnStatus == "completed" }
+        icon("历史会话").performClick()
         icon("会话操作").performClick()
         text("全选").performClick()
         icon("会话操作").performClick()

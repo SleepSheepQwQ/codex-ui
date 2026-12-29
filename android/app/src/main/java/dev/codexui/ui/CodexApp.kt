@@ -243,7 +243,7 @@ private fun ThreadList(
     var configuring by remember { mutableStateOf<ThreadSummary?>(null) }
     var draftChoice by remember { mutableStateOf<ThreadChoice?>(null) }
     var actionsExpanded by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var deleteTargets by remember { mutableStateOf<Set<String>?>(null) }
 
     val selectedCount = state.checkedThreads.size
     val actionsEnabled = state.ready && !state.loadingThreads && !state.batchRunning
@@ -298,34 +298,38 @@ private fun ThreadList(
             },
         )
     }
-    if (confirmDelete) {
+    deleteTargets?.let { targets ->
+        val unchanged = targets == state.checkedThreads
         AlertDialog(
-            onDismissRequest = { confirmDelete = false },
+            onDismissRequest = { deleteTargets = null },
             title = { Text("永久删除会话？") },
-            text = { Text("将删除已选的 $selectedCount 个会话及其历史，且无法恢复。") },
+            text = {
+                Text(if (unchanged) "将删除已选的 ${targets.size} 个会话及其历史，且无法恢复。"
+                    else "所选会话已变化，请取消后重新核对。")
+            },
             confirmButton = {
                 TextButton(
-                    enabled = selectedCount > 0 && actionsEnabled,
+                    enabled = unchanged && targets.isNotEmpty() && actionsEnabled,
                     onClick = {
-                        confirmDelete = false
-                        onProcessChecked(ThreadOperation.DELETE, state.checkedThreads)
+                        deleteTargets = null
+                        onProcessChecked(ThreadOperation.DELETE, targets)
                     },
                 ) { Text("删除") }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { deleteTargets = null }) { Text("取消") } },
         )
     }
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.threadFailures.isNotEmpty()) {
-            // Failures remain keyed by thread ID so the user can retry after
-            // reviewing the affected rows; no success is implied by a refresh.
             Notice(
-                state.threadFailures.values.joinToString("\n"),
+                "${state.threadFailures.size} 个会话未处理成功，已保留勾选。请核对各行提示后重试。",
                 NoticeTone.ERROR,
                 Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
             )
         }
-        if (state.loadingThreads || state.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.loadingThreads || state.submitting || state.batchRunning) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -391,7 +395,7 @@ private fun ThreadList(
                                 enabled = selectedCount > 0 && actionsEnabled,
                                 onClick = {
                                     actionsExpanded = false
-                                    confirmDelete = true
+                                    deleteTargets = state.checkedThreads.toSet()
                                 },
                             )
                         }
@@ -406,6 +410,7 @@ private fun ThreadList(
                 val selected = thread.id == state.threadId
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
+                        modifier = Modifier.testTag("threadCheck:${thread.id}"),
                         checked = thread.id in state.checkedThreads,
                         onCheckedChange = { checked ->
                             onCheck(
@@ -473,6 +478,9 @@ private fun ThreadList(
                         enabled = actionsEnabled,
                         onClick = { onPreview(thread) { preview = it } },
                     ) { Text("预览") }
+                }
+                state.threadFailures[thread.id]?.let { reason ->
+                    Notice(reason, NoticeTone.ERROR, Modifier.testTag("threadFailure:${thread.id}"))
                 }
             }
             if (state.threadsCursor != null) {

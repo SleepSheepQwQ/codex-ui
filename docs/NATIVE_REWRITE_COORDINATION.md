@@ -142,7 +142,7 @@ error
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
 | D9 | 视觉语义色与夜间主题 | D4 | [~] | `b1ae0fd` [CI #52341480925](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925) 四项通过，模拟器 6/6；预览应用和仪器包已验签并核对 SHA-256。下一步在真机上检查明暗模式。 |
-| D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | 需求已登记：右侧只读预览、下拉刷新与批量操作、每个会话独立模型和推理强度。待 D8。 |
+| D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | `9cf2169` [CI #52459477661](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52459477661) 四项通过，JVM 66/66、模拟器 7/7。批量失败复核和并发移除保护待复验；D8 真机前置条件未完成。 |
 
 ### CI 构建执行规则
 
@@ -168,6 +168,12 @@ CI 构建是 D 系列的必经验收步骤，不以本地静态检查或“代�
 - 会话状态新增每会话模型/思考档位持久化；切换或恢复时校验模型能力，显式选择“服务端默认”不会被改写成模型默认档位。
 - 历史列表已接入右侧预览、会话菜单配置、多选框和下拉批量菜单；删除有确认弹窗，刷新和分页不会丢弃需要复核的勾选项。
 - 新增 ChatApi、reducer、传输固定 ID 和 Compose 回归覆盖。当前环境无 JDK/Android SDK，尚未声称本地编译通过；下一步提交同一分支并运行完整 CI，设备验收仍按 D8 授权要求执行。
+
+### D10 CI 与并发移除复验（2026-12-29 UTC）
+
+- `ci/native-direct-d10-20261229` 的 `9cf21699de0730839b6cfbb4534acec6722c52f7` [四项 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52459477661) 通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 66/66；`gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon` Android 14 模拟器 7/7（48.872 秒），流式 200 条、600 个增量、3,657 ms，缺失、重复、错误均为 0。CLI `0.178.0` 契约 12 份 schema，隔离列表为空；构造样例与提交一致。
+- 下载核对普通 APK、[预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52459477661/artifacts/18119482060)和网页 ZIP，`sha256sum -c` 与 CRC 通过。`codex-ui-android.apk` SHA-256 `37136c165f549b39ddea9dd8e8c2574d3db981b9d97fe42ab62724283e752791`，`codex-ui-preview.apk` `bb14c88494d4e9fba1247cb2491927520bae8365fdc63d66723d9a0218f7e253`，`codex-ui-preview-test.apk` `f8d5bb9c0360661f9a2b664868258909db309e591ae9910c0434892bbc4aa437`。本次预览证书不同于 D9，不覆盖或卸载已安装的包。
+- 从上述提交创建 `ci/native-direct-d10-validation-20261229`。归档/删除通知使目标会话的在途恢复、列表旧记录和待审批失效；删除弹窗固定待确认 ID，选择变化后须重新确认；逐行展示失败信息，保留勾选。补充 MockWebServer 和 Compose 回归，`connected.sh` 要求两个 D10 用例均通过。`git diff --check`、`bash -n tests/native/connected.sh`、Python AST 和 JSON 解析通过；待同提交四项 CI，不执行本地真实操作。
 
 ### 第一项可交付结果：D1
 
@@ -474,4 +480,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：D9 模拟器两次 6/6；依次修正预览清单检查及证书提取，保留同签名门槛，待 CI 复验。
 - 2026-12-28：`b1ae0fd` 通过四项 CI，首次生成同签名预览应用和仪器包并核验下载产物。D8、D9 的真机项仍未验收。
 - 2026-12-29：推进 D10 会话列表和配置：加入固定 ID 的归档/删除、批量选择与失败保留、会话级模型/思考档位持久化、右侧只读预览和 Compose/JVM 回归；待 CI 和设备验收。
+- 2026-12-29：核对 D10 `9cf2169` 的四项 CI 和产物；补强并发移除、批量删除确认与失败复核，增加模拟测试。D8、D9 真机项仍待验收。
 

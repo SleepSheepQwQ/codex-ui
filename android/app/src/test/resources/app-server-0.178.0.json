@@ -20,6 +20,8 @@
   "initialized": {"method": "initialized"},
   "list": {"id": 2, "method": "thread/list", "params": {"limit": 1}},
   "listed": {"id": 2, "result": {"data": [], "nextCursor": null}},
+  "archived": {"method":"thread/archived","params":{"threadId":"t"}},
+  "deleted": {"method":"thread/deleted","params":{"threadId":"t"}},
   "chat": {
     "models": {"method":"model/list","params":{"limit":100}},
     "threads": {"method":"thread/list","params":{"limit":100,"cursor":"p2"}},

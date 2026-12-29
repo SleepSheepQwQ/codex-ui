@@ -16,6 +16,8 @@ from xml.etree import ElementTree
 required = {("dev.codexui.DirectUiTest", name) for name in (
     "streamAndScroll", "selectModelSaveAndRunPlugin",
     "resumeAfterRestartKeepsDraft", "steerAnswerDeclineAndInterrupt",
+    "historySupportsPerThreadConfigurationAndBatchArchive",
+    "deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows",
 )}
 required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))

@@ -60,6 +60,10 @@ internal class ServerRequestInbox {
             if (active[id]?.params?.text("threadId") == thread) retire(id)
             return emptyList()
         }
+        if (note.method == "thread/archived" || note.method == "thread/deleted") {
+            val thread = p.text("threadId") ?: return emptyList()
+            return expire { it.thread == thread }
+        }
         if (note.method == "turn/completed") {
             val thread = p.text("threadId") ?: return emptyList()
             val turn = (p["turn"] as? JsonObject)?.text("id") ?: return emptyList()

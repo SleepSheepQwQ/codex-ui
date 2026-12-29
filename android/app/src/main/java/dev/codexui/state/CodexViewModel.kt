@@ -251,7 +251,7 @@ class CodexViewModel(
         _state.update { it.copy(loadingThreads = true) }
         threadListJob = session.launch {
             try {
-                reduce(chat.threads(cursor))
+                connection.loadThreads(cursor)
             } catch (e: Exception) {
                 ensureActive()
                 _state.update { it.copy(loadingThreads = false) }
@@ -263,6 +263,7 @@ class CodexViewModel(
     fun previewThread(thread: ThreadSummary, onLoaded: (ConversationState) -> Unit) {
         submit {
             val snapshot = chat.open(thread.id, preview = true)
+            check(state.value.threads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
             onLoaded(CodexReducer.reduce(ConversationState(), snapshot))
         }
     }

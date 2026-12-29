@@ -6,6 +6,7 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ThreadChoice
 import dev.codexui.domain.ThreadOperation
+import dev.codexui.domain.text
 import dev.codexui.transport.CodexMessage
 import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.RpcException
@@ -50,6 +51,7 @@ internal class ConnectionSession(
     private var timer: Job? = null
     private var handshake: Job? = null
     private var opening: ThreadSync? = null
+    private var removedDuringList: MutableSet<String>? = null
     private var attempts = 0
     private var token: String? = null
     private var sending = false
@@ -94,6 +96,7 @@ internal class ConnectionSession(
         timer = null
         backend.cancelChildren()
         opening = null
+        removedDuringList = null
         client.disconnect()
     }
 
@@ -160,7 +163,7 @@ internal class ConnectionSession(
                 // These notifications may also describe a descendant of the
                 // requested thread, not just the currently displayed thread.
                 if (event.method == "thread/archived" || event.method == "thread/deleted") {
-                    val id = event.threadId ?: return
+                    val id = event.params.text("threadId") ?: return
                     removed(id, if (event.method == "thread/deleted") ThreadOperation.DELETE
                         else ThreadOperation.ARCHIVE)
                     return
@@ -230,12 +233,30 @@ internal class ConnectionSession(
     }
 
     private fun removed(id: String, operation: ThreadOperation) {
+        // A late page or resume must not put an already removed thread back.
+        if (opening?.threadId == id) opening = null
+        removedDuringList?.add(id)
         val current = state.value
         if (recentThread(current.endpoint) == id) saveThread(current.endpoint, null)
         if (operation == ThreadOperation.DELETE && id in current.threadChoices) {
             saveChoice(current.endpoint, id, null)
         }
         reduce(CodexAction.ThreadRemoved(id, operation))
+    }
+
+    suspend fun loadThreads(cursor: String?) {
+        // Only filter the in-flight page. A later refresh can show unarchived threads.
+        val removed = mutableSetOf<String>()
+        removedDuringList = removed
+        try {
+            val page = chat.threads(cursor)
+            currentCoroutineContext().ensureActive()
+            if (removedDuringList === removed) {
+                reduce(page.copy(threads = page.threads.filterNot { it.id in removed }))
+            }
+        } finally {
+            if (removedDuringList === removed) removedDuringList = null
+        }
     }
 
     fun checkThreads(ids: Set<String>) {
@@ -303,6 +324,7 @@ internal class ConnectionSession(
         try {
             val selected = chat.open(id, preview = false)
             currentCoroutineContext().ensureActive()
+            check(opening === sync) { "会话已移除或切换，请重新选择" }
             state.update { sync.restore(it, selected.copy(cwd = selected.cwd ?: cwd)) }
             saveThread(state.value.endpoint, id)
         } finally {

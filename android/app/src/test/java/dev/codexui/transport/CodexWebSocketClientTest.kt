@@ -5,6 +5,7 @@ import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ThreadOperation
+import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.ServerRequest
 import dev.codexui.domain.canApprove
 import dev.codexui.state.ChatApi
@@ -318,6 +319,22 @@ class CodexWebSocketClientTest {
     }
 
     @Test
+    fun removingAThreadInvalidatesOnlyItsOwnApprovalsBeforeUiDispatch() = runBlocking {
+        readyForManualReplies()
+        val peer = listener.peer
+        peer.send(sample("approval").toString())
+        peer.send(sample("questions").withParams("""{"threadId":"other"}""").toString())
+        val stale = nextRequest()
+        val form = nextRequest()
+        peer.send(sample("deleted").toString())
+        val expired = withTimeout(5_000) { client.messages.firstOfType<CodexMessage.RequestExpired>() }
+        assertEquals(stale.id, expired.id)
+        assertFalse(client.decide(stale, true))
+        assertTrue(client.answer(form, mapOf("choice" to "B", "notes" to "custom")))
+        assertEquals(sample("answered"), listener.frame(2))
+    }
+
+    @Test
     fun conflictingRequestsNeverAuthorizeEitherAction() = runBlocking {
         readyForManualReplies()
         listener.peer.send(sample("approval").toString())
@@ -571,6 +588,93 @@ class CodexWebSocketClientTest {
     }
 
     private suspend fun awaitStatus(expected: ConnectionStatus) = ui.first { it.connection == expected }
+
+    @Test
+    fun deletionDuringRecoveryCannotRestoreHistoryOrRecentThread() = withSession {
+        recent[endpoint] = "t"
+        val socket = enqueueSocket()
+        connect(endpoint, null)
+        val resume = socket.frame(2)
+        assertEquals(sample("chat")["resume"], JsonObject(resume - "id"))
+        socket.peer.send("""{"id":${resume.getValue("id")},"result":{"thread":{"id":"t"}}}""")
+        val page = socket.frame(3)
+        assertEquals(JsonPrimitive("thread/turns/list"), page["method"])
+        // Wait for the notification to cross the collector before sending the stale page.
+        ui.value = ui.value.copy(threads = listOf(ThreadSummary("t")))
+        socket.peer.send(sample("deleted").toString())
+        ui.first { it.threads.isEmpty() }
+        assertNull(recent[endpoint])
+        socket.peer.send("""{"id":${page.getValue("id")},"result":${sample("historyPage")}}""")
+        val restored = awaitStatus(ConnectionStatus.CONNECTED)
+        assertNull(restored.threadId)
+        assertNull(recent[endpoint])
+        assertTrue(restored.items.isEmpty())
+        assertTrue(restored.resumeFailed)
+        assertFalse(restored.canSend)
+        assertEquals(4, socket.snapshot().size)
+    }
+
+    @Test
+    fun aLateListCannotUndoAnArchiveButANewRefreshCanShowTheThreadAgain() = withSession {
+        val socket = enqueueSocket()
+        connect(endpoint, null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        select(CodexAction.ThreadSelected("other"))
+        ui.value = ui.value.copy(threads = listOf(ThreadSummary("t")))
+        val loading = scope.launch { loadThreads(null) }
+        val request = socket.frame(2)
+        socket.peer.send(sample("archived").toString())
+        ui.first { it.threads.isEmpty() }
+        val rows = """{"data":[{"id":"t"},{"id":"other"}]}"""
+        socket.peer.send("""{"id":${request.getValue("id")},"result":$rows}""")
+        loading.join()
+        assertEquals(listOf("other"), ui.value.threads.map { it.id })
+        assertEquals("other", recent[endpoint])
+        val refresh = scope.launch { loadThreads(null) }
+        val next = socket.frame(3)
+        socket.peer.send("""{"id":${next.getValue("id")},"result":$rows}""")
+        refresh.join()
+        assertEquals(listOf("t", "other"), ui.value.threads.map { it.id })
+    }
+
+    @Test
+    fun failedDeletionKeepsCurrentThreadAndOnlyRetriesAfterNewConfirmation() = withSession {
+        val socket = enqueueSocket()
+        connect(endpoint, null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        select(CodexAction.ThreadSelected("t"))
+        ui.value = ui.value.copy(threads = listOf(ThreadSummary("other"), ThreadSummary("t")))
+        val ids = setOf("t", "other")
+        checkThreads(ids)
+        var refreshes = 0
+        repeat(2) { processChecked(ThreadOperation.DELETE, ids) { refreshes++ } }
+        checkThreads(emptySet())
+        val first = socket.frame(2)
+        assertEquals(JsonPrimitive("other"), first.getValue("params").jsonObject["threadId"])
+        assertEquals(ids, ui.value.checkedThreads)
+        socket.peer.send("""{"id":${first.getValue("id")},"result":{}}""")
+        val second = socket.frame(3)
+        assertEquals(sample("chat")["delete"], JsonObject(second - "id"))
+        socket.peer.send("""{"id":${second.getValue("id")},"error":{"code":-32000,"message":"busy"}}""")
+        val failed = ui.first { !it.batchRunning }
+        assertEquals(setOf("t"), failed.checkedThreads)
+        assertEquals("删除失败：busy", failed.threadFailures["t"])
+        assertEquals("t", failed.threadId)
+        assertEquals("t", recent[endpoint])
+        assertEquals(1, refreshes)
+        processChecked(ThreadOperation.DELETE, ids) { refreshes++ }
+        assertFalse(ui.value.batchRunning)
+        processChecked(ThreadOperation.DELETE, setOf("t")) { refreshes++ }
+        val retry = socket.frame(4)
+        assertEquals(sample("chat")["delete"], JsonObject(retry - "id"))
+        socket.peer.send("""{"id":${retry.getValue("id")},"result":{}}""")
+        val done = ui.first { !it.batchRunning }
+        assertTrue(done.checkedThreads.isEmpty() && done.threadFailures.isEmpty())
+        assertNull(done.threadId)
+        assertNull(recent[endpoint])
+        assertEquals(2, refreshes)
+        assertEquals(5, socket.snapshot().size)
+    }
 
     @Test
     fun restartRestoresOnlyConfirmedThreadWithoutReplayingSendOrApproval() = withSession {

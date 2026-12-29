@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonObject
  * screen intact until both calls succeed, then merge the new thread in one
  * state update. Never replay buffered notifications through plugin dispatch.
  */
-internal class ThreadSync(private val threadId: String) {
+internal class ThreadSync(val threadId: String) {
     private val pending = mutableListOf<CodexEvent>()
     private var overflow = false
 

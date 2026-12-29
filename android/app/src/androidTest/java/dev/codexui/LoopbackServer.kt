@@ -70,6 +70,13 @@ internal class LoopbackServer : AutoCloseable {
         return request.getValue("params").jsonObject
     }
 
+    fun reject(method: String): JsonObject {
+        val request = receive()
+        assertEquals(method, request.getValue("method").jsonPrimitive.content)
+        send("""{"id":${request.getValue("id")},"error":{"code":-32000,"message":"busy"}}""")
+        return request.getValue("params").jsonObject
+    }
+
     fun handshake() {
         reply("initialize", fixtures.getValue("success").jsonObject.getValue("result").toString())
         expectFixture("initialized")
