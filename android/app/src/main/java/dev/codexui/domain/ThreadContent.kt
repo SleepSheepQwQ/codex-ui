@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 
 fun JsonObject.objects(key: String): List<JsonObject> =
     (this[key] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
@@ -11,9 +12,18 @@ fun JsonObject.objects(key: String): List<JsonObject> =
 fun JsonObject.threadCwd(): String? =
     objects("environments").firstOrNull()?.string("cwd") ?: string("cwd")
 
+internal fun JsonObject.threadSummary() = ThreadSummary(
+    id = text("id") ?: error("会话缺少 ID"),
+    name = text("name"),
+    preview = text("preview"),
+    cwd = threadCwd()?.takeIf { it.isNotBlank() },
+    updatedAt = (this["updatedAt"] as? JsonPrimitive)?.longOrNull
+        ?: (this["recencyAt"] as? JsonPrimitive)?.longOrNull,
+)
+
 fun JsonObject.threadSelection(expectedId: String? = null): CodexAction.ThreadSelected {
     val thread = this["thread"] as? JsonObject ?: error("未返回会话数据")
-    val id = thread.string("id")?.takeIf { it.isNotBlank() } ?: error("未返回会话 ID")
+    val id = thread.text("id") ?: error("未返回会话 ID")
     check(expectedId == null || id == expectedId) { "返回的会话 ID 不匹配" }
     return CodexAction.ThreadSelected(
         threadId = id,

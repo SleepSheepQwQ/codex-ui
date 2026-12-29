@@ -139,6 +139,59 @@ class CodexReducerTest {
     }
 
     @Test
+    fun delayedIndexMovesOnlyListedIdsAndKeepsSelectionAndMetadata() {
+        fun create(id: String) = CodexAction.ThreadSelected(
+            id, createdThread = ThreadSummary(id, name = "Local $id", cwd = "/work/$id"),
+        )
+        val c = ThreadSummary("C")
+        val initial = ConversationState(threads = listOf(c), model = "m")
+        val a = CodexReducer.reduce(initial, create("A"))
+        val b = CodexReducer.reduce(a, create("B"))
+        val refreshed = CodexReducer.reduce(b, CodexAction.ThreadsLoaded(listOf(c), "p2"))
+        assertEquals(listOf("B", "A"), refreshed.newThreads.map { it.id })
+        assertEquals(listOf(c), refreshed.threads)
+        assertEquals("B", refreshed.threadId)
+        val checked = refreshed.copy(
+            checkedThreads = setOf("A", "B"), threadChoices = mapOf("A" to ThreadChoice("m")),
+        )
+        val page = CodexAction.ThreadsLoaded(
+            listOf(c, ThreadSummary("A", name = "Server A"), ThreadSummary("A", preview = "first")),
+            append = true,
+        )
+        val adopted = CodexReducer.reduce(checked, page)
+        assertEquals(listOf("B"), adopted.newThreads.map { it.id })
+        assertEquals(listOf(c, ThreadSummary("A", "Server A", "first", "/work/A")), adopted.threads)
+        assertEquals(checked.threadId, adopted.threadId)
+        assertEquals(checked.threadChoices, adopted.threadChoices)
+        assertEquals(checked.checkedThreads, adopted.checkedThreads)
+        assertEquals(adopted, CodexReducer.reduce(adopted, page))
+        val delayed = adopted.note("thread/started", """{"thread":{"id":"A"}}""")
+        assertEquals(adopted, delayed)
+        val cleared = CodexReducer.reduce(adopted, CodexAction.ThreadsLoaded(emptyList()))
+        assertEquals(listOf("B"), cleared.newThreads.map { it.id })
+        assertEquals(listOf("A"), cleared.threads.map { it.id })
+    }
+
+    @Test
+    fun alreadyListedIdsNeverMoveBackAndOnlyConfirmedStartsAddRows() {
+        val listed = ConversationState(threads = listOf(ThreadSummary("A", name = "Listed")))
+        val selected = CodexReducer.reduce(listed, CodexAction.ThreadSelected(
+            "A", createdThread = ThreadSummary("A", name = "Early"),
+        )).note("thread/started", """{"thread":{"id":"A"}}""")
+        assertTrue(selected.newThreads.isEmpty())
+        assertEquals(listed.threads, selected.threads)
+        val resumed = CodexReducer.reduce(selected, CodexAction.ThreadSelected("unlisted"))
+        assertTrue(resumed.newThreads.isEmpty())
+        val pending = resumed.copy(newThreads = listOf(ThreadSummary("B")), checkedThreads = setOf("B"))
+        for (op in ThreadOperation.values()) {
+            val removed = CodexReducer.reduce(pending, CodexAction.ThreadRemoved("B", op))
+            assertTrue(removed.newThreads.isEmpty())
+            assertTrue(removed.checkedThreads.isEmpty())
+            assertEquals(listed.threads, removed.threads)
+        }
+    }
+
+    @Test
     fun refreshRetainsCheckedRowsAndRemovalClearsTheSelectedConversation() {
         val state = ConversationState(
             threadId = "current",

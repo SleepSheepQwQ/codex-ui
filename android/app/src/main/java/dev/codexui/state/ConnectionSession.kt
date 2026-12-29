@@ -6,6 +6,7 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ThreadChoice
 import dev.codexui.domain.ThreadOperation
+import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.text
 import dev.codexui.transport.CodexMessage
 import dev.codexui.transport.CodexWebSocketClient
@@ -52,6 +53,9 @@ internal class ConnectionSession(
     private var handshake: Job? = null
     private var opening: ThreadSync? = null
     private var removedDuringList: MutableSet<String>? = null
+    private var removedDuringStart: MutableSet<String>? = null
+    // Only inactive endpoints live here. Never persist conversation metadata to disk.
+    private val pendingByEndpoint = mutableMapOf<String, List<ThreadSummary>>()
     private var attempts = 0
     private var token: String? = null
     private var sending = false
@@ -79,11 +83,22 @@ internal class ConnectionSession(
             lost(e.message ?: "地址或令牌格式无效", false)
             return
         }
+        val sameEndpoint = previous.endpoint == normalized
+        if (!sameEndpoint && previous.newThreads.isNotEmpty()) {
+            pendingByEndpoint[previous.endpoint] = previous.newThreads
+        }
+        val checked = if (sameEndpoint) previous.checkedThreads else emptySet()
+        val retained = previous.threads.filter { it.id in checked }
         state.value = ConversationState(
             endpoint = normalized,
             connection = ConnectionStatus.CONNECTING,
             deliveryUncertain = previous.deliveryUncertain,
             threadChoices = loadChoices(normalized),
+            newThreads = if (sameEndpoint) previous.newThreads else pendingByEndpoint.remove(normalized).orEmpty(),
+            checkedThreads = checked,
+            threads = retained,
+            retainedThreadIds = retained.mapTo(mutableSetOf()) { it.id },
+            threadFailures = previous.threadFailures.filterKeys { it in checked },
         )
         handshake = scope.launch {
             delay(15_000)
@@ -97,6 +112,7 @@ internal class ConnectionSession(
         backend.cancelChildren()
         opening = null
         removedDuringList = null
+        removedDuringStart = null
         client.disconnect()
     }
 
@@ -105,7 +121,9 @@ internal class ConnectionSession(
         abandonSocket()
         token = null
         sending = false
-        state.value = ConversationState(endpoint = state.value.endpoint, deliveryUncertain = uncertain)
+        state.value = ConversationState(
+            endpoint = state.value.endpoint, deliveryUncertain = uncertain, newThreads = state.value.newThreads,
+        )
     }
 
     private fun lost(reason: String, retryable: Boolean) {
@@ -214,6 +232,28 @@ internal class ConnectionSession(
         if (client.state.value == SocketState.READY) onReady()
     }
 
+    suspend fun start(options: ConversationState = state.value): String {
+        val current = state.value
+        check(current.connection == ConnectionStatus.CONNECTED && !current.creatingThread && !current.batchRunning) {
+            "暂时无法新建会话，请稍后重试"
+        }
+        val removed = mutableSetOf<String>()
+        removedDuringStart = removed
+        state.value = current.copy(creatingThread = true)
+        try {
+            val selection = chat.start(options)
+            currentCoroutineContext().ensureActive()
+            check(removedDuringStart === removed && selection.threadId !in removed) { "新建会话已移除" }
+            select(selection)
+            return selection.threadId
+        } finally {
+            if (removedDuringStart === removed) {
+                removedDuringStart = null
+                state.update { it.copy(creatingThread = false) }
+            }
+        }
+    }
+
     fun select(selection: CodexAction.ThreadSelected) {
         reduce(selection)
         saveThread(state.value.endpoint, selection.threadId)
@@ -236,6 +276,7 @@ internal class ConnectionSession(
         // A late page or resume must not put an already removed thread back.
         if (opening?.threadId == id) opening = null
         removedDuringList?.add(id)
+        removedDuringStart?.add(id)
         val current = state.value
         if (recentThread(current.endpoint) == id) saveThread(current.endpoint, null)
         if (operation == ThreadOperation.DELETE && id in current.threadChoices) {
@@ -262,7 +303,7 @@ internal class ConnectionSession(
     fun checkThreads(ids: Set<String>) {
         val current = state.value
         if (!current.ready || current.loadingThreads) return
-        val checked = ids.intersect(current.threads.map { it.id }.toSet())
+        val checked = ids.intersect(current.allThreads.map { it.id }.toSet())
         state.value = current.copy(
             checkedThreads = checked,
             threadFailures = current.threadFailures.filterKeys { it in checked },
@@ -274,7 +315,7 @@ internal class ConnectionSession(
     fun processChecked(operation: ThreadOperation, ids: Set<String>, refresh: () -> Unit) {
         val current = state.value
         if (!current.ready || current.loadingThreads || ids.isEmpty() || ids != current.checkedThreads) return
-        val targets = current.threads.map { it.id }.filter { it in ids }.distinct()
+        val targets = current.allThreads.map { it.id }.filter { it in ids }.distinct()
         if (targets.size != ids.size) return
         state.value = current.copy(batchRunning = true, threadFailures = emptyMap(), connectionMessage = null)
         scope.launch {

@@ -5,9 +5,11 @@ import android.util.Log
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,10 +17,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.codexui.domain.ConversationState
+import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.state.CodexViewModel
 import kotlinx.serialization.json.JsonObject
@@ -105,6 +109,73 @@ class DirectUiTest {
         text("Device history").assertIsDisplayed()
         ui.onNodeWithTag("threadCheck:B").assertIsDisplayed()
         ui.onNodeWithTag("threadCheck:A").assertIsDisplayed()
+        text("新建对话 · 2").assertIsDisplayed()
+        text("已就绪 · 1").assertIsDisplayed()
+        ui.onNodeWithTag("threadCheck:A").performClick()
+        text("Local A").performClick()
+        server.reject("thread/resume")
+        awaitState { it.ready && it.connectionMessage != null }
+        text("Local A").performClick()
+        val resume = server.reply("thread/resume", """{"thread":{"id":"A"}}""")
+        assertEquals("A", resume.getValue("threadId").jsonPrimitive.content)
+        server.reply("thread/turns/list", """{"data":[]}""")
+        awaitState { it.ready && it.threadId == "A" }
+        ui.onNodeWithTag("composer").assertTextContains("hello")
+
+        server.restart()
+        server.handshake()
+        server.reply("thread/resume", """{"thread":{"id":"A"}}""")
+        server.reply("thread/turns/list", """{"data":[]}""")
+        server.loadLists()
+        awaitState { it.ready && it.models.isNotEmpty() && !it.loadingThreads }
+        icon("历史会话").performClick()
+        text("新建对话 · 2").assertIsDisplayed()
+        ui.onNodeWithTag("threadCheck:A").assertIsOn()
+        icon("会话操作").performClick()
+        text("刷新").performClick()
+        val rows = (1..60).joinToString(",") { """{"id":"old-$it"}""" }
+        server.reply("thread/list", """{"data":[$rows],"nextCursor":"p2"}""")
+        awaitState { it.threadsCursor == "p2" }
+        val list = ui.onNodeWithTag("threadList")
+        list.performScrollToNode(hasText("加载更多会话"))
+        text("加载更多会话").performClick()
+        server.reply("thread/list", """{"data":[{"id":"A","name":"Server A"},{"id":"A"}]}""")
+        awaitState { !it.loadingThreads && it.threadsCursor == null }
+        text("新建对话 · 1").assertIsNotDisplayed()
+        text("old-60").assertIsDisplayed()
+        list.performScrollToNode(hasText("Server A"))
+        ui.onNodeWithTag("threadCheck:A").assertIsOn()
+        assertEquals(setOf("A"), model.state.value.checkedThreads)
+        assertEquals("A", model.state.value.threadId)
+        list.performScrollToIndex(0)
+        text("新建对话 · 1").assertIsDisplayed()
+        text("Local B").assertIsDisplayed()
+        text("已就绪 · 61").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
+    fun implicitAndPluginStartsSurviveEmptyAndFailedRefreshes() {
+        icon("发送").performClick()
+        server.reply("thread/start", """{"thread":{"id":"implicit"}}""")
+        assertEquals("implicit", server.startTurn().getValue("threadId").jsonPrimitive.content)
+        awaitState { it.ready && !it.loadingThreads && it.turnId == "r" }
+        server.send("""{"method":"turn/completed","params":{"threadId":"implicit",
+            "turn":{"id":"r","status":"completed","items":[]}}}""")
+        awaitState { !it.busy }
+        ui.runOnIdle {
+            model.runPlugin(PluginDefinition("mock-start", "test", code = "return await api.newThread({});"))
+        }
+        server.reply("thread/start", """{"thread":{"id":"plugin","name":" "}}""")
+        server.reject("thread/list")
+        awaitState { it.ready && !it.loadingThreads && it.connectionMessage != null }
+        icon("历史会话").performClick()
+        text("新建对话 · 2").assertIsDisplayed()
+        text("已就绪 · 0").assertIsDisplayed()
+        text("暂无历史会话").assertDoesNotExist()
+        text("新对话 · implicit").assertIsDisplayed()
+        text("新对话 · plugin").performClick()
+        ui.onNodeWithTag("composer").assertIsDisplayed()
         server.assertIdle()
     }
 

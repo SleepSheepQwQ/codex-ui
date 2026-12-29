@@ -590,6 +590,71 @@ class CodexWebSocketClientTest {
     private suspend fun awaitStatus(expected: ConnectionStatus) = ui.first { it.connection == expected }
 
     @Test
+    fun pendingStartsAreScopedToTheNormalizedEndpoint() = withSession {
+        val first = enqueueSocket()
+        connect("$endpoint/", null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        for ((index, id) in listOf("A", "B").withIndex()) {
+            val create = scope.async { start() }
+            val request = first.frame(2 + index)
+            assertEquals(JsonPrimitive("thread/start"), request["method"])
+            assertTrue(ui.value.creatingThread)
+            first.peer.send("""{"id":${request.getValue("id")},"result":{"thread":{"id":"$id"}}}""")
+            assertEquals(id, create.await())
+        }
+        assertEquals(listOf("B", "A"), ui.value.newThreads.map { it.id })
+        disconnect()
+        // A different loopback port: inspect the initial state before handshake.
+        val other = MockWebServer()
+        try {
+            other.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            other.enqueue(MockResponse().setResponseCode(403))
+            connect("ws://127.0.0.1:${other.port}", null)
+            awaitStatus(ConnectionStatus.ERROR)
+            assertTrue(ui.value.newThreads.isEmpty())
+        } finally {
+            other.shutdown()
+        }
+        val second = enqueueSocket(initializeId = 4)
+        connect(endpoint, null)
+        val resume = second.frame(2)
+        assertEquals(JsonPrimitive("B"), resume.getValue("params").jsonObject["threadId"])
+        second.peer.send("""{"id":${resume.getValue("id")},"error":{"code":-32000,"message":"not indexed"}}""")
+        val failed = awaitStatus(ConnectionStatus.CONNECTED)
+        assertTrue(failed.resumeFailed)
+        assertEquals(listOf("B", "A"), failed.newThreads.map { it.id })
+        assertFalse(second.hasFrame { "thread/start" in it })
+    }
+
+    @Test
+    fun failedInvalidOrAlreadyRemovedStartsNeverCreateRows() = withSession {
+        val socket = enqueueSocket()
+        connect(endpoint, null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        ui.value = ui.value.copy(threads = listOf(ThreadSummary("t")))
+        val responses = listOf(
+            """"error":{"code":-32000,"message":"busy"}""",
+            """"result":{"thread":{"id":123}}""",
+            """"result":{"thread":{"id":" "}}""",
+            """"result":{"thread":{"id":"t"}}""",
+        )
+        for ((index, response) in responses.withIndex()) {
+            val create = scope.async { runCatching { start() } }
+            val request = socket.frame(2 + index)
+            if (index == responses.lastIndex) {
+                socket.peer.send(sample("deleted").toString())
+                ui.first { it.threads.isEmpty() }
+            }
+            socket.peer.send("""{"id":${request.getValue("id")},$response}""")
+            assertTrue(create.await().isFailure)
+            assertTrue(ui.value.ready)
+            assertTrue(ui.value.newThreads.isEmpty())
+            assertNull(ui.value.threadId)
+            assertNull(recent[endpoint])
+        }
+    }
+
+    @Test
     fun deletionDuringRecoveryCannotRestoreHistoryOrRecentThread() = withSession {
         recent[endpoint] = "t"
         val socket = enqueueSocket()

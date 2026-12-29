@@ -4,10 +4,9 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ModelOption
 import dev.codexui.domain.ThreadOperation
-import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.string
-import dev.codexui.domain.threadCwd
 import dev.codexui.domain.threadSelection
+import dev.codexui.domain.threadSummary
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -17,7 +16,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 internal data class Page(val rows: List<JsonObject>, val next: String?)
@@ -79,17 +77,7 @@ internal class ChatApi(private val rpc: suspend (String, JsonObject, Long) -> Js
 
     suspend fun threads(cursor: String?): CodexAction.ThreadsLoaded {
         val page = page("thread/list", cursor)
-        val rows = page.rows.map { row ->
-            ThreadSummary(
-                id = (row["id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }
-                    ?.content ?: error("会话缺少 ID"),
-                name = row.string("name"),
-                preview = row.string("preview"),
-                cwd = row.threadCwd(),
-                updatedAt = (row["updatedAt"] as? JsonPrimitive)?.longOrNull
-                    ?: (row["recencyAt"] as? JsonPrimitive)?.longOrNull,
-            )
-        }
+        val rows = page.rows.map { it.threadSummary() }
         return CodexAction.ThreadsLoaded(rows, page.next, append = cursor != null)
     }
 
@@ -145,8 +133,10 @@ internal class ChatApi(private val rpc: suspend (String, JsonObject, Long) -> Js
             state.effort?.let { put("config", buildJsonObject { put("model_reasoning_effort", it) }) }
         }, 60_000) as? JsonObject ?: error("新建会话失败")
         val selection = reply.threadSelection()
+        val cwd = selection.cwd ?: state.cwd
         return selection.copy(
-            cwd = selection.cwd ?: state.cwd,
+            cwd = cwd,
+            createdThread = (reply.getValue("thread") as JsonObject).threadSummary().copy(cwd = cwd),
             model = state.model ?: selection.model,
             effort = if (state.model != null) state.effort else selection.effort,
         )

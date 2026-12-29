@@ -59,7 +59,15 @@ data class ThreadSummary(
     val preview: String? = null,
     val cwd: String? = null,
     val updatedAt: Long? = null,
-)
+) {
+    /** A sparse page can complete a local row without erasing its other fields. */
+    fun withFallback(previous: ThreadSummary?) = if (previous == null) this else copy(
+        name = name ?: previous.name,
+        preview = preview ?: previous.preview,
+        cwd = cwd ?: previous.cwd,
+        updatedAt = updatedAt ?: previous.updatedAt,
+    )
+}
 
 data class StreamItem(
     val id: String,
@@ -139,9 +147,12 @@ data class ConversationState(
     val loadingHistory: Boolean = false,
     val threadsCursor: String? = null,
     val loadingThreads: Boolean = false,
+    val creatingThread: Boolean = false,
     val usage: TokenUsage? = null,
     val models: List<ModelOption> = emptyList(),
+    val newThreads: List<ThreadSummary> = emptyList(),
     val threads: List<ThreadSummary> = emptyList(),
+    val retainedThreadIds: Set<String> = emptySet(),
     val threadChoices: Map<String, ThreadChoice> = emptyMap(),
     val checkedThreads: Set<String> = emptySet(),
     val threadFailures: Map<String, String> = emptyMap(),
@@ -152,7 +163,8 @@ data class ConversationState(
     val lastError: JsonObject? = null,
     val lastAgentText: String? = null,
 ) {
-    val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !batchRunning
+    val allThreads: List<ThreadSummary> get() = newThreads + threads
+    val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !creatingThread && !batchRunning
     val canSend: Boolean get() = ready && !deliveryUncertain && !resumeFailed && (!busy || turnId != null)
     val knownTurnCount: Int? get() = turnCount.takeIf { threadId != null && historyCursor == null && !loadingHistory }
 }
@@ -199,6 +211,8 @@ sealed interface CodexAction {
         val effort: String? = null,
         val active: Boolean = false,
         val historyCursor: String? = null,
+        // Set only for a confirmed thread/start response, never for resume or a notification.
+        val createdThread: ThreadSummary? = null,
     ) : CodexAction
 
     data class OlderTurns(

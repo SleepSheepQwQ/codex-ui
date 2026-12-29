@@ -15,7 +15,6 @@ import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
-import dev.codexui.domain.threadSelection
 import dev.codexui.domain.toPluginContext
 import dev.codexui.plugin.PluginCallPolicy
 import dev.codexui.plugin.PluginDefinition
@@ -145,7 +144,7 @@ class CodexViewModel(
 
     fun configureThread(id: String?, choice: ThreadChoice) {
         val current = state.value
-        if (!current.ready || id != current.threadId && current.threads.none { it.id == id }) return
+        if (!current.ready || id != current.threadId && current.allThreads.none { it.id == id }) return
         connection.configure(id, choice)
     }
 
@@ -263,14 +262,27 @@ class CodexViewModel(
     fun previewThread(thread: ThreadSummary, onLoaded: (ConversationState) -> Unit) {
         submit {
             val snapshot = chat.open(thread.id, preview = true)
-            check(state.value.threads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
+            check(state.value.allThreads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
             onLoaded(CodexReducer.reduce(ConversationState(), snapshot))
         }
     }
 
     fun resumeThread(thread: ThreadSummary, onLoaded: () -> Unit) {
         submit {
-            connection.resume(thread.id, thread.cwd)
+            val current = state.value
+            check(current.allThreads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
+            if (thread.id == current.threadId && !current.resumeFailed) {
+                onLoaded()
+                return@submit
+            }
+            try {
+                connection.resume(thread.id, thread.cwd)
+            } catch (e: Exception) {
+                if (state.value.newThreads.any { it.id == thread.id }) {
+                    throw IllegalStateException("新对话暂时无法恢复，草稿已保留，请稍后重试。", e)
+                }
+                throw e
+            }
             historyJob?.cancel()
             onLoaded()
         }
@@ -295,11 +307,11 @@ class CodexViewModel(
         }
     }
 
-    private suspend fun startThread() {
-        val selection = chat.start(state.value)
+    private suspend fun startThread(options: ConversationState = state.value): String {
+        val id = connection.start(options)
         historyJob?.cancel()
-        connection.select(selection)
         refreshThreads()
+        return id
     }
 
     private fun loadBackend() {
@@ -426,21 +438,21 @@ class CodexViewModel(
 
             override suspend fun newThread(options: Map<String, Any?>): Any? =
                 pluginNewThread(options).also {
-                    waitThreadId = it?.toString()
+                    waitThreadId = it
                     waitTurnId = null
-                    pluginLog("$pluginId：新建会话 ${it ?: ""}")
+                    pluginLog("$pluginId：新建会话 $it")
                 }
 
             override suspend fun archive(threadId: String?): Any? {
                 val id = threadId ?: state.value.threadId ?: return false
-                client.call("thread/archive", buildJsonObject { put("threadId", id) })
+                this@CodexViewModel.connection.removeThread(id, ThreadOperation.ARCHIVE)
                 pluginLog("$pluginId：已归档 $id")
                 return true
             }
 
             override suspend fun remove(threadId: String?): Any? {
                 val id = threadId ?: error("要删哪个会话？")
-                client.call("thread/delete", buildJsonObject { put("threadId", id) })
+                this@CodexViewModel.connection.removeThread(id, ThreadOperation.DELETE)
                 pluginLog("$pluginId：已删除 $id")
                 refreshThreads()
                 return true
@@ -523,8 +535,7 @@ class CodexViewModel(
     private suspend fun pluginSend(text: String, options: Map<String, Any?>): Any? {
         val current = state.value
         val requestedThread = options["threadId"]?.toString()
-        val threadId = requestedThread ?: current.threadId ?: pluginNewThread(emptyMap())?.toString()
-            ?: error("还没有会话，先 await api.newThread()")
+        val threadId = requestedThread ?: current.threadId ?: pluginNewThread(emptyMap())
         val steer = requestedThread == null && current.turnId != null && current.busy
         val params = buildJsonObject {
             put("threadId", threadId)
@@ -549,23 +560,15 @@ class CodexViewModel(
         return turnId
     }
 
-    private suspend fun pluginNewThread(options: Map<String, Any?>): Any? {
-        val result = client.call(
-            "thread/start",
-            buildJsonObject {
-                options["cwd"]?.toString()?.let { put("cwd", it) }
-                    ?: state.value.cwd?.let { put("cwd", it) }
-                options["model"]?.toString()?.let { put("model", it) }
-                    ?: state.value.model?.let { put("model", it) }
-                options["effort"]?.toString()?.let {
-                    put("config", buildJsonObject { put("model_reasoning_effort", it) })
-                }
-            },
-        )
-        val selection = (result as? JsonObject)?.threadSelection() ?: error("新建会话失败")
-        connection.select(selection.copy(cwd = selection.cwd ?: state.value.cwd))
-        refreshThreads()
-        return selection.threadId
+    private suspend fun pluginNewThread(options: Map<String, Any?>): String {
+        val current = state.value
+        check(current.ready) { "请等当前操作完成后再新建会话" }
+        val model = options["model"]?.toString() ?: current.model
+        return startThread(current.copy(
+            cwd = options["cwd"]?.toString() ?: current.cwd,
+            model = model,
+            effort = options["effort"]?.toString() ?: current.effort.takeIf { model == current.model },
+        ))
     }
 
     private fun jsonToAny(element: JsonElement?): Any? = when (element) {

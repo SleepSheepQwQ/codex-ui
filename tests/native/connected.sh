@@ -19,6 +19,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "historySupportsPerThreadConfigurationAndBatchArchive",
     "deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows",
     "newThreadsRemainVisibleBeforeIndexing",
+    "implicitAndPluginStartsSurviveEmptyAndFailedRefreshes",
 )}
 required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))

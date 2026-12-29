@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -153,6 +153,10 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                 )
             }
             val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+            if (state.creatingThread) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
+            }
             state.connectionMessage?.let { message ->
                 // Request failures can arrive while the socket is still connected.
                 val tone = when (state.connection) {
@@ -280,7 +284,7 @@ private fun ThreadList(
             },
             confirmButton = {
                 TextButton(
-                    enabled = choice != null && state.ready,
+                    enabled = choice != null && state.ready && state.allThreads.any { it.id == thread.id },
                     onClick = {
                         choice?.let { onConfigure(thread.id, it) }
                         configuring = null
@@ -327,17 +331,18 @@ private fun ThreadList(
                 Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
             )
         }
-        if (state.loadingThreads || state.submitting || state.batchRunning) {
+        if (!state.creatingThread && (state.loadingThreads || state.submitting || state.batchRunning)) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
+                .testTag("threadList")
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            item {
+            item(key = "actions", contentType = "actions") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -368,10 +373,10 @@ private fun ThreadList(
                             )
                             DropdownMenuItem(
                                 text = { Text("全选") },
-                                enabled = state.threads.isNotEmpty() && actionsEnabled,
+                                enabled = state.allThreads.isNotEmpty() && actionsEnabled,
                                 onClick = {
                                     actionsExpanded = false
-                                    onCheck(state.threads.mapTo(mutableSetOf()) { it.id })
+                                    onCheck(state.allThreads.mapTo(mutableSetOf()) { it.id })
                                 },
                             )
                             DropdownMenuItem(
@@ -402,11 +407,7 @@ private fun ThreadList(
                     }
                 }
             }
-            if (state.threads.isEmpty() && !state.loadingThreads) item { Text("暂无历史会话") }
-            itemsIndexed(
-                items = state.threads,
-                key = { _, thread -> thread.id },
-            ) { _, thread ->
+            val row: @Composable (ThreadSummary, Boolean) -> Unit = { thread, isNew ->
                 val selected = thread.id == state.threadId
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
@@ -427,12 +428,12 @@ private fun ThreadList(
                         else MaterialTheme.colorScheme.onSurface,
                         shape = RectangleShape,
                         onClick = { onSelect(thread) },
-                        enabled = actionsEnabled,
+                        enabled = state.ready,
                         modifier = Modifier.weight(1f),
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
                             Text(
-                                thread.name ?: thread.preview ?: thread.id,
+                                thread.name ?: thread.preview ?: if (isNew) "新对话 · ${thread.id.takeLast(8)}" else thread.id,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -483,8 +484,23 @@ private fun ThreadList(
                     Notice(reason, NoticeTone.ERROR, Modifier.testTag("threadFailure:${thread.id}"))
                 }
             }
+            item(key = "section:new", contentType = "section") {
+                Text("新建对话 · ${state.newThreads.size}", style = MaterialTheme.typography.titleSmall)
+            }
+            items(state.newThreads, key = { "thread:${it.id}" }, contentType = { "thread" }) {
+                row(it, true)
+            }
+            item(key = "section:ready", contentType = "section") {
+                Text("已就绪 · ${state.threads.size}", style = MaterialTheme.typography.titleSmall)
+            }
+            items(state.threads, key = { "thread:${it.id}" }, contentType = { "thread" }) {
+                row(it, false)
+            }
+            if (state.newThreads.isEmpty() && state.threads.isEmpty() && !state.loadingThreads && !state.creatingThread) {
+                item(key = "empty", contentType = "empty") { Text("暂无历史会话") }
+            }
             if (state.threadsCursor != null) {
-                item {
+                item(key = "more", contentType = "more") {
                     TextButton(
                         enabled = !state.loadingThreads && !state.batchRunning,
                         onClick = onMore,

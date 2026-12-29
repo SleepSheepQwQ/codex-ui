@@ -7,6 +7,7 @@ import dev.codexui.domain.ConversationState
 import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadOperation
+import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.blocking
 import dev.codexui.domain.objects
 import dev.codexui.domain.streamItem
@@ -39,6 +40,7 @@ object CodexReducer {
                 awaitingTurn = false,
                 loadingHistory = false,
                 loadingThreads = false,
+                creatingThread = false,
                 batchRunning = false,
                 busy = false,
                 turnId = null,
@@ -76,22 +78,14 @@ object CodexReducer {
                 )
             }
 
-            is CodexAction.ThreadsLoaded -> {
-                // A refresh returns only page one. Keep selected rows from later
-                // pages visible, including failures that the user needs to review.
-                val retained = state.threads.filter { action.append || it.id in state.checkedThreads }
-                state.copy(
-                    threads = (if (action.append) retained + action.threads else action.threads + retained)
-                        .distinctBy { it.id },
-                    threadsCursor = action.nextCursor,
-                    loadingThreads = false,
-                )
-            }
+            is CodexAction.ThreadsLoaded -> mergePage(state, action)
 
             is CodexAction.ThreadRemoved -> {
                 val id = action.id
                 val remaining = state.copy(
+                    newThreads = state.newThreads.filterNot { it.id == id },
                     threads = state.threads.filterNot { it.id == id },
+                    retainedThreadIds = state.retainedThreadIds - id,
                     checkedThreads = state.checkedThreads - id,
                     threadFailures = state.threadFailures - id,
                     threadChoices = if (action.operation == ThreadOperation.DELETE) state.threadChoices - id
@@ -108,7 +102,12 @@ object CodexReducer {
                 )
             }
 
-            is CodexAction.ThreadSelected -> restore(state, action)
+            is CodexAction.ThreadSelected -> {
+                val selected = restore(state, action)
+                val created = action.createdThread ?: return selected
+                if (state.allThreads.any { it.id == created.id }) return selected
+                selected.copy(newThreads = listOf(created) + state.newThreads)
+            }
 
             is CodexAction.OlderTurns -> {
                 if (action.threadId != state.threadId || state.historyCursor != action.cursor) return state
@@ -140,6 +139,29 @@ object CodexReducer {
                 connectionMessage = action.message,
             )
         }
+    }
+
+    private fun mergePage(state: ConversationState, page: CodexAction.ThreadsLoaded): ConversationState {
+        val previous = state.allThreads.associateBy { it.id }
+        val listed = linkedMapOf<String, ThreadSummary>()
+        if (page.append) {
+            for (row in state.threads) {
+                if (row.id !in state.retainedThreadIds) listed[row.id] = row
+            }
+        }
+        for (row in page.threads) {
+            listed[row.id] = row.withFallback(listed[row.id] ?: previous[row.id])
+        }
+        // Checked D10 rows may be beyond the current page. Keep them at the end
+        // until their actual place in the server ordering becomes known.
+        val retained = state.threads.filter { it.id in state.checkedThreads && it.id !in listed }
+        return state.copy(
+            newThreads = state.newThreads.filterNot { it.id in listed },
+            threads = listed.values + retained,
+            retainedThreadIds = retained.mapTo(mutableSetOf()) { it.id },
+            threadsCursor = page.nextCursor,
+            loadingThreads = false,
+        )
     }
 
     private fun restore(state: ConversationState, action: CodexAction.ThreadSelected): ConversationState {
