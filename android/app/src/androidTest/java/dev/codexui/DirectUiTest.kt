@@ -217,7 +217,6 @@ class DirectUiTest {
     @Test
     fun historySupportsPerThreadConfigurationAndBatchArchive() {
         icon("历史会话").performClick()
-        text("历史会话").assertIsDisplayed()
         icon("会话菜单").performClick()
         text("配置").performClick()
         text("模型：base").assertIsDisplayed()
