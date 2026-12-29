@@ -13,7 +13,6 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,7 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -148,15 +147,18 @@ class DirectUiTest {
         text("刷新").performClick()
         val rows = (1..60).joinToString(",") { """{"id":"old-$it"}""" }
         server.reply("thread/list", """{"data":[$rows],"nextCursor":"p2"}""")
-        awaitState { it.threadsCursor == "p2" }
+        awaitState { !it.loadingThreads && it.threadsCursor == "p2" && it.threads.size == 60 }
         val list = ui.onNodeWithTag("threadList")
-        list.performScrollToNode(hasText("加载更多会话"))
-        text("加载更多会话").performClick()
+        // Address off-screen items by stable lazy keys. Searching each viewport
+        // by text can traverse semantics while the next rows are being laid out.
+        list.performScrollToKey("more")
+        text("加载更多会话").assertIsDisplayed().assertIsEnabled().performClick()
         server.reply("thread/list", """{"data":[{"id":"A","name":"Server A"},{"id":"A"}]}""")
         awaitState { !it.loadingThreads && it.threadsCursor == null }
         text("新建对话 · 1").assertIsNotDisplayed()
         text("old-60").assertIsDisplayed()
-        list.performScrollToNode(hasText("Server A"))
+        list.performScrollToKey("thread:A")
+        text("Server A").assertIsDisplayed()
         ui.onNodeWithTag("threadCheck:A").assertIsOn()
         assertEquals(setOf("A"), model.state.value.checkedThreads)
         assertEquals("A", model.state.value.threadId)
