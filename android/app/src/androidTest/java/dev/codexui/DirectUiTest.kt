@@ -194,9 +194,11 @@ class DirectUiTest {
             // Compose advances gestures on a virtual clock. The window reports
             // real frames asynchronously, sometimes after the next gesture.
             repeat(6) {
-                list.performTouchInput { swipeUp() }
+                // threadList includes outer padding. Start inside the scrollable
+                // viewport rather than injecting DOWN at its very edge.
+                list.performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.2f) }
                 if (it == 0) title.assertIsNotDisplayed()
-                list.performTouchInput { swipeDown() }
+                list.performTouchInput { swipeDown(startY = bottom * 0.2f, endY = bottom * 0.8f) }
             }
             ui.waitUntil(5_000) { frames.size >= 3 }
         } finally {
@@ -306,7 +308,8 @@ class DirectUiTest {
         server.sendFixture("delta")
         server.send("""{"method":"item/commandExecution/outputDelta","params":{
             "threadId":"t","turnId":"r","itemId":"cmd","delta":" second"}}""")
-        awaitState { it.lastAgentText == "hel" && it.items.values.first().output == "first second" }
+        awaitState { it.lastAgentText == "hello" && it.items.values.first().output == "first second" }
+        text("hello").assertIsDisplayed()
         text("first second").assertIsDisplayed()
         strip.performClick()
         server.send("""{"method":"turn/completed","params":{"threadId":"t",
