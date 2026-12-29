@@ -1,6 +1,6 @@
 # Codex UI 原生 Android 开发计划：APK 直连 Termux 中的 Codex
 
-> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；D9 `b1ae0fd` 四项 CI 通过，已生成可与原版并行安装的 [Codex UI Preview](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925/artifacts/18068609926)。** 仍待 D8 同机 Termux 与 D9 真机视觉验收。请保留原版和数据，不要用不同签名的普通包覆盖安装。`109d9c5` 是桥接版，不能只换地址就直连。
+> 本文件是原生 APK 的产品规格和任务状态依据。**直连版 D1–D7 已通过 CI；D10 `fdee4b6` 四项 CI 通过，已生成可与原版并行安装的 [Codex UI Preview](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52462539307/artifacts/18121110523)。** 仍待 D8 同机 Termux、D9 真机视觉和 D10 设备验收。保留原版和数据；不同批次的预览包也可能签名不同，不要覆盖安装或卸载旧包。`109d9c5` 是桥接版，不能只换地址就直连。
 
 ## 目标与启动方式
 
@@ -142,7 +142,7 @@ error
 | D7 | 插件迁移与沙箱 | D6 | [x] | `aaa8199` 的 CI 已通过连接/会话/回合作用域等待、快速完成回放、断线隔离、动作白名单和停止保护相关 JVM 测试；设备验收留到 D8。 |
 | D8 | CI、设备验收与交付 | D1–D7 | [~] | `fd4ce72` [CI #52307282404](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52307282404) 四项通过，JVM 62/62、模拟器 4/4，已核对 APK、更新三语说明。待授权后用该 APK 验收同机 Termux 连接、消息往返与断线恢复。 |
 | D9 | 视觉语义色与夜间主题 | D4 | [~] | `b1ae0fd` [CI #52341480925](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52341480925) 四项通过，模拟器 6/6；预览应用和仪器包已验签并核对 SHA-256。下一步在真机上检查明暗模式。 |
-| D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | `9cf2169` [CI #52459477661](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52459477661) 四项通过，JVM 66/66、模拟器 7/7。批量失败复核和并发移除保护待复验；D8 真机前置条件未完成。 |
+| D10 | 对话列表增强与会话级配置 | D4、D8 | [~] | `fdee4b6` [CI #52462539307](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52462539307) 四项通过，JVM 70/70、模拟器 8/8。含预览、会话配置、批量失败复核与并发移除保护；待 D8 和设备验收。 |
 
 ### CI 构建执行规则
 
@@ -174,6 +174,21 @@ CI 构建是 D 系列的必经验收步骤，不以本地静态检查或“代�
 - `ci/native-direct-d10-20261229` 的 `9cf21699de0730839b6cfbb4534acec6722c52f7` [四项 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52459477661) 通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 66/66；`gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon` Android 14 模拟器 7/7（48.872 秒），流式 200 条、600 个增量、3,657 ms，缺失、重复、错误均为 0。CLI `0.178.0` 契约 12 份 schema，隔离列表为空；构造样例与提交一致。
 - 下载核对普通 APK、[预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52459477661/artifacts/18119482060)和网页 ZIP，`sha256sum -c` 与 CRC 通过。`codex-ui-android.apk` SHA-256 `37136c165f549b39ddea9dd8e8c2574d3db981b9d97fe42ab62724283e752791`，`codex-ui-preview.apk` `bb14c88494d4e9fba1247cb2491927520bae8365fdc63d66723d9a0218f7e253`，`codex-ui-preview-test.apk` `f8d5bb9c0360661f9a2b664868258909db309e591ae9910c0434892bbc4aa437`。本次预览证书不同于 D9，不覆盖或卸载已安装的包。
 - 从上述提交创建 `ci/native-direct-d10-validation-20261229`。归档/删除通知使目标会话的在途恢复、列表旧记录和待审批失效；删除弹窗固定待确认 ID，选择变化后须重新确认；逐行展示失败信息，保留勾选。补充 MockWebServer 和 Compose 回归，`connected.sh` 要求两个 D10 用例均通过。`git diff --check`、`bash -n tests/native/connected.sh`、Python AST 和 JSON 解析通过；待同提交四项 CI，不执行本地真实操作。
+
+### D10 并发移除 CI 记录（2026-12-29 UTC）
+
+分支 `ci/native-direct-d10-validation-20261229`，提交 `fdee4b6c78a85ad7f86ceab9c79fe8ddd997f0e3`，[GitHub Actions #52462539307](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52462539307)。
+
+- `app-server-contract` 通过。下载核对隔离报告：CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`。新增的 `thread/archived`、`thread/deleted` 属构造通知，未实际操作会话。
+- `test-and-package` 通过。引擎 30/30、设置页 smoke 和模拟桥接 1/1；网页 ZIP 的 SHA-256、CRC 和 24 个文件内容均通过核对。
+- `android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 70/70，含传输 38/38。下载[普通包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52462539307/artifacts/18120850421) `codex-ui-android.apk`，17,270,584 字节，SHA-256 `834e53a212a2e3626f06a78d769d6983ee8d2463a1ccf6990218718138ad992b`。`sha256sum -c`、CRC、清单、资源及 11 个 DEX 检查通过。
+- 本地 `python3 -B tests/native/test_verify_preview.py` 6/6。内存模拟 `connected.sh` 的报告检查：接受完整 8 项，拒绝上一版 7 项报告及 24 种单项跳过、失败、异常情况。
+- `android-compose-device` 通过。`gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon` 在 Android 14 模拟器 8/8，[仪器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52462539307/artifacts/18119563373) 73.911 秒，无跳过。删除确认、部分失败和重试 18.673 秒；预览、配置、模拟发送与归档 9.387 秒。流式阶段 3,843 ms，200 条消息、600 个增量，缺失、重复和错误均为 0。
+- `bash tests/native/package-preview.sh` 验证[预览应用与仪器包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52462539307/artifacts/18121110523)的清单和签名，证书 SHA-256 均为 `e664ac17fc3cf15348caa757ce59e14c6bcb38e9da28c762d708eb1856b9a492`。下载后 `sha256sum -c SHA256SUMS`、CRC、测试代码和样例隔离检查通过。APK 本体 SHA-256：
+  - `codex-ui-preview.apk`：`3c0accf89731f95fe3045555df5938dacb4143d5957bfda54fdf0c1da5917f03`
+  - `codex-ui-preview-test.apk`：`a47110b53cc5ecb61f0dbf8c2f3f535a5b560a7caf95ccf90ba5670a49bfeade`
+
+未合并、发布或安装。下一步在允许安装且无签名冲突的设备用同一批预览包和模拟数据复核 D9 明暗模式、D10 长列表和失败项可读性。D8 同机真实消息、重启后端及其他真实动作仍需明确授权，不用个人历史做删除测试。
 
 ### 第一项可交付结果：D1
 
@@ -481,4 +496,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-28：`b1ae0fd` 通过四项 CI，首次生成同签名预览应用和仪器包并核验下载产物。D8、D9 的真机项仍未验收。
 - 2026-12-29：推进 D10 会话列表和配置：加入固定 ID 的归档/删除、批量选择与失败保留、会话级模型/思考档位持久化、右侧只读预览和 Compose/JVM 回归；待 CI 和设备验收。
 - 2026-12-29：核对 D10 `9cf2169` 的四项 CI 和产物；补强并发移除、批量删除确认与失败复核，增加模拟测试。D8、D9 真机项仍待验收。
+- 2026-12-29：`fdee4b6` 通过 CI #52462539307，JVM 70/70、模拟器 8/8；核对契约、网页、仪器报告、普通包及成对预览 APK，D8–D10 保留 `[~]` 待设备验收。
 
