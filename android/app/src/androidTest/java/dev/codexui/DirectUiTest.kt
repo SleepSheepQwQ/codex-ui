@@ -6,12 +6,18 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.FrameMetrics
 import android.view.Window
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -28,12 +34,18 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.codexui.domain.ConversationState
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.state.CodexViewModel
+import dev.codexui.ui.AppContent
+import dev.codexui.ui.CodexUiTheme
+import dev.codexui.ui.settings.DisplayLayout
+import dev.codexui.ui.settings.DisplayScale
+import dev.codexui.ui.settings.Element
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -353,6 +365,43 @@ class DirectUiTest {
         text("命令 · completed").assertIsDisplayed()
         text("ok").assertDoesNotExist()
         ui.onNodeWithTag("composer").assertTextContains("hello")
+        server.assertIdle()
+    }
+
+    @Test
+    fun compactComposerKeepsInputAndTurnActionsReachable() {
+        // Keep the connected mock session but don't change saved display preferences.
+        val scale = DisplayScale().withControls(80).withLocal(Element.INPUT, 80).withLocal(Element.SEND, 80)
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    Box(Modifier.width(280.dp)) {
+                        DisplayLayout(scale) { AppContent(model, openDisplay = {}) }
+                    }
+                }
+            }
+        }
+        val input = ui.onNodeWithTag("composer")
+        val target = 48f * ui.activity.resources.displayMetrics.density
+        fun checkTargets(action: String) {
+            val field = input.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val button = icon(action).assertIsEnabled().fetchSemanticsNode().boundsInRoot
+            for (bounds in listOf(field, button)) {
+                assertTrue("Too small: $bounds", bounds.width >= target - 1f && bounds.height >= target - 1f)
+            }
+            assertTrue(field.right <= button.left)
+        }
+
+        compose("hello")
+        checkTargets("发送")
+        startTurn()
+        checkTargets("中断")
+        compose("more")
+        checkTargets("插话")
+        compose("")
+        icon("中断").performTouchInput { click(Offset(2f, center.y)) }
+        val interrupt = server.reply("turn/interrupt", "{}")
+        assertEquals("r", interrupt.getValue("turnId").jsonPrimitive.content)
         server.assertIdle()
     }
 

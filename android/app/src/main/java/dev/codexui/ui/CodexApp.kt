@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -100,16 +101,19 @@ private fun AppIcon(
     compact: Boolean = false,
     onClick: () -> Unit,
 ) = Sized(element) {
+    // Make the reserved space clickable even when the icon itself is scaled down.
+    val target = touchTarget()
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = if (compact) Modifier.width(touchTarget()) else Modifier,
+        modifier = if (compact) Modifier.width(target).heightIn(min = target)
+            else Modifier.sizeIn(minWidth = target, minHeight = target),
     ) { Icon(icon, contentDescription = description) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
+internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
     val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
@@ -847,7 +851,7 @@ private fun Composer(
                 OutlinedTextField(
                     value = draft,
                     onValueChange = onDraftChange,
-                    modifier = Modifier.weight(1f).testTag("composer"),
+                    modifier = Modifier.weight(1f).testTag("composer").touchHeight(),
                     minLines = 1,
                     maxLines = 4,
                     shape = RectangleShape,
