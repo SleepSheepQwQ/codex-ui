@@ -1,10 +1,10 @@
 # Codex UI 原生 Android 开发计划
 
-> **当前阶段：验证 2026-12-29 的试用反馈。** D13 全局和逐元素缩放、D14 回复下方的过程条和 D15 历史列表滑动及长按多选已实现，待真机复核。D12 抽屉仍待确认。
+> **当前阶段：D16 Markdown 排版已通过四项 CI，待真机复核。** D13 全局和逐元素缩放、D14 回复下方的过程条和 D15 历史列表滑动及长按多选也待真机复核。D12 抽屉仍待确认。
 >
 > [实现基线、已验收任务、CI 证据与变更日志](NATIVE_REWRITE_ARCHIVE.md) · [安装与连接说明](../README.zh-CN.md)
 
-**本轮构建：** [下载 Codex UI Layout `10e806e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149955519)。[CI #52531587922](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922) 四项通过，JVM 82/82、Android 14 模拟器 19/19，包含窄屏下输入、发送、插话和中断的触控检查。应用 APK 的 SHA-256：`509d2edf6fd1948c1652e0878b77cd5ab174975cc3c302fba5c9c6f6e2bc9abe`。
+**本轮构建：** [下载 D16 Codex UI Layout `7375d38`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977/artifacts/18172866012)。[CI #52583900977](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977) 四项通过，JVM 90/90、Android 14 模拟器 21/21。应用 APK 的 SHA-256：`a15410bb8cd3e3289ca19aebbec3d839c2890657e5fdfc33a4c6c9a3e40a1a5b`。与 [D13–D15 `10e806e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149955519) 同包名异签，不覆盖安装。
 
 **试用包：** Codex UI Layout（`dev.codexui.preview.layout`）与普通版、D11 预览版数据独立。解压后运行 `sha256sum -c SHA256SUMS`，手动试用只需 `codex-ui-preview.apk`，`-test.apk` 仅供配套仪器测试。不同批次的 Layout 可能异签，不要卸载有数据的版本。
 
@@ -24,7 +24,7 @@
 | D14 回复下方的过程条 | [~] | 真机复核明暗模式下的状态和输出：先展开工具输出，再收到正文，确认仍可读、可复制；回合失败或中断时收起也能辨认。 |
 | D13 全局与局部缩放 | [~] | 真机复核窄屏、横屏、分屏和系统大字，特别是全局与局部同时缩小时的触控，键盘弹出后仍能输入和还原。 |
 | D15 历史列表流畅度与长按多选 | [~] | 真机用长列表反复上下滑动，确认多选时两区标题让位、右侧操作不动，流式更新时不跳行。模拟器帧样本不代表真机体验。 |
-| D16 Codex 回复的 Markdown 渲染 | [~] | `native/d16-markdown` 已接入实时、历史、分页与只读预览，待四项 CI 和真机复核。 |
+| D16 Codex 回复的 Markdown 渲染 | [~] | `7375d38` 已验证实时、历史、分页与只读预览。待真机复核下列项目，不用模拟器数据替代。 |
 
 ### D16 试验范围
 
