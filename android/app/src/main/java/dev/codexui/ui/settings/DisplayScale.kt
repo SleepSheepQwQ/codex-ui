@@ -30,7 +30,18 @@ internal data class DisplayScale(
     val controls: Int = 100,
     val text: Int = 100,
     val overrides: Map<Element, Int> = emptyMap(),
+    val renderMarkdown: Boolean = true,
 ) {
+    val summary: String get() {
+        val mode = when {
+            adaptive -> "自适应"
+            controls == 100 && text == 100 && overrides.isEmpty() -> "标准"
+            else -> "自定义"
+        }
+        val scale = if (text == controls) "$controls%" else "文字 $text% · 控件 $controls%"
+        return "$mode · $scale · " + if (renderMarkdown) "Markdown" else "原文"
+    }
+
     fun withControls(value: Int) = copy(
         adaptive = false, controls = percent(value), text = if (linked) percent(value) else text,
     )
@@ -62,6 +73,7 @@ internal data class DisplayScale(
         put("linked", if (linked) 1 else 0)
         put("controls", controls)
         put("text", text)
+        put("renderMarkdown", if (renderMarkdown) 1 else 0)
         overrides.forEach { (element, value) -> put(element.name, value) }
     }
 
@@ -73,6 +85,7 @@ internal data class DisplayScale(
             return DisplayScale(
                 adaptive = values["adaptive"] == 1, linked = linked, controls = controls,
                 text = if (linked) controls else read("text"),
+                renderMarkdown = values["renderMarkdown"] != 0,
                 overrides = Element.values().associateWith { read(it.name) }.filterValues { it != 100 },
             )
         }

@@ -22,6 +22,9 @@ import androidx.compose.ui.unit.dp
 private data class Screen(val system: Density, val scale: DisplayScale)
 private val LocalScreen = compositionLocalOf<Screen?> { null }
 
+@Composable
+internal fun currentDisplay(): DisplayScale = LocalScreen.current?.scale ?: DisplayScale()
+
 // Express a physical touch target in the current element's scaled density.
 @Composable
 internal fun touchTarget(): Dp {

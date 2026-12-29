@@ -25,6 +25,7 @@ import dev.codexui.plugin.PluginStore
 import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.SocketState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -106,6 +107,8 @@ class CodexViewModel(
     private val pluginEventHub = PluginEventHub()
     private var pluginConnection = 0L
     private val pluginJobs = mutableMapOf<String, Job>()
+    private val _runningPlugins = MutableStateFlow<Set<String>>(emptySet())
+    val runningPlugins = _runningPlugins.asStateFlow()
     private val pluginData = mutableMapOf<String, MutableMap<String, Any?>>()
     private val pluginStop = mutableSetOf<String>()
 
@@ -183,15 +186,16 @@ class CodexViewModel(
         pluginStore.save(_plugins.value)
     }
 
-    fun addPlugin() {
+    fun addPlugin(): String {
         val id = "plugin-" + System.currentTimeMillis().toString(36)
         savePlugin(
             PluginDefinition(
                 id = id,
                 name = "新插件",
-                code = "api.log(\"剩余 \" + ctx.free);\\nreturn ctx.free;",
+                code = "api.log(\"剩余 \" + ctx.free);\nreturn ctx.free;",
             ),
         )
+        return id
     }
 
     fun deletePlugin(id: String) {
@@ -202,8 +206,7 @@ class CodexViewModel(
     }
 
     fun resetPlugins() {
-        pluginJobs.values.forEach { it.cancel() }
-        pluginJobs.clear()
+        pluginJobs.keys.toList().forEach(::stopPlugin)
         pluginStop.clear()
         pluginData.clear()
         _plugins.value = pluginStore.reset()
@@ -216,6 +219,7 @@ class CodexViewModel(
     fun stopPlugin(id: String) {
         pluginStop += id
         pluginJobs.remove(id)?.cancel()
+        _runningPlugins.value = pluginJobs.keys.toSet()
     }
 
     private fun reply(request: ServerRequest, send: () -> Boolean) {
@@ -368,7 +372,8 @@ class CodexViewModel(
         if (pluginJobs[plugin.id]?.isActive == true) return
         pluginStop -= plugin.id
         val connectionId = pluginConnection
-        pluginJobs[plugin.id] = session.launch {
+        // Register before starting: a short script can finish inline on Main.immediate.
+        val job = session.launch(start = CoroutineStart.LAZY) {
             try {
                 val check = runtime.check(plugin.code)
                 if (!check.ok) {
@@ -382,11 +387,18 @@ class CodexViewModel(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 pluginLog("${plugin.name} 失败：${e.message ?: "未知错误"}")
-            } finally {
-                pluginJobs.remove(plugin.id)
-                pluginStop -= plugin.id
             }
         }
+        pluginJobs[plugin.id] = job
+        _runningPlugins.value = pluginJobs.keys.toSet()
+        job.invokeOnCompletion {
+            if (pluginJobs[plugin.id] === job) {
+                pluginJobs.remove(plugin.id)
+                pluginStop -= plugin.id
+                _runningPlugins.value = pluginJobs.keys.toSet()
+            }
+        }
+        job.start()
     }
 
     private fun pluginLog(message: String) {

@@ -27,11 +27,14 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (previewDebug == "true" || previewDebug == "layout") {
-                val layout = previewDebug == "layout"
-                applicationIdSuffix = if (layout) ".preview.layout" else ".preview"
+            if (previewDebug in listOf("true", "layout", "settings")) {
+                applicationIdSuffix = if (previewDebug == "true") ".preview" else ".preview.$previewDebug"
                 versionNameSuffix = "-preview"
-                manifestPlaceholders["appLabel"] = if (layout) "Codex UI Layout" else "Codex UI Preview"
+                manifestPlaceholders["appLabel"] = when (previewDebug) {
+                    "settings" -> "Codex UI Settings"
+                    "layout" -> "Codex UI Layout"
+                    else -> "Codex UI Preview"
+                }
             }
         }
         release {

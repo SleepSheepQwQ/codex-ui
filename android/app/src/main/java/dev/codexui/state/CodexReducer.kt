@@ -94,8 +94,10 @@ object CodexReducer {
                     requests = state.requests.filterNot { it.params.string("threadId") == id },
                 )
                 if (id != state.threadId) return remaining
+                val fallback = state.models.firstOrNull { it.isDefault } ?: state.models.firstOrNull()
                 remaining.copy(
                     threadId = null, cwd = null, turnId = null, busy = false, awaitingTurn = false,
+                    model = fallback?.id, effort = fallback?.defaultEffort,
                     turnCount = 0, finishedTurns = emptyMap(), lastFinishedTurnId = null,
                     lastTurnStatus = null, historyCursor = null, loadingHistory = false,
                     events = emptyList(), items = emptyMap(), lastError = null, lastAgentText = null,

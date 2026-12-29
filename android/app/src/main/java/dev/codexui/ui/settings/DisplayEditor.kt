@@ -8,14 +8,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -30,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -50,8 +54,24 @@ internal fun DisplayEditor(
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCancel) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回设置")
+                    }
                     Text("显示与布局", style = MaterialTheme.typography.titleLarge)
+                }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("markdownToggle")
+                            .toggleable(scale.renderMarkdown, role = Role.Switch) {
+                                onChange(scale.copy(renderMarkdown = it))
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(scale.renderMarkdown, onCheckedChange = null)
+                        Text(if (scale.renderMarkdown) "Codex 回复 · 渲染 Markdown" else "Codex 回复 · 显示原文")
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(scale.adaptive, { onChange(scale.copy(adaptive = it)) })
                         Text("自适应窗口 · 保留系统字号")
@@ -130,7 +150,8 @@ private fun Preview(selected: Element) {
     }
     Sized(Element.REPLY) {
         Surface(Modifier.fillMaxWidth(), color = colors.primaryContainer) {
-            Text("Codex · 已更新布局。", Modifier.padding(8.dp).testTag("replySample"))
+            Text(if (currentDisplay().renderMarkdown) "Codex · 已更新布局。" else "Codex · **已更新布局**。",
+                Modifier.padding(8.dp).testTag("replySample"))
         }
     }
     val sample = remember {

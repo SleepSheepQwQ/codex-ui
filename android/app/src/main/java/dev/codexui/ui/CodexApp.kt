@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
@@ -53,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,9 +83,12 @@ import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
 import dev.codexui.ui.conversation.Conversation
+import dev.codexui.ui.plugin.PluginEditor
+import dev.codexui.ui.plugin.PluginEdits
 import dev.codexui.ui.settings.AppDisplay
 import dev.codexui.ui.settings.Element
-import dev.codexui.ui.settings.Settings
+import dev.codexui.ui.settings.SettingsHome
+import dev.codexui.ui.settings.SettingsPage
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 import dev.codexui.ui.settings.touchTarget
@@ -115,22 +121,25 @@ private fun AppIcon(
 @Composable
 internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val plugins by viewModel.plugins.collectAsStateWithLifecycle()
-    val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
     var endpoint by remember(state.endpoint) { mutableStateOf(state.endpoint) }
     // Deliberately not saveable or persisted: the capability token only lives
     // for this connection and its automatic retries.
     var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
-    var settings by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val settings = page != null
+    val homeScroll = rememberScrollState()
+    val chatScroll = key(state.endpoint, state.threadId) { rememberLazyListState() }
+    var details by rememberSaveable { mutableStateOf(true) }
+    val edits = remember(page) { PluginEdits() }
     var history by rememberSaveable { mutableStateOf(false) }
     val connected = state.connection == ConnectionStatus.CONNECTED
     fun goBack() {
-        if (history && state.checkedThreads.isNotEmpty() && !state.batchRunning) {
-            viewModel.checkThreads(emptySet())
-        } else {
-            settings = false
-            history = false
+        when {
+            page == SettingsPage.PLUGINS -> edits.change { page = SettingsPage.HOME }
+            settings -> page = if (page == SettingsPage.HOME) null else SettingsPage.HOME
+            history && state.checkedThreads.isNotEmpty() && !state.batchRunning -> viewModel.checkThreads(emptySet())
+            else -> history = false
         }
     }
     BackHandler(settings || history, onBack = ::goBack)
@@ -140,19 +149,22 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             CenterAlignedTopAppBar(
                 title = {
                     Sized(Element.TITLE) {
-                        Text(if (settings) "设置" else if (history) "历史会话" else "Codex UI",
+                        Text(page?.title ?: if (history) "历史会话" else "Codex UI",
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
                 navigationIcon = { Sized(Element.STATUS) { StatusDot(state.connection) } },
                 actions = {
-                    if (settings || history) {
+                    if (settings) {
+                        AppIcon(Element.BACK, Icons.AutoMirrored.Filled.ArrowBack,
+                            if (page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = ::goBack)
+                    } else if (history) {
                         val selecting = history && state.checkedThreads.isNotEmpty() && !state.batchRunning
                         AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = ::goBack)
                     } else {
                         AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready) { history = true }
                         AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, onClick = viewModel::newThread)
-                        AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置") { settings = true }
+                        AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置") { page = SettingsPage.HOME }
                     }
                 },
             )
@@ -190,7 +202,6 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     onConnect = {
                         viewModel.connect(endpoint, bearerToken)
                         bearerToken = ""
-                        settings = false
                     },
                     onDisconnect = {
                         viewModel.disconnect()
@@ -222,7 +233,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 }
                 Notice(message, tone, noticePadding)
             }
-            if (connected && state.resumeFailed) {
+            if (connected && state.resumeFailed && !settings) {
                 Notice(
                     "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
                     NoticeTone.WARNING,
@@ -230,7 +241,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 ) {
                     TextButton(
                         enabled = state.ready,
-                        onClick = { settings = false; history = true; viewModel.refreshThreads() },
+                        onClick = { history = true; viewModel.refreshThreads() },
                     ) { Text("选择会话") }
                 }
             }
@@ -256,21 +267,50 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 )
             }
             when {
-                settings -> Settings(
-                    openDisplay = openDisplay,
-                    connectionBar = connectionBar,
-                    state = state,
-                    plugins = plugins,
-                    pluginLogs = pluginLogs,
-                    selectModel = viewModel::selectModel,
-                    selectEffort = viewModel::selectEffort,
-                    onAddPlugin = viewModel::addPlugin,
-                    onResetPlugins = viewModel::resetPlugins,
-                    onSavePlugin = viewModel::savePlugin,
-                    onDeletePlugin = viewModel::deletePlugin,
-                    onRunPlugin = viewModel::runPlugin,
-                    onStopPlugin = viewModel::stopPlugin,
-                )
+                settings -> {
+                    when (page) {
+                        SettingsPage.HOME -> {
+                            val plugins by viewModel.plugins.collectAsStateWithLifecycle()
+                            val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
+                            SettingsHome(
+                                homeScroll, details, { details = !details }, { page = it }, openDisplay, state,
+                                enabledPlugins = plugins.count { it.enabled },
+                                runningPlugins = running.size,
+                                selectModel = viewModel::selectModel,
+                                selectEffort = viewModel::selectEffort,
+                            )
+                        }
+                        SettingsPage.CONNECTION -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                            connectionBar()
+                        }
+                        SettingsPage.PERMISSIONS -> Sized(Element.SETTINGS) {
+                            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("审批模式：待核对")
+                                Text("沙箱范围：待核对")
+                                Text("当前版本沿用后端策略，暂不支持在这里修改权限。收到审批请求时，请逐次核对。")
+                            }
+                        }
+                        SettingsPage.PLUGINS -> {
+                            val plugins by viewModel.plugins.collectAsStateWithLifecycle()
+                            val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
+                            val logs by viewModel.pluginLogs.collectAsStateWithLifecycle()
+                            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PluginEditor(
+                                    edits, plugins, running, logs,
+                                    onAdd = viewModel::addPlugin,
+                                    onReset = viewModel::resetPlugins,
+                                    onSave = viewModel::savePlugin,
+                                    onDelete = viewModel::deletePlugin,
+                                    onRun = viewModel::runPlugin,
+                                    onStop = viewModel::stopPlugin,
+                                )
+                            }
+                        }
+                        null -> Unit
+                    }
+                }
                 history && connected -> ThreadList(
                     state = HistoryState.from(state),
                     onRefresh = viewModel::refreshThreads,
@@ -283,7 +323,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 )
                 else -> {
                     Sized(Element.USAGE) { UsageSummary(state) }
-                    Conversation(state, onOlder = viewModel::olderTurns)
+                    Conversation(state, onOlder = viewModel::olderTurns, scroll = chatScroll)
                 }
             }
         }

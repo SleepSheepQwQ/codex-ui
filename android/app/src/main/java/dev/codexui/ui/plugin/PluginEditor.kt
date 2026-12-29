@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -27,23 +28,52 @@ import dev.codexui.ui.ScaledMenu
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 
+// Keep script source only in memory. Every action that could replace the
+// active draft, including either back button, goes through the same guard.
+internal class PluginEdits {
+    var selectedId by mutableStateOf<String?>(null)
+    var draft by mutableStateOf<PluginDefinition?>(null)
+    var pending by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    fun change(action: () -> Unit) {
+        if (draft == null) action() else pending = action
+    }
+
+    fun cancel() { pending = null }
+
+    fun discard() {
+        val action = pending ?: return
+        pending = null
+        draft = null
+        action()
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PluginEditor(
+internal fun PluginEditor(
+    edits: PluginEdits,
     plugins: List<PluginDefinition>,
+    running: Set<String>,
     logs: List<String>,
-    onAdd: () -> Unit,
+    onAdd: () -> String,
     onReset: () -> Unit,
     onSave: (PluginDefinition) -> Unit,
     onDelete: (String) -> Unit,
     onRun: (PluginDefinition) -> Unit,
     onStop: (String) -> Unit,
 ) = Sized(Element.PLUGINS) {
-    var selectedId by remember(plugins) { mutableStateOf(plugins.firstOrNull()?.id) }
-    val selected = plugins.firstOrNull { it.id == selectedId }
-    var name by remember(selected?.id) { mutableStateOf(selected?.name.orEmpty()) }
-    var trigger by remember(selected?.id) { mutableStateOf(selected?.trigger ?: "manual") }
-    var code by remember(selected?.id) { mutableStateOf(selected?.code.orEmpty()) }
+    val selected = plugins.firstOrNull { it.id == edits.selectedId } ?: plugins.firstOrNull()
+    if (edits.pending != null) {
+        AlertDialog(
+            onDismissRequest = edits::cancel,
+            title = { Text("脚本尚未保存") },
+            text = { Text("继续将丢弃本次编辑。") },
+            confirmButton = { TextButton(onClick = edits::discard) { Text("丢弃修改") } },
+            dismissButton = { TextButton(onClick = edits::cancel) { Text("继续编辑") } },
+        )
+    }
 
     Text("插件脚本", style = MaterialTheme.typography.titleMedium)
     Text(
@@ -51,15 +81,15 @@ fun PluginEditor(
         style = MaterialTheme.typography.bodySmall,
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = onAdd, shape = RectangleShape) { Text("新建") }
-        OutlinedButton(onClick = onReset, shape = RectangleShape) { Text("恢复内置") }
+        OutlinedButton(onClick = { edits.change { edits.selectedId = onAdd() } }) { Text("新建") }
+        OutlinedButton(onClick = { edits.change { onReset(); edits.selectedId = null } }) { Text("恢复内置") }
     }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         plugins.forEach { plugin ->
-            val active = plugin.id == selectedId
+            val active = plugin.id == selected?.id
             FlowRow(modifier = Modifier.fillMaxWidth()) {
                 Checkbox(
                     checked = plugin.enabled,
@@ -68,10 +98,7 @@ fun PluginEditor(
                     },
                 )
                 TextButton(onClick = {
-                    selectedId = plugin.id
-                    name = plugin.name
-                    trigger = plugin.trigger
-                    code = plugin.code
+                    if (!active) edits.change { edits.selectedId = plugin.id }
                 }) {
                     Text(
                         if (active) "▶ ${plugin.name} · ${plugin.trigger}"
@@ -80,29 +107,43 @@ fun PluginEditor(
                         else MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                TextButton(onClick = { onRun(plugin) }) { Text("运行") }
-                TextButton(onClick = { onStop(plugin.id) }) { Text("停止") }
+                val busy = plugin.id in running
+                TextButton(enabled = !busy && !(active && edits.draft != null), onClick = { onRun(plugin) }) { Text("运行") }
+                TextButton(enabled = busy, onClick = { onStop(plugin.id) }) { Text("停止") }
                 TextButton(onClick = {
-                    onDelete(plugin.id)
-                    if (selectedId == plugin.id) selectedId = plugins.firstOrNull { it.id != plugin.id }?.id
+                    if (active) edits.change {
+                        onDelete(plugin.id)
+                        edits.selectedId = null
+                    } else onDelete(plugin.id)
                 }) { Text("删") }
             }
         }
     }
     if (selected != null) {
+        // The enable checkbox commits immediately, independently of the text draft.
+        val draft = edits.draft?.copy(enabled = selected.enabled) ?: selected
+        fun edit(next: PluginDefinition) {
+            edits.draft = next.takeUnless { it == selected }
+        }
+        fun save(): PluginDefinition {
+            val next = draft.copy(name = draft.name.ifBlank { "未命名插件" })
+            onSave(next)
+            edits.draft = null
+            return next
+        }
         OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
+            value = draft.name,
+            onValueChange = { edit(draft.copy(name = it)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             shape = RectangleShape,
             label = { Text("插件名称") },
         )
-        TriggerPicker(trigger) { trigger = it }
+        TriggerPicker(draft.trigger) { edit(draft.copy(trigger = it)) }
         Sized(Element.SCRIPT) {
             OutlinedTextField(
-                value = code,
-                onValueChange = { code = it },
+                value = draft.code,
+                onValueChange = { edit(draft.copy(code = it)) },
                 modifier = Modifier.fillMaxWidth().testTag("pluginCode"),
                 minLines = 8,
                 maxLines = 16,
@@ -113,21 +154,12 @@ fun PluginEditor(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
-                onClick = {
-                    onSave(selected.copy(name = name.ifBlank { "未命名插件" }, trigger = trigger, code = code))
-                },
+                onClick = { save() },
                 shape = RectangleShape,
             ) { Text("保存") }
             OutlinedButton(
-                onClick = {
-                    val next = selected.copy(
-                        name = name.ifBlank { "未命名插件" },
-                        trigger = trigger,
-                        code = code,
-                    )
-                    onSave(next)
-                    onRun(next)
-                },
+                enabled = selected.id !in running,
+                onClick = { onRun(save()) },
                 shape = RectangleShape,
             ) { Text("保存并运行") }
         }

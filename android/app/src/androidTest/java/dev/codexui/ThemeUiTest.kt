@@ -9,6 +9,7 @@ import android.view.WindowInsetsController
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,9 @@ import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -37,7 +40,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -50,6 +55,7 @@ import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.ui.CodexUiTheme
+import dev.codexui.ui.CodexApp
 import dev.codexui.ui.HistoryState
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
@@ -71,14 +77,59 @@ class ThemeUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     @Test
+    fun offlineSettingsScrollAndReturnWithoutOpeningAConnection() {
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    Box {
+                        Box(Modifier.width(280.dp).height(360.dp)) {
+                            val system = Density(LocalDensity.current.density, fontScale = 1.5f)
+                            CompositionLocalProvider(LocalDensity provides system) { CodexApp() }
+                        }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithTag("composer").performTextReplacement("offline draft")
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("模型：未连接").assertIsNotEnabled()
+        ui.onNodeWithText("推理强度：未连接").assertIsNotEnabled()
+        ui.onNodeWithTag("endpoint").assertDoesNotExist()
+        ui.onNodeWithTag("pluginCode").assertDoesNotExist()
+        ui.onNodeWithText("显示与布局").performScrollTo().performClick()
+        ui.onNodeWithTag("markdownToggle").assertIsOn().performClick()
+        ui.onNodeWithContentDescription("返回设置").performClick()
+        ui.onNodeWithText("显示与布局").assertIsDisplayed()
+        ui.onNodeWithText("显示与布局").performClick()
+        ui.onNodeWithTag("markdownToggle").assertIsOn()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("连接管理").performScrollTo().performClick()
+        ui.onNodeWithTag("endpoint").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回设置").performClick()
+        ui.onNodeWithText("脚本与插件").performScrollTo().performClick()
+        ui.onNodeWithTag("pluginCode").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回设置").performClick()
+        ui.onNodeWithText("脚本与插件").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回对话").performClick()
+        ui.onNodeWithTag("composer").assertTextContains("offline draft")
+        ui.onNodeWithContentDescription("发送").assertIsNotEnabled()
+        ui.onNodeWithTag("endpoint").assertExists()
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 31)
     fun previewWindowAndControlsFollowNightMode() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         // Never override the regular app's mode or the device-wide preference.
-        assumeTrue(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout"))
+        val label = when (context.packageName) {
+            "dev.codexui.preview.settings" -> "Codex UI Settings"
+            "dev.codexui.preview.layout" -> "Codex UI Layout"
+            "dev.codexui.preview" -> "Codex UI Preview"
+            else -> null
+        }
+        assumeTrue(label != null)
         assertEquals("${context.packageName}.test", instrumentation.context.packageName)
-        val label = if (context.packageName.endsWith(".layout")) "Codex UI Layout" else "Codex UI Preview"
         assertEquals(label, context.applicationInfo.loadLabel(context.packageManager).toString())
         val modes = checkNotNull(context.getSystemService(UiModeManager::class.java))
         try {

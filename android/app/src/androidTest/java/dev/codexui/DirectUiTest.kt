@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
@@ -74,6 +75,11 @@ class DirectUiTest {
 
     private fun icon(description: String) = ui.onNodeWithContentDescription(description)
     private fun text(value: String) = ui.onNodeWithText(value)
+    private fun category(title: String) = text(title).performScrollTo().performClick()
+    private fun back() {
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForIdle()
+    }
     private fun rendered(value: String) {
         ui.waitUntil(10_000) { ui.onAllNodes(hasText(value)).fetchSemanticsNodes().size == 1 }
         text(value).assertIsDisplayed()
@@ -432,7 +438,7 @@ class DirectUiTest {
         val store = ui.activity.getSharedPreferences("display_scale", android.content.Context.MODE_PRIVATE)
         fun open() {
             icon("设置").performClick()
-            text("显示与布局").performClick()
+            category("显示与布局")
         }
         fun setScale(tag: String, value: Float) {
             ui.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
@@ -444,10 +450,10 @@ class DirectUiTest {
         ui.onNodeWithTag("saveScale").performClick()
         assertEquals(90, store.getInt("controls", -1))
         assertEquals(120, store.getInt("REPLY", -1))
-        text("显示与布局").performClick()
+        category("显示与布局")
         text("全部还原").performClick()
         text("取消").performClick()
-        text("显示与布局").performClick()
+        category("显示与布局")
         text("全局比例 · 90%").performScrollTo().assertIsDisplayed()
         text("全部还原").performClick()
         ui.onNodeWithTag("saveScale").performClick()
@@ -490,6 +496,9 @@ class DirectUiTest {
         text("m").performClick()
         text("推理强度：low").performClick()
         text("high").performClick()
+        text("推理强度：high").assertIsDisplayed()
+        ui.onNodeWithTag("pluginCode").assertDoesNotExist()
+        category("脚本与插件")
         val script = """return "check-" + ctx.model + "-" + ctx.effort;"""
         ui.onNodeWithTag("pluginCode").performScrollTo().performTextReplacement(script)
         text("保存并运行").performScrollTo().performClick()
@@ -498,10 +507,128 @@ class DirectUiTest {
         ui.onNodeWithText("→ check-m-high", substring = true).performScrollTo().assertIsDisplayed()
         val saved = SharedPreferencesPluginStore(ui.activity).load()
         assertEquals(script, saved.first().code)
+        icon("返回设置").performClick()
+        ui.onNodeWithTag("pluginCode").assertDoesNotExist()
+        assertTrue(model.runningPlugins.value.isEmpty())
         icon("返回对话").performClick()
         val sent = startTurn(selected = true)
         assertEquals("m", sent.getValue("model").jsonPrimitive.content)
         assertEquals("high", sent.getValue("effort").jsonPrimitive.content)
+    }
+
+    @Test
+    fun settingsKeepsDraftLiveUsageAndApprovalsAcrossPages() {
+        startTurn()
+        compose("unsent draft")
+        server.send("""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r",
+            "tokenUsage":{"modelContextWindow":5000,"total":{"totalTokens":420,"outputTokens":36},
+            "last":{"inputTokens":120,"cachedInputTokens":12}}}}""")
+        awaitState { it.usage?.totalTokens == 420L }
+        icon("设置").performClick()
+        text("模型：base").assertIsDisplayed()
+        text("推理强度：无可选档位").assertIsDisplayed().assertIsNotEnabled()
+        text("上下文：120 / 5000").assertIsDisplayed()
+        text("累计 Token：420").assertIsDisplayed()
+        text("输出：36 · 最近缓存：12").assertIsDisplayed()
+        text("会话 ID：t").assertIsDisplayed()
+        icon("复制工作目录").assertIsDisplayed()
+        text("详细信息").performClick()
+        text("累计 Token：420").assertDoesNotExist()
+        text("详细信息").performClick()
+        text("断开连接").assertDoesNotExist()
+        category("审批与权限")
+        text("沙箱范围：待核对").assertIsDisplayed()
+        back()
+        category("连接管理")
+        text("断开连接").assertIsDisplayed()
+        server.sendFixture("delta")
+        server.sendFixture("approval")
+        awaitState { it.requests.size == 1 && it.lastAgentText == "hello" }
+        text("pwd").assertIsDisplayed()
+        text("拒绝").performClick()
+        server.expectFixture("commandDeclined")
+        awaitState { it.requests.isEmpty() }
+        icon("返回设置").performClick()
+        text("详细信息").assertIsDisplayed()
+        back()
+        ui.onNodeWithTag("composer").assertTextContains("unsent draft")
+        text("hello").assertIsDisplayed()
+        assertTrue(model.pluginLogs.value.isEmpty())
+        server.assertIdle()
+    }
+
+    @Test
+    fun scriptDraftRequiresConfirmationOnSwitchAndBothBackActions() {
+        val before = model.plugins.value
+        icon("设置").performClick()
+        category("脚本与插件")
+        val editor = ui.onNodeWithTag("pluginCode")
+        val script = "return 12345;"
+        editor.performScrollTo().performTextReplacement(script)
+        back()
+        text("脚本尚未保存").assertIsDisplayed()
+        text("继续编辑").performClick()
+        editor.assertTextContains(script)
+        text("新建").performScrollTo().performClick()
+        text("继续编辑").performClick()
+        editor.assertTextContains(script)
+        icon("返回设置").performClick()
+        text("丢弃修改").performClick()
+        editor.assertDoesNotExist()
+        assertEquals(before, model.plugins.value)
+        assertTrue(model.pluginLogs.value.isEmpty())
+        assertTrue(model.runningPlugins.value.isEmpty())
+        back()
+        ui.onNodeWithTag("composer").assertTextContains("hello")
+        server.assertIdle()
+    }
+
+    @Test
+    fun settingsKeepsChatScrollAndTracksOnlyActivePluginJobs() {
+        startTurn()
+        for (n in 1..20) {
+            server.send("""{"method":"item/completed","params":{"threadId":"t","turnId":"r",
+                "item":{"id":"i$n","type":"agentMessage","text":"reply-$n"}}}""")
+        }
+        awaitState { it.items.size == 20 }
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
+        val before = text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        icon("设置").performClick()
+        val enabled = model.plugins.value.count { it.enabled }
+        text("已启用 $enabled · 空闲").performScrollTo().assertIsDisplayed()
+        val script = PluginDefinition("mock-wait", "mock", code = "await api.sleep(30000);")
+        ui.runOnIdle { model.runPlugin(script) }
+        text("已启用 $enabled · 运行中 1").performScrollTo().assertIsDisplayed()
+        ui.runOnIdle { model.stopPlugin(script.id) }
+        text("已启用 $enabled · 空闲").performScrollTo().assertIsDisplayed()
+        back()
+        assertEquals(before, text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        server.assertIdle()
+    }
+
+    @Test
+    fun rawReplyPreferenceChangesOnlyPresentation() {
+        startTurn()
+        server.send("""{"method":"item/agentMessage/delta","params":{
+            "threadId":"t","turnId":"r","itemId":"i","delta":"**原文**"}}""")
+        awaitState { it.lastAgentText == "**原文**" }
+        rendered("原文")
+        icon("设置").performClick()
+        category("显示与布局")
+        ui.onNodeWithTag("markdownToggle").assertIsOn().performClick().assertIsOff()
+        ui.onNodeWithTag("saveScale").performClick()
+        icon("返回对话").performClick()
+        text("**原文**").assertIsDisplayed()
+        icon("复制原文").assertIsEnabled()
+        icon("设置").performClick()
+        category("显示与布局")
+        ui.onNodeWithTag("markdownToggle").assertIsOff().performClick()
+        ui.onNodeWithTag("saveScale").performClick()
+        back()
+        rendered("原文")
+        assertEquals("**原文**", model.state.value.items.values.single().text)
+        assertEquals("**原文**", model.state.value.lastAgentText)
+        server.assertIdle()
     }
 
     @Test

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -42,6 +43,7 @@ import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
+import dev.codexui.ui.settings.currentDisplay
 import dev.codexui.ui.settings.touchHeight
 
 @Composable
@@ -49,13 +51,14 @@ internal fun Conversation(
     state: ConversationState,
     onOlder: (() -> Unit)? = null,
     parse: (String) -> List<ReplyBlock> = ::parseReply,
+    scroll: LazyListState? = null,
 ) = key(state.threadId) {
     val renderer = remember(parse) { ReplyRenderer(parse) }
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     // The lazy row key changes when a tool-only row moves under a new reply.
     val visibleOutputs = remember { mutableStateMapOf<String, Boolean>() }
-    val list = rememberLazyListState()
+    val list = scroll ?: rememberLazyListState()
     // In a reversed list, a tall reply grows *above* the bottom anchor. If
     // reading within it, keep its top in place as more lines arrive.
     LaunchedEffect(list) {
@@ -148,7 +151,7 @@ private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean
                     }
                     if (element == Element.REPLY) CopyAction("复制原文", item.text)
                 }
-                if (element == Element.REPLY) MarkdownReply(item, renderer)
+                if (element == Element.REPLY && currentDisplay().renderMarkdown) MarkdownReply(item, renderer)
                 else SelectionContainer { Text(item.text) }
             }
         }
