@@ -602,8 +602,13 @@ class DirectUiTest {
                 "item":{"id":"i$n","type":"agentMessage","text":"reply-$n"}}}""")
         }
         awaitState { it.items.size == 20 }
-        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
-        val before = text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val chat = ui.onNode(hasScrollToIndexAction())
+        chat.performScrollToIndex(10)
+        // The keyboard closes in settings, resizing the window. The reversed
+        // chat anchors rows to the viewport bottom, not the screen origin.
+        fun anchoredBounds() = text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            .translate(Offset(0f, -chat.fetchSemanticsNode().boundsInRoot.bottom))
+        val before = anchoredBounds()
         icon("设置").performClick()
         val enabled = model.plugins.value.count { it.enabled }
         text("已启用 $enabled · 空闲").performScrollTo().assertIsDisplayed()
@@ -614,7 +619,7 @@ class DirectUiTest {
         text("已启用 $enabled · 空闲").performScrollTo().assertIsDisplayed()
         back()
         ui.onNodeWithTag("composer").assertIsDisplayed()
-        assertEquals(before, text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        assertEquals(before, anchoredBounds())
         server.assertIdle()
     }
 
@@ -667,7 +672,8 @@ class DirectUiTest {
             }
             awaitState { it.lastAgentText == "row-${batch.last()}-end" }
             ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-            text("row-${batch.last()}-end").assertIsDisplayed()
+            // Reducer completion can precede the throttled Markdown render.
+            rendered("row-${batch.last()}-end")
         }
         server.send("""{"method":"turn/completed","params":{"threadId":"t",
             "turn":{"id":"r","status":"completed","items":[]}}}""")

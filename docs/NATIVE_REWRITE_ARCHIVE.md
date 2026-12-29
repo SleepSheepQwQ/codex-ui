@@ -171,9 +171,17 @@ error
 
 分支 `native/d17-settings`，`f389ac1d747134a3bb350db86bc5d4089922dee0` [CI #52605247605](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52605247605)。
 
-- `app-server-contract`、`test-and-package`、`android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 94/94（设置 4/4、传输 40/40）。CI 记录 `codex-ui-android.apk` SHA-256 `990ba220f132d10cd629807fa0958bb030330326179c83bc2899818d9d8da553`，`codex-ui.zip` 校验通过。
+- `app-server-contract`、`test-and-package`、`android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 94/94（设置 4/4、传输 40/40）。下载核对 `codex-ui-android.apk` SHA-256 `990ba220f132d10cd629807fa0958bb030330326179c83bc2899818d9d8da553`，`codex-ui.zip` SHA-256 `aa34bc67f531f521384e4901feee6f6352268509757132fa0043cedb2cb09a74`。
 - `android-compose-device` 失败。`gradle -PcodexPreview=settings connectedDebugAndroidTest --no-daemon`，Android 14 [模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52605247605/artifacts/18180991621) 22/26，无跳过。系统返回后，脚本未保存弹窗、从审批页返回首页、聊天滚动位置、恢复 Markdown 四项检查失败。未生成 Settings 预览包。
 - 200 条消息、600 个增量，2,812 ms，缺失、重复、无效均为 0。历史 200 行采到 29 帧，P95 134,441 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 14,530 μs，耗时 318 ms。
+
+同分支 `c2c1908c58835cb220aa651b8eaca8b84b362e73` [CI #52607575743](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52607575743)。`git push origin native/d17-settings` 后核对远端提交，执行 `gh workflow run ci.yml --ref native/d17-settings`。
+
+- 原先系统返回使用局部函数引用，页面切换后可能沿用旧的设置状态和脚本草稿对象。改为和顶栏共用当前回调，按返回时读取页面。复验先丢弃、再进入脚本页编辑并系统返回，第二次仍须提示。聊天滚动和 Markdown 检查先确认已回到输入框。
+- `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。报告检查器覆盖全部 26 项 Compose 用例，拒绝 `f389ac1` 的失败报告，以及逐项缺失、跳过、失败和异常的 104 份内存模拟报告。
+- `app-server-contract` 通过。核对 CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与提交一致。`test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。网页 ZIP 校验通过，24 个文件与提交逐字节一致，SHA-256 `c26e324a7beeb6b9c80cc2c32d17140d2adc9e2a40abbd56a0b1a0530ec3a4c7`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 94/94（设置 4/4、传输 40/40）。`codex-ui-android.apk` SHA-256 `bd58c70f23d46153d2047429c04629d3627f9665cb99b05ecf0cc298b8b02a1b`，下载后校验和与 CRC 通过。
+- `android-compose-device` 失败：Android 14 [模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52607575743/artifacts/18182755088) 24/26，无跳过。系统返回已能逐级退出并保护两次编辑的草稿。`settingsKeepsChatScrollAndTracksOnlyActivePluginJobs` 返回后同一消息仍可见，纵坐标相差 132 px，恰为键盘收起前后的窗口高度差（2,006 → 2,138 px）。`streamAndScroll` 在回合结束前检查批次末行时未看到完整文本，未产生 200 条流式指标。历史 29 帧、P95 200,584 μs，丢失报告 0；长代码追加 120 次、解析 5 次合计 16,843 μs，耗时 340 ms。未生成预览包。
 
 ### D16 Codex 回复排版（2026-12-29 UTC）
 
