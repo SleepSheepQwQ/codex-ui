@@ -3,6 +3,7 @@ package dev.codexui.state
 import dev.codexui.domain.CodexAction
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ModelOption
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
@@ -80,7 +81,8 @@ internal class ChatApi(private val rpc: suspend (String, JsonObject, Long) -> Js
         val page = page("thread/list", cursor)
         val rows = page.rows.map { row ->
             ThreadSummary(
-                id = row.string("id") ?: error("会话缺少 ID"),
+                id = (row["id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }
+                    ?.content ?: error("会话缺少 ID"),
                 name = row.string("name"),
                 preview = row.string("preview"),
                 cwd = row.threadCwd(),
@@ -89,6 +91,12 @@ internal class ChatApi(private val rpc: suspend (String, JsonObject, Long) -> Js
             )
         }
         return CodexAction.ThreadsLoaded(rows, page.next, append = cursor != null)
+    }
+
+    suspend fun removeThread(id: String, operation: ThreadOperation) {
+        require(id.isNotBlank())
+        val result = rpc(operation.method, buildJsonObject { put("threadId", id) }, 30_000)
+        check(result is JsonObject && result.isEmpty()) { "${operation.label}结果未知，请刷新核对" }
     }
 
     suspend fun history(threadId: String, cursor: String?, limit: Int = 20): Page {
@@ -137,7 +145,11 @@ internal class ChatApi(private val rpc: suspend (String, JsonObject, Long) -> Js
             state.effort?.let { put("config", buildJsonObject { put("model_reasoning_effort", it) }) }
         }, 60_000) as? JsonObject ?: error("新建会话失败")
         val selection = reply.threadSelection()
-        return selection.copy(cwd = selection.cwd ?: state.cwd)
+        return selection.copy(
+            cwd = selection.cwd ?: state.cwd,
+            model = state.model ?: selection.model,
+            effort = if (state.model != null) state.effort else selection.effort,
+        )
     }
 
     suspend fun send(state: ConversationState, text: String): CodexAction.TurnSelected {

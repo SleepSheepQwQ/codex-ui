@@ -19,13 +19,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +58,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ThreadChoice
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
@@ -209,6 +214,9 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                     onRefresh = viewModel::refreshThreads,
                     onMore = viewModel::moreThreads,
                     onPreview = viewModel::previewThread,
+                    onCheck = viewModel::checkThreads,
+                    onProcessChecked = viewModel::processChecked,
+                    onConfigure = viewModel::configureThread,
                     onSelect = { viewModel.resumeThread(it) { history = false } },
                 )
                 else -> {
@@ -226,9 +234,20 @@ private fun ThreadList(
     onRefresh: () -> Unit,
     onMore: () -> Unit,
     onPreview: (ThreadSummary, (ConversationState) -> Unit) -> Unit,
+    onCheck: (Set<String>) -> Unit,
+    onProcessChecked: (ThreadOperation, Set<String>) -> Unit,
+    onConfigure: (String?, ThreadChoice) -> Unit,
     onSelect: (ThreadSummary) -> Unit,
 ) {
     var preview by remember { mutableStateOf<ConversationState?>(null) }
+    var configuring by remember { mutableStateOf<ThreadSummary?>(null) }
+    var draftChoice by remember { mutableStateOf<ThreadChoice?>(null) }
+    var actionsExpanded by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val selectedCount = state.checkedThreads.size
+    val actionsEnabled = state.ready && !state.loadingThreads && !state.batchRunning
+
     preview?.let { snapshot ->
         AlertDialog(
             onDismissRequest = { preview = null },
@@ -240,17 +259,145 @@ private fun ThreadList(
             confirmButton = { TextButton(onClick = { preview = null }) { Text("关闭") } },
         )
     }
-    if (state.loadingThreads || state.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
+    configuring?.let { thread ->
+        val choice = draftChoice
+        AlertDialog(
+            onDismissRequest = {
+                configuring = null
+                draftChoice = null
+            },
+            title = { Text("会话配置") },
+            text = {
+                if (choice == null) {
+                    Text("暂无可用模型")
+                } else {
+                    ThreadConfigurationFields(
+                        state = state,
+                        choice = choice,
+                        onChange = { draftChoice = it },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = choice != null && state.ready,
+                    onClick = {
+                        choice?.let { onConfigure(thread.id, it) }
+                        configuring = null
+                        draftChoice = null
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        configuring = null
+                        draftChoice = null
+                    },
+                ) { Text("取消") }
+            },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("永久删除会话？") },
+            text = { Text("将删除已选的 $selectedCount 个会话及其历史，且无法恢复。") },
+            confirmButton = {
+                TextButton(
+                    enabled = selectedCount > 0 && actionsEnabled,
+                    onClick = {
+                        confirmDelete = false
+                        onProcessChecked(ThreadOperation.DELETE, state.checkedThreads)
+                    },
+                ) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        )
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (state.threadFailures.isNotEmpty()) {
+            // Failures remain keyed by thread ID so the user can retry after
+            // reviewing the affected rows; no success is implied by a refresh.
+            Notice(
+                state.threadFailures.values.joinToString("\n"),
+                NoticeTone.ERROR,
+                Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+            )
+        }
+        if (state.loadingThreads || state.submitting) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (selectedCount == 0) "历史会话" else "已选 $selectedCount 个会话",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    androidx.compose.foundation.layout.Box {
+                        IconButton(
+                            onClick = { actionsExpanded = true },
+                            enabled = actionsEnabled,
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "会话操作")
+                        }
+                        DropdownMenu(
+                            expanded = actionsExpanded,
+                            onDismissRequest = { actionsExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("刷新") },
+                                enabled = !state.loadingThreads && !state.batchRunning,
+                                onClick = {
+                                    actionsExpanded = false
+                                    onRefresh()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("全选") },
+                                enabled = state.threads.isNotEmpty() && actionsEnabled,
+                                onClick = {
+                                    actionsExpanded = false
+                                    onCheck(state.threads.mapTo(mutableSetOf()) { it.id })
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("取消全选") },
+                                enabled = selectedCount > 0 && actionsEnabled,
+                                onClick = {
+                                    actionsExpanded = false
+                                    onCheck(emptySet())
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("归档所选") },
+                                enabled = selectedCount > 0 && actionsEnabled,
+                                onClick = {
+                                    actionsExpanded = false
+                                    onProcessChecked(ThreadOperation.ARCHIVE, state.checkedThreads)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除所选") },
+                                enabled = selectedCount > 0 && actionsEnabled,
+                                onClick = {
+                                    actionsExpanded = false
+                                    confirmDelete = true
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             if (state.threads.isEmpty() && !state.loadingThreads) item { Text("暂无历史会话") }
             itemsIndexed(
                 items = state.threads,
@@ -258,11 +405,24 @@ private fun ThreadList(
             ) { _, thread ->
                 val selected = thread.id == state.threadId
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = thread.id in state.checkedThreads,
+                        onCheckedChange = { checked ->
+                            onCheck(
+                                if (checked) state.checkedThreads + thread.id
+                                else state.checkedThreads - thread.id,
+                            )
+                        },
+                        enabled = actionsEnabled,
+                    )
                     Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
                         shape = RectangleShape,
                         onClick = { onSelect(thread) },
-                        enabled = state.ready,
+                        enabled = actionsEnabled,
                         modifier = Modifier.weight(1f),
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
@@ -282,26 +442,111 @@ private fun ThreadList(
                             }
                         }
                     }
+                    androidx.compose.foundation.layout.Box {
+                        var menuExpanded by remember(thread.id) { mutableStateOf(false) }
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            enabled = actionsEnabled,
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "会话菜单")
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("配置") },
+                                enabled = state.models.isNotEmpty(),
+                                onClick = {
+                                    menuExpanded = false
+                                    configuring = thread
+                                    draftChoice = state.threadChoices[thread.id]
+                                        ?: ThreadChoice(
+                                            state.model ?: state.models.firstOrNull()?.id.orEmpty(),
+                                            state.effort ?: state.models.firstOrNull()?.defaultEffort,
+                                        ).takeIf { it.model.isNotBlank() }
+                                },
+                            )
+                        }
+                    }
                     TextButton(
-                        enabled = state.ready,
+                        enabled = actionsEnabled,
                         onClick = { onPreview(thread) { preview = it } },
                     ) { Text("预览") }
                 }
             }
             if (state.threadsCursor != null) {
                 item {
-                    TextButton(enabled = !state.loadingThreads, onClick = onMore) { Text("加载更多会话") }
+                    TextButton(
+                        enabled = !state.loadingThreads && !state.batchRunning,
+                        onClick = onMore,
+                    ) { Text("加载更多会话") }
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
+    }
+}
+
+@Composable
+private fun ThreadConfigurationFields(
+    state: ConversationState,
+    choice: ThreadChoice,
+    onChange: (ThreadChoice) -> Unit,
+) {
+    val model = state.models.firstOrNull { it.id == choice.model }
+    val modelOptions = state.models.associate { it.id to it.displayName }
+    val efforts = buildMap {
+        put("__default__", "服务端默认")
+        model?.supportedEfforts?.forEach { put(it, it) }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThreadPicker(
+            label = "模型",
+            value = choice.model,
+            options = modelOptions,
+            onSelect = { id ->
+                val selected = state.models.firstOrNull { it.id == id }
+                onChange(ThreadChoice(id, selected?.defaultEffort))
+            },
+        )
+        ThreadPicker(
+            label = "思考档位",
+            value = choice.effort ?: "__default__",
+            options = efforts,
+            onSelect = { id ->
+                onChange(choice.copy(effort = id.takeUnless { it == "__default__" }))
+            },
+        )
+    }
+}
+
+@Composable
+private fun ThreadPicker(
+    label: String,
+    value: String?,
+    options: Map<String, String>,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
         OutlinedButton(
-            onClick = onRefresh,
-            enabled = !state.loadingThreads,
+            onClick = { expanded = true },
+            enabled = options.isNotEmpty(),
             shape = RectangleShape,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Icon(Icons.Default.Refresh, contentDescription = "刷新会话")
+            Text("$label：${value?.let { options[it] ?: it } ?: "服务端默认"}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (id, name) ->
+                DropdownMenuItem(
+                    text = { Text(if (id == name) id else "$name · $id") },
+                    onClick = {
+                        onSelect(id)
+                        expanded = false
+                    },
+                )
+            }
         }
     }
 }

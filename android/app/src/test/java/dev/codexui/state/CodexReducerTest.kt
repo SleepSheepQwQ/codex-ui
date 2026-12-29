@@ -4,6 +4,11 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ModelOption
+import dev.codexui.domain.StreamItem
+import dev.codexui.domain.ThreadChoice
+import dev.codexui.domain.ThreadOperation
+import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.string
 import dev.codexui.domain.toPluginContext
 import kotlinx.serialization.json.Json
@@ -131,5 +136,73 @@ class CodexReducerTest {
         assertEquals(42L, context.output)
         assertEquals(10L, context.cached)
         assertEquals(30.0, checkNotNull(context.usedPercent), 0.001)
+    }
+
+    @Test
+    fun refreshRetainsCheckedRowsAndRemovalClearsTheSelectedConversation() {
+        val state = ConversationState(
+            threadId = "current",
+            threads = listOf(
+                ThreadSummary("current"),
+                ThreadSummary("later"),
+            ),
+            checkedThreads = setOf("later"),
+            threadChoices = mapOf("later" to ThreadChoice("m", "high")),
+            models = listOf(ModelOption("m", supportedEfforts = listOf("high"))),
+            items = mapOf("1:t:item" to StreamItem("item", "agentMessage", "old")),
+            busy = true,
+            turnId = "turn",
+        )
+        val refreshed = CodexReducer.reduce(
+            state,
+            CodexAction.ThreadsLoaded(listOf(ThreadSummary("new")), nextCursor = "next"),
+        )
+        assertEquals(listOf("new", "later"), refreshed.threads.map { it.id })
+        assertEquals(setOf("later"), refreshed.checkedThreads)
+
+        val removedOther = CodexReducer.reduce(
+            refreshed,
+            CodexAction.ThreadRemoved("later", ThreadOperation.DELETE),
+        )
+        assertEquals(listOf("new"), removedOther.threads.map { it.id })
+        assertTrue("later" !in removedOther.threadChoices)
+        assertTrue(removedOther.checkedThreads.isEmpty())
+
+        val removedCurrent = CodexReducer.reduce(
+            state,
+            CodexAction.ThreadRemoved("current", ThreadOperation.ARCHIVE),
+        )
+        assertNull(removedCurrent.threadId)
+        assertFalse(removedCurrent.busy)
+        assertTrue(removedCurrent.items.isEmpty())
+        assertTrue(removedCurrent.threads.none { it.id == "current" })
+    }
+
+    @Test
+    fun persistedThreadChoiceWinsWhenAThreadIsRestored() {
+        val state = ConversationState(
+            models = listOf(
+                ModelOption("default", isDefault = true, defaultEffort = "low"),
+                ModelOption("selected", supportedEfforts = listOf("high"), defaultEffort = "high"),
+            ),
+            threadChoices = mapOf("t" to ThreadChoice("selected", "high")),
+        )
+        val restored = CodexReducer.reduce(
+            state,
+            CodexAction.ThreadSelected(
+                threadId = "t",
+                turns = listOf(
+                    buildJsonObject {
+                        put("id", "turn")
+                        put("status", "completed")
+                        put("items", kotlinx.serialization.json.buildJsonArray {})
+                    },
+                ),
+                model = "default",
+                effort = "low",
+            ),
+        )
+        assertEquals("selected", restored.model)
+        assertEquals("high", restored.effort)
     }
 }

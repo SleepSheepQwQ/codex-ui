@@ -1,6 +1,7 @@
 package dev.codexui.state
 
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.string
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -61,5 +62,28 @@ class ChatApiTest {
         assertTrue(runCatching { api.send(state, "message") }.isFailure)
         assertTrue(runCatching { api.send(state.copy(turnId = "active"), "message") }.isFailure)
         assertEquals(listOf("turn/steer"), methods)
+    }
+
+    @Test
+    fun threadMutationsUseThePinnedIdAndRequireAnEmptySuccess() = runBlocking {
+        val calls = mutableListOf<Pair<String, String?>>()
+        val api = ChatApi { method, params, _ ->
+            calls += method to params.string("threadId")
+            json("{}")
+        }
+        api.removeThread("thread-1", ThreadOperation.ARCHIVE)
+        api.removeThread("thread-1", ThreadOperation.DELETE)
+        assertEquals(
+            listOf(
+                "thread/archive" to "thread-1",
+                "thread/delete" to "thread-1",
+            ),
+            calls,
+        )
+
+        val unknown = ChatApi { _, _, _ -> json("""{"status":"ok"}""") }
+        assertTrue(runCatching {
+            unknown.removeThread("thread-1", ThreadOperation.DELETE)
+        }.isFailure)
     }
 }

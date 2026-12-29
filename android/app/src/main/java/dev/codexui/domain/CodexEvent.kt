@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.Serializable
 
 enum class ConnectionStatus {
     DISCONNECTED,
@@ -38,6 +39,19 @@ data class ModelOption(
     val supportedEfforts: List<String> = emptyList(),
     val defaultEffort: String? = null,
 )
+
+@Serializable
+data class ThreadChoice(val model: String, val effort: String? = null) {
+    fun availableIn(models: List<ModelOption>): ThreadChoice? {
+        val option = models.firstOrNull { it.id == model } ?: return null
+        return copy(effort = effort?.takeIf { it in option.supportedEfforts })
+    }
+}
+
+enum class ThreadOperation(val label: String, val method: String) {
+    ARCHIVE("归档", "thread/archive"),
+    DELETE("删除", "thread/delete"),
+}
 
 data class ThreadSummary(
     val id: String,
@@ -128,13 +142,17 @@ data class ConversationState(
     val usage: TokenUsage? = null,
     val models: List<ModelOption> = emptyList(),
     val threads: List<ThreadSummary> = emptyList(),
+    val threadChoices: Map<String, ThreadChoice> = emptyMap(),
+    val checkedThreads: Set<String> = emptySet(),
+    val threadFailures: Map<String, String> = emptyMap(),
+    val batchRunning: Boolean = false,
     val events: List<CodexEvent> = emptyList(),
     val items: Map<String, StreamItem> = emptyMap(),
     val requests: List<ServerRequest> = emptyList(),
     val lastError: JsonObject? = null,
     val lastAgentText: String? = null,
 ) {
-    val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting
+    val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !batchRunning
     val canSend: Boolean get() = ready && !deliveryUncertain && !resumeFailed && (!busy || turnId != null)
     val knownTurnCount: Int? get() = turnCount.takeIf { threadId != null && historyCursor == null && !loadingHistory }
 }
@@ -170,6 +188,8 @@ sealed interface CodexAction {
         val nextCursor: String? = null,
         val append: Boolean = false,
     ) : CodexAction
+
+    data class ThreadRemoved(val id: String, val operation: ThreadOperation) : CodexAction
 
     data class ThreadSelected(
         val threadId: String,

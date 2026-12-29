@@ -10,10 +10,11 @@ import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ServerRequest
+import dev.codexui.domain.ThreadChoice
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
-import dev.codexui.domain.threadSelection
 import dev.codexui.domain.toPluginContext
 import dev.codexui.plugin.PluginCallPolicy
 import dev.codexui.plugin.PluginDefinition
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -69,12 +71,28 @@ class CodexViewModel(
     )
     val state: StateFlow<ConversationState> = _state.asStateFlow()
 
+    private val choices = application.getSharedPreferences("thread_choices", Context.MODE_PRIVATE)
+    private fun choicePrefix(endpoint: String) = "${endpoint.length}:$endpoint:"
+
     private val connection = ConnectionSession(
         viewModelScope, client, _state,
         recentThread = { preferences.getString("lastThread:$it", null) },
         saveThread = { endpoint, id -> preferences.edit().putString("lastThread:$endpoint", id).apply() },
         onReady = ::loadBackend,
         onEvent = ::notifyPlugins,
+        loadChoices = { endpoint ->
+            val prefix = choicePrefix(endpoint)
+            choices.all.mapNotNull { (key, raw) ->
+                if (!key.startsWith(prefix) || raw !is String) return@mapNotNull null
+                val choice = runCatching { Json.decodeFromString(ThreadChoice.serializer(), raw) }
+                    .getOrNull() ?: return@mapNotNull null
+                key.removePrefix(prefix) to choice
+            }.toMap()
+        },
+        saveChoice = { endpoint, id, choice ->
+            val raw = choice?.let { Json.encodeToString(ThreadChoice.serializer(), it) }
+            choices.edit().putString(choicePrefix(endpoint) + id, raw).apply()
+        },
     )
     private val session = connection.scope
     private val chat = connection.chat
@@ -115,19 +133,25 @@ class CodexViewModel(
 
     fun selectModel(modelId: String) {
         val option = state.value.models.firstOrNull { it.id == modelId } ?: return
-        _state.update {
-            it.copy(
-                model = modelId,
-                effort = option.defaultEffort,
-            )
-        }
+        configureThread(state.value.threadId, ThreadChoice(modelId, option.defaultEffort))
     }
 
     fun selectEffort(effort: String?) {
         val model = state.value.models.firstOrNull { it.id == state.value.model } ?: return
         if (effort != null && effort !in model.supportedEfforts) return
-        _state.update { it.copy(effort = effort) }
+        configureThread(state.value.threadId, ThreadChoice(model.id, effort))
     }
+
+    fun configureThread(id: String?, choice: ThreadChoice) {
+        val current = state.value
+        if (!current.ready || id != current.threadId && current.threads.none { it.id == id }) return
+        connection.configure(id, choice)
+    }
+
+    fun checkThreads(ids: Set<String>) = connection.checkThreads(ids)
+
+    fun processChecked(operation: ThreadOperation, ids: Set<String>) =
+        connection.processChecked(operation, ids, ::refreshThreads)
 
     fun send(text: String, onSent: () -> Unit) {
         val message = text.trim()
@@ -221,7 +245,7 @@ class CodexViewModel(
     }
 
     private fun loadThreads(cursor: String?) {
-        if (state.value.connection != ConnectionStatus.CONNECTED) return
+        if (state.value.connection != ConnectionStatus.CONNECTED || state.value.batchRunning) return
         threadListJob?.cancel()
         _state.update { it.copy(loadingThreads = true) }
         threadListJob = session.launch {

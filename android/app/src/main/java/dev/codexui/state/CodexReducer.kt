@@ -6,6 +6,7 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.blocking
 import dev.codexui.domain.objects
 import dev.codexui.domain.streamItem
@@ -38,6 +39,7 @@ object CodexReducer {
                 awaitingTurn = false,
                 loadingHistory = false,
                 loadingThreads = false,
+                batchRunning = false,
                 busy = false,
                 turnId = null,
             )
@@ -57,6 +59,10 @@ object CodexReducer {
             )
 
             is CodexAction.ModelsLoaded -> {
+                // Automatic recovery may finish before model/list.
+                state.threadId?.let { state.threadChoices[it] }?.availableIn(action.models)?.let {
+                    return state.copy(models = action.models, model = it.model, effort = it.effort)
+                }
                 if (state.threadId != null && state.model != null && action.models.none { it.id == state.model }) {
                     return state.copy(models = action.models)
                 }
@@ -70,12 +76,37 @@ object CodexReducer {
                 )
             }
 
-            is CodexAction.ThreadsLoaded -> state.copy(
-                threads = ((if (action.append) state.threads else emptyList()) + action.threads)
-                    .distinctBy { it.id },
-                threadsCursor = action.nextCursor,
-                loadingThreads = false,
-            )
+            is CodexAction.ThreadsLoaded -> {
+                // A refresh returns only page one. Keep selected rows from later
+                // pages visible, including failures that the user needs to review.
+                val retained = state.threads.filter { action.append || it.id in state.checkedThreads }
+                state.copy(
+                    threads = (if (action.append) retained + action.threads else action.threads + retained)
+                        .distinctBy { it.id },
+                    threadsCursor = action.nextCursor,
+                    loadingThreads = false,
+                )
+            }
+
+            is CodexAction.ThreadRemoved -> {
+                val id = action.id
+                val remaining = state.copy(
+                    threads = state.threads.filterNot { it.id == id },
+                    checkedThreads = state.checkedThreads - id,
+                    threadFailures = state.threadFailures - id,
+                    threadChoices = if (action.operation == ThreadOperation.DELETE) state.threadChoices - id
+                        else state.threadChoices,
+                    requests = state.requests.filterNot { it.params.string("threadId") == id },
+                )
+                if (id != state.threadId) return remaining
+                remaining.copy(
+                    threadId = null, cwd = null, turnId = null, busy = false, awaitingTurn = false,
+                    turnCount = 0, finishedTurnIds = emptySet(), lastFinishedTurnId = null,
+                    lastTurnStatus = null, historyCursor = null, loadingHistory = false,
+                    events = emptyList(), items = emptyMap(), lastError = null, lastAgentText = null,
+                    usage = null, resumeFailed = false,
+                )
+            }
 
             is CodexAction.ThreadSelected -> restore(state, action)
 
@@ -128,13 +159,16 @@ object CodexReducer {
             }
         }
         val active = action.turns.lastOrNull()?.takeIf { it.string("status") == "inProgress" }
-        val model = action.model ?: state.models.firstOrNull { it.isDefault }?.id
+        val choice = state.threadChoices[action.threadId]?.availableIn(state.models)
+        val model = choice?.model ?: action.model ?: state.models.firstOrNull { it.isDefault }?.id
+            ?: state.models.firstOrNull()?.id
         return state.copy(
             threadId = action.threadId,
             resumeFailed = false,
             cwd = action.cwd,
             model = model,
-            effort = action.effort ?: state.models.firstOrNull { it.id == model }?.defaultEffort,
+            effort = if (choice != null) choice.effort
+                else action.effort ?: state.models.firstOrNull { it.id == model }?.defaultEffort,
             turnId = active?.string("id"),
             busy = active != null || action.active,
             awaitingTurn = false,

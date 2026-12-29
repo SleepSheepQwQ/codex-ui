@@ -213,4 +213,30 @@ class DirectUiTest {
         icon("发送").assertIsNotEnabled()
         server.assertIdle()
     }
+
+    @Test
+    fun historySupportsPerThreadConfigurationAndBatchArchive() {
+        icon("历史会话").performClick()
+        text("历史会话").assertIsDisplayed()
+        icon("会话菜单").performClick()
+        text("配置").performClick()
+        text("模型：base").assertIsDisplayed()
+        text("模型：base").performClick()
+        text("m").performClick()
+        text("思考档位：low").assertIsDisplayed()
+        text("思考档位：low").performClick()
+        text("high").performClick()
+        text("保存").performClick()
+        awaitState { it.threadChoices["t"]?.model == "m" && it.threadChoices["t"]?.effort == "high" }
+
+        icon("会话操作").performClick()
+        text("全选").performClick()
+        icon("会话操作").performClick()
+        text("归档所选").performClick()
+        server.reply("thread/archive", "{}")
+        server.reply("thread/list", """{"data":[]}""")
+        awaitState { it.threads.isEmpty() && it.checkedThreads.isEmpty() }
+        text("暂无历史会话").assertIsDisplayed()
+        server.assertIdle()
+    }
 }

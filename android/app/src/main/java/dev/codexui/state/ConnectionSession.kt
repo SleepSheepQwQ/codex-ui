@@ -4,6 +4,8 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ThreadChoice
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.transport.CodexMessage
 import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.RpcException
@@ -35,10 +37,12 @@ internal class ConnectionSession(
     private val client: CodexWebSocketClient,
     private val state: MutableStateFlow<ConversationState>,
     private val recentThread: (String) -> String?,
-    private val saveThread: (String, String) -> Unit,
+    private val saveThread: (String, String?) -> Unit,
     private val onReady: () -> Unit,
     private val onEvent: (CodexEvent) -> Unit,
     private val backoff: (Int) -> Long = ::retryDelayMs,
+    private val loadChoices: (String) -> Map<String, ThreadChoice> = { emptyMap() },
+    private val saveChoice: (String, String, ThreadChoice?) -> Unit = { _, _, _ -> },
 ) {
     private val backend = SupervisorJob(owner.coroutineContext[Job])
     val scope = CoroutineScope(owner.coroutineContext + backend)
@@ -77,6 +81,7 @@ internal class ConnectionSession(
             endpoint = normalized,
             connection = ConnectionStatus.CONNECTING,
             deliveryUncertain = previous.deliveryUncertain,
+            threadChoices = loadChoices(normalized),
         )
         handshake = scope.launch {
             delay(15_000)
@@ -152,6 +157,14 @@ internal class ConnectionSession(
             is CodexMessage.RequestExpired -> reduce(CodexAction.RequestResolved(message.id))
             is CodexMessage.Notification -> {
                 val event = CodexEvent(message.method, message.params)
+                // These notifications may also describe a descendant of the
+                // requested thread, not just the currently displayed thread.
+                if (event.method == "thread/archived" || event.method == "thread/deleted") {
+                    val id = event.threadId ?: return
+                    removed(id, if (event.method == "thread/deleted") ThreadOperation.DELETE
+                        else ThreadOperation.ARCHIVE)
+                    return
+                }
                 if (event.method == "serverRequest/resolved") {
                     reduce(CodexAction.Notification(event))
                     return
@@ -201,6 +214,87 @@ internal class ConnectionSession(
     fun select(selection: CodexAction.ThreadSelected) {
         reduce(selection)
         saveThread(state.value.endpoint, selection.threadId)
+        selection.model?.let { configure(selection.threadId, ThreadChoice(it, selection.effort)) }
+    }
+
+    fun configure(id: String?, choice: ThreadChoice) {
+        val current = state.value
+        val validated = choice.availableIn(current.models) ?: return
+        if (choice.effort != null && choice.effort != validated.effort) return
+        if (id != null) saveChoice(current.endpoint, id, validated)
+        state.update {
+            val updated = if (id == null) it else it.copy(threadChoices = it.threadChoices + (id to validated))
+            if (it.threadId == id) updated.copy(model = validated.model, effort = validated.effort)
+            else updated
+        }
+    }
+
+    private fun removed(id: String, operation: ThreadOperation) {
+        val current = state.value
+        if (recentThread(current.endpoint) == id) saveThread(current.endpoint, null)
+        if (operation == ThreadOperation.DELETE && id in current.threadChoices) {
+            saveChoice(current.endpoint, id, null)
+        }
+        reduce(CodexAction.ThreadRemoved(id, operation))
+    }
+
+    fun checkThreads(ids: Set<String>) {
+        val current = state.value
+        if (!current.ready || current.loadingThreads) return
+        val checked = ids.intersect(current.threads.map { it.id }.toSet())
+        state.value = current.copy(
+            checkedThreads = checked,
+            threadFailures = current.threadFailures.filterKeys { it in checked },
+        )
+    }
+
+    // Snapshot and lock the selection before launching: a second tap cannot
+    // enqueue another request, even if the first response has not arrived.
+    fun processChecked(operation: ThreadOperation, ids: Set<String>, refresh: () -> Unit) {
+        val current = state.value
+        if (!current.ready || current.loadingThreads || ids.isEmpty() || ids != current.checkedThreads) return
+        val targets = current.threads.map { it.id }.filter { it in ids }.distinct()
+        if (targets.size != ids.size) return
+        state.value = current.copy(batchRunning = true, threadFailures = emptyMap(), connectionMessage = null)
+        scope.launch {
+            try {
+                for (id in targets) {
+                    ensureActive()
+                    // A parent operation can have already removed this child.
+                    if (id !in state.value.checkedThreads) continue
+                    try {
+                        removeThread(id, operation)
+                    } catch (e: Exception) {
+                        ensureActive()
+                        if (e is SocketClosedException) return@launch
+                        val reason = when (e) {
+                            is TimeoutCancellationException -> "响应超时，请先刷新核对"
+                            else -> e.message?.take(120) ?: "请刷新核对后重试"
+                        }
+                        state.update {
+                            if (id !in it.checkedThreads) it else it.copy(
+                                threadFailures = it.threadFailures + (id to "${operation.label}失败：$reason"),
+                            )
+                        }
+                    }
+                }
+            } finally {
+                if (client.state.value == SocketState.READY && coroutineContext[Job]?.isActive == true) {
+                    state.update { it.copy(batchRunning = false) }
+                    refresh()
+                }
+            }
+        }
+    }
+
+    suspend fun removeThread(id: String, operation: ThreadOperation) {
+        val current = state.value
+        check(current.threadId != id || !current.busy && !current.deliveryUncertain && !sending) {
+            "请先结束回合并核对发送结果"
+        }
+        chat.removeThread(id, operation)
+        currentCoroutineContext().ensureActive()
+        removed(id, operation)
     }
 
     suspend fun resume(id: String, cwd: String? = null) {

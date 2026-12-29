@@ -23,6 +23,8 @@
   "chat": {
     "models": {"method":"model/list","params":{"limit":100}},
     "threads": {"method":"thread/list","params":{"limit":100,"cursor":"p2"}},
+    "archive": {"method":"thread/archive","params":{"threadId":"t"}},
+    "delete": {"method":"thread/delete","params":{"threadId":"t"}},
     "preview": {"method":"thread/read","params":{"threadId":"t","includeTurns":false}},
     "recent": {"method":"thread/turns/list","params":{"threadId":"t","limit":3,"sortDirection":"desc","itemsView":"full"}},
     "resume": {"method":"thread/resume","params":{"threadId":"t","excludeTurns":true}},

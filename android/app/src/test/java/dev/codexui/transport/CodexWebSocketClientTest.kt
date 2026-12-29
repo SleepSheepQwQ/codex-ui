@@ -4,6 +4,7 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ServerRequest
 import dev.codexui.domain.canApprove
 import dev.codexui.state.ChatApi
@@ -436,6 +437,17 @@ class CodexWebSocketClientTest {
     }
 
     @Test
+    fun threadActionsUseOnlyThePinnedThreadId() = runBlocking {
+        readyForManualReplies()
+        val chat = ChatApi(client::call)
+        for (op in ThreadOperation.values()) {
+            val request = async { chat.removeThread("t", op) }
+            reply(op.name.lowercase(), "{}")
+            request.await()
+        }
+    }
+
+    @Test
     fun directTurnCommandsMatchTheSchemaAndKeepTheSameTarget() = runBlocking {
         readyForManualReplies()
         val chat = ChatApi(client::call)
@@ -537,7 +549,7 @@ class CodexWebSocketClientTest {
         val session = ConnectionSession(
             CoroutineScope(coroutineContext + job), client, ui,
             recentThread = { recent[it] },
-            saveThread = { url, id -> recent[url] = id },
+            saveThread = { url, id -> if (id == null) recent.remove(url) else recent[url] = id },
             onReady = {}, onEvent = { events.add(it) },
             backoff = { retries.add(it); wait },
         )
