@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -55,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,6 +81,7 @@ import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Settings
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
+import dev.codexui.ui.settings.touchTarget
 
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
@@ -90,9 +94,14 @@ private fun AppIcon(
     icon: ImageVector,
     description: String,
     enabled: Boolean = true,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) = Sized(element) {
-    IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = description) }
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = if (compact) Modifier.width(touchTarget()) else Modifier,
+    ) { Icon(icon, contentDescription = description) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,7 +144,7 @@ private fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                         AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = ::goBack)
                     } else {
                         AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready) { history = true }
-                        AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, viewModel::newThread)
+                        AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, onClick = viewModel::newThread)
                         AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置") { settings = true }
                     }
                 },
@@ -304,7 +313,7 @@ internal data class HistoryState(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ThreadList(
+internal fun ThreadList(
     state: HistoryState,
     onRefresh: () -> Unit,
     onMore: () -> Unit,
@@ -313,7 +322,13 @@ private fun ThreadList(
     onProcessChecked: (ThreadOperation, Set<String>) -> Unit,
     onConfigure: (String?, ThreadChoice) -> Unit,
     onSelect: (ThreadSummary) -> Unit,
-) {
+) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Decide once for both sections, including the space needed *after* a
+    // long press. Toggling selection must not move the trailing actions.
+    val em = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.fontSize.toDp() }
+    // Three targets, list/title insets and button padding, plus space for
+    // roughly six title characters and the two-character preview label.
+    val compact = maxWidth < maxOf(touchTarget(), 48.dp) * 3 + 64.dp + em * 8
     var preview by remember { mutableStateOf<ConversationState?>(null) }
     var configuring by remember { mutableStateOf<ThreadSummary?>(null) }
     var draftChoice by remember { mutableStateOf<ThreadChoice?>(null) }
@@ -487,7 +502,8 @@ private fun ThreadList(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (selectedCount > 0) Sized(Element.CHECK) {
                         Checkbox(
-                            modifier = Modifier.testTag("threadCheck:${thread.id}"),
+                            modifier = Modifier.testTag("threadCheck:${thread.id}")
+                                .then(if (compact) Modifier.width(touchTarget()) else Modifier),
                             checked = checked,
                             onCheckedChange = { toggle() },
                             enabled = actionsEnabled,
@@ -509,7 +525,7 @@ private fun ThreadList(
                             ).touchHeight(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 10.dp, vertical = 7.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Sized(Element.THREAD) {
@@ -534,7 +550,7 @@ private fun ThreadList(
                     }
                     androidx.compose.foundation.layout.Box {
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
-                        AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled) { menuExpanded = true }
+                        AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled, compact) { menuExpanded = true }
                         if (menuExpanded) ScaledMenu(
                             expanded = true,
                             onDismissRequest = { menuExpanded = false },
@@ -552,10 +568,13 @@ private fun ThreadList(
                             )
                         }
                     }
-                    Sized(Element.PREVIEW) {
+                    val showPreview = { onPreview(thread) { preview = it } }
+                    if (compact) {
+                        AppIcon(Element.PREVIEW, Icons.Default.Visibility, "预览", actionsEnabled, compact = true, onClick = showPreview)
+                    } else Sized(Element.PREVIEW) {
                         TextButton(
                             enabled = actionsEnabled,
-                            onClick = { onPreview(thread) { preview = it } },
+                            onClick = showPreview,
                         ) { Text("预览") }
                     }
                 }

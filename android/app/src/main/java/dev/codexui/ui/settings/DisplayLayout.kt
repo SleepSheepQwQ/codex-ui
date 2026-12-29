@@ -16,18 +16,21 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 private data class Screen(val system: Density, val scale: DisplayScale)
 private val LocalScreen = compositionLocalOf<Screen?> { null }
 
-// Custom clickable rows don't consult Material's minimum size. Reserve the
-// target in device dp, even when both global and local controls shrink.
+// Express a physical touch target in the current element's scaled density.
 @Composable
-internal fun Modifier.touchHeight(): Modifier {
+internal fun touchTarget(): Dp {
     val system = LocalScreen.current?.system ?: LocalDensity.current
-    return heightIn(min = (48f * system.density / LocalDensity.current.density).dp)
+    return (48f * system.density / LocalDensity.current.density).dp
 }
+
+@Composable
+internal fun Modifier.touchHeight(): Modifier = heightIn(min = touchTarget())
 
 @Composable
 internal fun AppDisplay(content: @Composable (openDisplay: () -> Unit) -> Unit) {

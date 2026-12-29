@@ -7,36 +7,51 @@ import android.view.View
 import android.view.Window
 import android.view.WindowInsetsController
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.ThreadSummary
 import dev.codexui.ui.CodexUiTheme
+import dev.codexui.ui.HistoryState
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
+import dev.codexui.ui.ThreadList
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.settings.DisplayLayout
 import dev.codexui.ui.settings.DisplayScale
@@ -139,6 +154,65 @@ class ThemeUiTest {
         assertTrue(height("User") >= user - 1f)
         ui.runOnIdle { scale.value = DisplayScale(adaptive = true) }
         ui.onNodeWithTag("activityStrip").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowHistoryKeepsTitleAndPreviewUsableDuringSelection() {
+        val thread = ThreadSummary("narrow", name = "很长的会话标题".repeat(5), cwd = "/example")
+        val state = mutableStateOf(ConversationState(connection = ConnectionStatus.CONNECTED, threads = listOf(thread)))
+        val scale = DisplayScale().withControls(130).withLocal(Element.THREAD, 130)
+            .withLocal(Element.CHECK, 130).withLocal(Element.MENU, 130).withLocal(Element.PREVIEW, 130)
+        var previewed: String? = null
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    // Constrain the window before applying the app's density overrides.
+                    Box {
+                        Box(Modifier.width(280.dp)) {
+                            val system = Density(LocalDensity.current.density, fontScale = 1.6f)
+                            CompositionLocalProvider(LocalDensity provides system) {
+                                DisplayLayout(scale) {
+                                    ThreadList(
+                                        state = HistoryState.from(state.value),
+                                        onRefresh = {}, onMore = {},
+                                        onPreview = { row, _ -> previewed = row.id },
+                                        onCheck = { state.value = state.value.copy(checkedThreads = it) },
+                                        onProcessChecked = { _, _ -> }, onConfigure = { _, _ -> },
+                                        onSelect = { error("Selection and preview must not resume a thread") },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val title = ui.onNodeWithTag("threadTitle:narrow")
+        val check = ui.onNodeWithTag("threadCheck:narrow")
+        val menu = ui.onNodeWithContentDescription("会话菜单")
+        val preview = ui.onNodeWithContentDescription("预览")
+        val before = title.fetchSemanticsNode().boundsInRoot
+        val menuBounds = menu.fetchSemanticsNode().boundsInRoot
+        val previewBounds = preview.fetchSemanticsNode().boundsInRoot
+        check.assertDoesNotExist()
+        title.performTouchInput { longClick() }
+        val after = title.fetchSemanticsNode().boundsInRoot
+        val checkBounds = check.assertIsOn().fetchSemanticsNode().boundsInRoot
+        val target = 48f * ui.activity.resources.displayMetrics.density
+        for (bounds in listOf(checkBounds, after, menuBounds, previewBounds)) {
+            assertTrue("Too small: $bounds", bounds.width >= target - 1f && bounds.height >= target - 1f)
+        }
+        assertTrue(checkBounds.right <= after.left && after.right <= menuBounds.left)
+        assertTrue(menuBounds.right <= previewBounds.left)
+        assertEquals(target, after.left - before.left, 1f)
+        assertEquals(before.right, after.right, 1f)
+        assertEquals(menuBounds, menu.fetchSemanticsNode().boundsInRoot)
+        assertEquals(previewBounds, preview.fetchSemanticsNode().boundsInRoot)
+        preview.performClick()
+        assertEquals(thread.id, previewed)
+        check.assertIsOn().performClick()
+        check.assertDoesNotExist()
+        assertEquals(before, title.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
