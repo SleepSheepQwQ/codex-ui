@@ -94,6 +94,21 @@ class DirectUiTest {
     }
 
     @Test
+    fun newThreadsRemainVisibleBeforeIndexing() {
+        for (id in listOf("A", "B")) {
+            icon("新建会话").performClick()
+            server.reply("thread/start", """{"thread":{"id":"$id","name":"Local $id","cwd":"/example"}}""")
+            server.reply("thread/list", """{"data":[{"id":"t","name":"Device history"}]}""")
+            awaitState { it.ready && !it.loadingThreads && it.threadId == id }
+        }
+        icon("历史会话").performClick()
+        text("Device history").assertIsDisplayed()
+        ui.onNodeWithTag("threadCheck:B").assertIsDisplayed()
+        ui.onNodeWithTag("threadCheck:A").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
     fun selectModelSaveAndRunPlugin() {
         icon("设置").performClick()
         text("模型：base").performClick()
