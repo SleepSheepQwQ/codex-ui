@@ -134,15 +134,17 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val edits = remember(page) { PluginEdits() }
     var history by rememberSaveable { mutableStateOf(false) }
     val connected = state.connection == ConnectionStatus.CONNECTED
-    fun goBack() {
+    // A local function reference can compare equal across pages even when its
+    // captured PluginEdits has changed. Give BackHandler the current lambda.
+    val goBack: () -> Unit = {
         when {
             page == SettingsPage.PLUGINS -> edits.change { page = SettingsPage.HOME }
-            settings -> page = if (page == SettingsPage.HOME) null else SettingsPage.HOME
+            page != null -> page = if (page == SettingsPage.HOME) null else SettingsPage.HOME
             history && state.checkedThreads.isNotEmpty() && !state.batchRunning -> viewModel.checkThreads(emptySet())
             else -> history = false
         }
     }
-    BackHandler(settings || history, onBack = ::goBack)
+    BackHandler(settings || history, onBack = goBack)
 
     Scaffold(
         topBar = {
@@ -157,10 +159,10 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 actions = {
                     if (settings) {
                         AppIcon(Element.BACK, Icons.AutoMirrored.Filled.ArrowBack,
-                            if (page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = ::goBack)
+                            if (page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = goBack)
                     } else if (history) {
                         val selecting = history && state.checkedThreads.isNotEmpty() && !state.batchRunning
-                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = ::goBack)
+                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = goBack)
                     } else {
                         AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready) { history = true }
                         AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, onClick = viewModel::newThread)

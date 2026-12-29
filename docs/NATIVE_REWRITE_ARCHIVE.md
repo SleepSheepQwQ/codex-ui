@@ -167,6 +167,14 @@ error
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
 
+### D17 设置分层与系统返回（2026-12-29 UTC）
+
+分支 `native/d17-settings`，`f389ac1d747134a3bb350db86bc5d4089922dee0` [CI #52605247605](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52605247605)。
+
+- `app-server-contract`、`test-and-package`、`android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 94/94（设置 4/4、传输 40/40）。CI 记录 `codex-ui-android.apk` SHA-256 `990ba220f132d10cd629807fa0958bb030330326179c83bc2899818d9d8da553`，`codex-ui.zip` 校验通过。
+- `android-compose-device` 失败。`gradle -PcodexPreview=settings connectedDebugAndroidTest --no-daemon`，Android 14 [模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52605247605/artifacts/18180991621) 22/26，无跳过。系统返回后，脚本未保存弹窗、从审批页返回首页、聊天滚动位置、恢复 Markdown 四项检查失败。未生成 Settings 预览包。
+- 200 条消息、600 个增量，2,812 ms，缺失、重复、无效均为 0。历史 200 行采到 29 帧，P95 134,441 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 14,530 μs，耗时 318 ms。
+
 ### D16 Codex 回复排版（2026-12-29 UTC）
 
 分支 `native/d16-markdown`，`7375d38e328d3269f2e7059f6376b9f5e6312386` [CI #52583900977](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977)。`git push -u origin native/d16-markdown` 后核对远端提交，执行 `gh workflow run ci.yml --ref native/d16-markdown`。
@@ -622,3 +630,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-29：`cd0f946` 的窄屏用例发现勾选热区不足，`405ea08` 改为整格点击；`c4686be` 改用稳定键定位分页行，四项 CI 均通过，JVM 82/82、模拟器 18/18。仅记录模拟器结果，未在真机安装或操作后端。
 - 2026-12-29：`10e806e` 补足缩小后的输入框和图标按钮触控尺寸，四项 CI 通过，JVM 82/82、模拟器 19/19。已核对契约、网页、普通 APK、Layout 包对和仪器报告。D13–D15 保留 `[~]` 待真机复核；未安装、未启动真实后端、未发起真实请求。
 - 2026-12-29：`7375d38` 推进 D16 原生 Markdown、流式合并和复制与链接确认；CI #52583900977 四项通过，JVM 90/90、模拟器 21/21。已核对五项产物。保留 `[~]` 待真机验收，未安装、未操作真实会话。
+- 2026-12-29：D17 `f389ac1` 引入设置首页、二级页、脚本草稿保护和回复原文选项。首次模拟器检查 22/26；改为系统与顶栏共用当前页面的返回回调，增加二次进入脚本页和返回目标检查，待 CI 复验。

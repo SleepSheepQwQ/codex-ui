@@ -539,6 +539,8 @@ class DirectUiTest {
         category("审批与权限")
         text("沙箱范围：待核对").assertIsDisplayed()
         back()
+        icon("返回对话").assertIsDisplayed()
+        text("沙箱范围：待核对").assertDoesNotExist()
         category("连接管理")
         text("断开连接").assertIsDisplayed()
         server.sendFixture("delta")
@@ -575,6 +577,15 @@ class DirectUiTest {
         icon("返回设置").performClick()
         text("丢弃修改").performClick()
         editor.assertDoesNotExist()
+        // Re-entering the editor creates a new draft guard. Back must consult
+        // this visit's draft, not the clean guard from the previous visit.
+        category("脚本与插件")
+        editor.performScrollTo().assertTextContains(before.first().code)
+        editor.performTextReplacement("return 67890;")
+        back()
+        text("丢弃修改").assertIsDisplayed().performClick()
+        editor.assertDoesNotExist()
+        icon("返回对话").assertIsDisplayed()
         assertEquals(before, model.plugins.value)
         assertTrue(model.pluginLogs.value.isEmpty())
         assertTrue(model.runningPlugins.value.isEmpty())
@@ -602,6 +613,7 @@ class DirectUiTest {
         ui.runOnIdle { model.stopPlugin(script.id) }
         text("已启用 $enabled · 空闲").performScrollTo().assertIsDisplayed()
         back()
+        ui.onNodeWithTag("composer").assertIsDisplayed()
         assertEquals(before, text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         server.assertIdle()
     }
@@ -625,6 +637,7 @@ class DirectUiTest {
         ui.onNodeWithTag("markdownToggle").assertIsOff().performClick()
         ui.onNodeWithTag("saveScale").performClick()
         back()
+        ui.onNodeWithTag("composer").assertIsDisplayed()
         rendered("原文")
         assertEquals("**原文**", model.state.value.items.values.single().text)
         assertEquals("**原文**", model.state.value.lastAgentText)
