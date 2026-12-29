@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.codexui.ui.settings.Element
+import dev.codexui.ui.settings.Sized
 
 internal enum class NoticeTone { INFO, WARNING, ERROR }
 
@@ -19,7 +21,7 @@ internal fun Notice(
     tone: NoticeTone,
     modifier: Modifier = Modifier,
     action: @Composable () -> Unit = {},
-) {
+) = Sized(Element.NOTICE) {
     val colors = MaterialTheme.colorScheme
     val container = when (tone) {
         NoticeTone.INFO -> colors.surfaceVariant

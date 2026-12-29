@@ -1,6 +1,8 @@
 package dev.codexui.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -41,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +65,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.ModelOption
 import dev.codexui.domain.ThreadChoice
 import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
@@ -65,11 +73,30 @@ import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
 import dev.codexui.ui.conversation.Conversation
+import dev.codexui.ui.settings.AppDisplay
+import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Settings
+import dev.codexui.ui.settings.Sized
+
+@Composable
+fun CodexApp(viewModel: CodexViewModel = viewModel()) {
+    AppDisplay { openDisplay -> AppContent(viewModel, openDisplay) }
+}
+
+@Composable
+private fun AppIcon(
+    element: Element,
+    icon: ImageVector,
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) = Sized(element) {
+    IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = description) }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CodexApp(viewModel: CodexViewModel = viewModel()) {
+private fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val plugins by viewModel.plugins.collectAsStateWithLifecycle()
     val pluginLogs by viewModel.pluginLogs.collectAsStateWithLifecycle()
@@ -81,31 +108,34 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     val connected = state.connection == ConnectionStatus.CONNECTED
-    BackHandler(settings || history) {
-        settings = false
-        history = false
+    fun goBack() {
+        if (history && state.checkedThreads.isNotEmpty() && !state.batchRunning) {
+            viewModel.checkThreads(emptySet())
+        } else {
+            settings = false
+            history = false
+        }
     }
+    BackHandler(settings || history, onBack = ::goBack)
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(if (settings) "设置" else if (history) "历史会话" else "Codex UI") },
-                navigationIcon = { StatusDot(state.connection) },
+                title = {
+                    Sized(Element.TITLE) {
+                        Text(if (settings) "设置" else if (history) "历史会话" else "Codex UI",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                navigationIcon = { Sized(Element.STATUS) { StatusDot(state.connection) } },
                 actions = {
                     if (settings || history) {
-                        IconButton(onClick = { settings = false; history = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "返回对话")
-                        }
+                        val selecting = history && state.checkedThreads.isNotEmpty() && !state.batchRunning
+                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = ::goBack)
                     } else {
-                        IconButton(onClick = { history = true }, enabled = state.ready) {
-                            Icon(Icons.Default.List, contentDescription = "历史会话")
-                        }
-                        IconButton(onClick = viewModel::newThread, enabled = state.ready) {
-                            Icon(Icons.Default.Add, contentDescription = "新建会话")
-                        }
-                        IconButton(onClick = { settings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "设置")
-                        }
+                        AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready) { history = true }
+                        AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, viewModel::newThread)
+                        AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置") { settings = true }
                     }
                 },
             )
@@ -133,7 +163,7 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            if (!connected || settings) {
+            val connectionBar: @Composable () -> Unit = {
                 ConnectionBar(
                     endpoint = endpoint,
                     bearerToken = bearerToken,
@@ -152,7 +182,16 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                     },
                 )
             }
+            if (!connected && !settings) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { connectionBar() }
+            }
             val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+            if (connected && state.pendingChoice) {
+                if (state.loadingModels) Notice("正在恢复会话模型…", NoticeTone.INFO, noticePadding)
+                else Notice("尚未核对保存的模型，请重新加载。", NoticeTone.WARNING, noticePadding) {
+                    TextButton(onClick = viewModel::refreshModels) { Text("重试") }
+                }
+            }
             if (state.creatingThread) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
@@ -201,6 +240,8 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
             }
             when {
                 settings -> Settings(
+                    openDisplay = openDisplay,
+                    connectionBar = connectionBar,
                     state = state,
                     plugins = plugins,
                     pluginLogs = pluginLogs,
@@ -214,17 +255,17 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
                     onStopPlugin = viewModel::stopPlugin,
                 )
                 history && connected -> ThreadList(
-                    state = state,
+                    state = HistoryState.from(state),
                     onRefresh = viewModel::refreshThreads,
                     onMore = viewModel::moreThreads,
                     onPreview = viewModel::previewThread,
                     onCheck = viewModel::checkThreads,
                     onProcessChecked = viewModel::processChecked,
                     onConfigure = viewModel::configureThread,
-                    onSelect = { viewModel.resumeThread(it) { history = false } },
+                    onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
                 )
                 else -> {
-                    UsageSummary(state)
+                    Sized(Element.USAGE) { UsageSummary(state) }
                     Conversation(state, onOlder = viewModel::olderTurns)
                 }
             }
@@ -232,9 +273,38 @@ fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     }
 }
 
+// The chat changes on every delta. Project only the immutable snapshots used
+// by history so Compose can skip the entire list during streaming.
+@Immutable
+internal data class HistoryState(
+    val newThreads: List<ThreadSummary>,
+    val threads: List<ThreadSummary>,
+    val threadsCursor: String?,
+    val threadId: String?,
+    val checkedThreads: Set<String>,
+    val threadFailures: Map<String, String>,
+    val threadChoices: Map<String, ThreadChoice>,
+    val models: List<ModelOption>,
+    val model: String?,
+    val effort: String?,
+    val ready: Boolean,
+    val creatingThread: Boolean,
+    val loadingThreads: Boolean,
+    val submitting: Boolean,
+    val batchRunning: Boolean,
+) {
+    companion object {
+        fun from(state: ConversationState) = with(state) {
+            HistoryState(newThreads, threads, threadsCursor, threadId, checkedThreads, threadFailures,
+                threadChoices, models, model, effort, ready, creatingThread, loadingThreads, submitting, batchRunning)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ThreadList(
-    state: ConversationState,
+    state: HistoryState,
     onRefresh: () -> Unit,
     onMore: () -> Unit,
     onPreview: (ThreadSummary, (ConversationState) -> Unit) -> Unit,
@@ -252,76 +322,81 @@ private fun ThreadList(
     val selectedCount = state.checkedThreads.size
     val actionsEnabled = state.ready && !state.loadingThreads && !state.batchRunning
 
-    preview?.let { snapshot ->
-        AlertDialog(
-            onDismissRequest = { preview = null },
-            title = { Text("只读预览 · 最近 3 个回合") },
-            text = {
-                if (snapshot.items.isEmpty()) Text("暂无消息")
-                else Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) }
-            },
-            confirmButton = { TextButton(onClick = { preview = null }) { Text("关闭") } },
-        )
-    }
-    configuring?.let { thread ->
-        val choice = draftChoice
-        AlertDialog(
-            onDismissRequest = {
-                configuring = null
-                draftChoice = null
-            },
-            title = { Text("会话配置") },
-            text = {
-                if (choice == null) {
-                    Text("暂无可用模型")
-                } else {
-                    ThreadConfigurationFields(
-                        state = state,
-                        choice = choice,
-                        onChange = { draftChoice = it },
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = choice != null && state.ready && state.allThreads.any { it.id == thread.id },
-                    onClick = {
-                        choice?.let { onConfigure(thread.id, it) }
-                        configuring = null
-                        draftChoice = null
-                    },
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        configuring = null
-                        draftChoice = null
-                    },
-                ) { Text("取消") }
-            },
-        )
-    }
-    deleteTargets?.let { targets ->
-        val unchanged = targets == state.checkedThreads
-        AlertDialog(
-            onDismissRequest = { deleteTargets = null },
-            title = { Text("永久删除会话？") },
-            text = {
-                Text(if (unchanged) "将删除已选的 ${targets.size} 个会话及其历史，且无法恢复。"
-                    else "所选会话已变化，请取消后重新核对。")
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = unchanged && targets.isNotEmpty() && actionsEnabled,
-                    onClick = {
-                        deleteTargets = null
-                        onProcessChecked(ThreadOperation.DELETE, targets)
-                    },
-                ) { Text("删除") }
-            },
-            dismissButton = { TextButton(onClick = { deleteTargets = null }) { Text("取消") } },
-        )
+    Sized(Element.DIALOG) {
+        preview?.let { snapshot ->
+            AlertDialog(
+                onDismissRequest = { preview = null },
+                title = { Text("只读预览 · 最近 3 个回合") },
+                text = {
+                    if (snapshot.items.isEmpty()) Text("暂无消息")
+                    else Sized(null) { Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) } }
+                },
+                confirmButton = { TextButton(onClick = { preview = null }) { Text("关闭") } },
+            )
+        }
+        configuring?.let { thread ->
+            val choice = draftChoice
+            AlertDialog(
+                onDismissRequest = {
+                    configuring = null
+                    draftChoice = null
+                },
+                title = { Text("会话配置") },
+                text = {
+                    if (choice == null) {
+                        Text("暂无可用模型")
+                    } else {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            ThreadConfigurationFields(
+                                state = state,
+                                choice = choice,
+                                onChange = { draftChoice = it },
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = choice != null && state.ready &&
+                            (state.newThreads.any { it.id == thread.id } || state.threads.any { it.id == thread.id }),
+                        onClick = {
+                            choice?.let { onConfigure(thread.id, it) }
+                            configuring = null
+                            draftChoice = null
+                        },
+                    ) { Text("保存") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            configuring = null
+                            draftChoice = null
+                        },
+                    ) { Text("取消") }
+                },
+            )
+        }
+        deleteTargets?.let { targets ->
+            val unchanged = targets == state.checkedThreads
+            AlertDialog(
+                onDismissRequest = { deleteTargets = null },
+                title = { Text("永久删除会话？") },
+                text = {
+                    Text(if (unchanged) "将删除已选的 ${targets.size} 个会话及其历史，且无法恢复。"
+                        else "所选会话已变化，请取消后重新核对。")
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = unchanged && targets.isNotEmpty() && actionsEnabled,
+                        onClick = {
+                            deleteTargets = null
+                            onProcessChecked(ThreadOperation.DELETE, targets)
+                        },
+                    ) { Text("删除") }
+                },
+                dismissButton = { TextButton(onClick = { deleteTargets = null }) { Text("取消") } },
+            )
+        }
     }
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.threadFailures.isNotEmpty()) {
@@ -353,13 +428,8 @@ private fun ThreadList(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     androidx.compose.foundation.layout.Box {
-                        IconButton(
-                            onClick = { actionsExpanded = true },
-                            enabled = actionsEnabled,
-                        ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "会话操作")
-                        }
-                        DropdownMenu(
+                        AppIcon(Element.ACTIONS, Icons.Default.MoreVert, "会话操作", actionsEnabled) { actionsExpanded = true }
+                        ScaledMenu(
                             expanded = actionsExpanded,
                             onDismissRequest = { actionsExpanded = false },
                         ) {
@@ -373,10 +443,10 @@ private fun ThreadList(
                             )
                             DropdownMenuItem(
                                 text = { Text("全选") },
-                                enabled = state.allThreads.isNotEmpty() && actionsEnabled,
+                                enabled = (state.newThreads.isNotEmpty() || state.threads.isNotEmpty()) && actionsEnabled,
                                 onClick = {
                                     actionsExpanded = false
-                                    onCheck(state.allThreads.mapTo(mutableSetOf()) { it.id })
+                                    onCheck((state.newThreads + state.threads).mapTo(mutableSetOf()) { it.id })
                                 },
                             )
                             DropdownMenuItem(
@@ -409,55 +479,60 @@ private fun ThreadList(
             }
             val row: @Composable (ThreadSummary, Boolean) -> Unit = { thread, isNew ->
                 val selected = thread.id == state.threadId
+                val checked = thread.id in state.checkedThreads
+                val toggle = {
+                    onCheck(if (checked) state.checkedThreads - thread.id else state.checkedThreads + thread.id)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        modifier = Modifier.testTag("threadCheck:${thread.id}"),
-                        checked = thread.id in state.checkedThreads,
-                        onCheckedChange = { checked ->
-                            onCheck(
-                                if (checked) state.checkedThreads + thread.id
-                                else state.checkedThreads - thread.id,
-                            )
-                        },
-                        enabled = actionsEnabled,
-                    )
+                    if (selectedCount > 0) Sized(Element.CHECK) {
+                        Checkbox(
+                            modifier = Modifier.testTag("threadCheck:${thread.id}"),
+                            checked = checked,
+                            onCheckedChange = { toggle() },
+                            enabled = actionsEnabled,
+                        )
+                    }
                     Surface(
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surface,
                         contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                         else MaterialTheme.colorScheme.onSurface,
                         shape = RectangleShape,
-                        onClick = { onSelect(thread) },
-                        enabled = state.ready,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("threadTitle:${thread.id}")
+                            .combinedClickable(
+                                enabled = if (selectedCount > 0) actionsEnabled else state.ready,
+                                role = Role.Button,
+                                onLongClickLabel = "多选会话",
+                                onLongClick = if (actionsEnabled) toggle else null,
+                                onClick = { if (selectedCount > 0) toggle() else onSelect(thread) },
+                            ),
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                            Text(
-                                thread.name ?: thread.preview ?: if (isNew) "新对话 · ${thread.id.takeLast(8)}" else thread.id,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            thread.cwd?.let {
+                            Sized(Element.THREAD) {
                                 Text(
-                                    it,
+                                    thread.name ?: thread.preview ?: if (isNew) "新对话 · ${thread.id.takeLast(8)}" else thread.id,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                 )
+                            }
+                            thread.cwd?.let {
+                                Sized(Element.DIRECTORY) {
+                                    Text(
+                                        it,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                     }
                     androidx.compose.foundation.layout.Box {
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            enabled = actionsEnabled,
-                        ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "会话菜单")
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
+                        AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled) { menuExpanded = true }
+                        if (menuExpanded) ScaledMenu(
+                            expanded = true,
                             onDismissRequest = { menuExpanded = false },
                         ) {
                             DropdownMenuItem(
@@ -466,32 +541,32 @@ private fun ThreadList(
                                 onClick = {
                                     menuExpanded = false
                                     configuring = thread
-                                    draftChoice = state.threadChoices[thread.id]
-                                        ?: ThreadChoice(
-                                            state.model ?: state.models.firstOrNull()?.id.orEmpty(),
-                                            state.effort ?: state.models.firstOrNull()?.defaultEffort,
-                                        ).takeIf { it.model.isNotBlank() }
+                                    draftChoice = state.threadChoices[thread.id]?.availableIn(state.models)
+                                        ?: state.model?.let { ThreadChoice(it, state.effort).availableIn(state.models) }
+                                        ?: state.models.firstOrNull()?.let { ThreadChoice(it.id, it.defaultEffort) }
                                 },
                             )
                         }
                     }
-                    TextButton(
-                        enabled = actionsEnabled,
-                        onClick = { onPreview(thread) { preview = it } },
-                    ) { Text("预览") }
+                    Sized(Element.PREVIEW) {
+                        TextButton(
+                            enabled = actionsEnabled,
+                            onClick = { onPreview(thread) { preview = it } },
+                        ) { Text("预览") }
+                    }
                 }
                 state.threadFailures[thread.id]?.let { reason ->
                     Notice(reason, NoticeTone.ERROR, Modifier.testTag("threadFailure:${thread.id}"))
                 }
             }
             item(key = "section:new", contentType = "section") {
-                Text("新建对话 · ${state.newThreads.size}", style = MaterialTheme.typography.titleSmall)
+                Sized(Element.LIST_HEADER) { Text("新建对话 · ${state.newThreads.size}", style = MaterialTheme.typography.titleSmall) }
             }
             items(state.newThreads, key = { "thread:${it.id}" }, contentType = { "thread" }) {
                 row(it, true)
             }
             item(key = "section:ready", contentType = "section") {
-                Text("已就绪 · ${state.threads.size}", style = MaterialTheme.typography.titleSmall)
+                Sized(Element.LIST_HEADER) { Text("已就绪 · ${state.threads.size}", style = MaterialTheme.typography.titleSmall) }
             }
             items(state.threads, key = { "thread:${it.id}" }, contentType = { "thread" }) {
                 row(it, false)
@@ -512,8 +587,14 @@ private fun ThreadList(
 }
 
 @Composable
+internal fun ScaledMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable () -> Unit) =
+    Sized(Element.DROPDOWN) {
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) { content() }
+    }
+
+@Composable
 private fun ThreadConfigurationFields(
-    state: ConversationState,
+    state: HistoryState,
     choice: ThreadChoice,
     onChange: (ThreadChoice) -> Unit,
 ) {
@@ -561,7 +642,7 @@ private fun ThreadPicker(
         ) {
             Text("$label：${value?.let { options[it] ?: it } ?: "服务端默认"}")
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ScaledMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (id, name) ->
                 DropdownMenuItem(
                     text = { Text(if (id == name) id else "$name · $id") },
@@ -601,43 +682,51 @@ private fun ConnectionBar(
         if (status != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("$status · ${state.endpoint}", modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = onDisconnect, shape = RectangleShape) {
-                    Text(if (state.connection == ConnectionStatus.CONNECTED) "断开连接" else "取消")
+                Sized(Element.CONNECT) {
+                    OutlinedButton(onClick = onDisconnect, shape = RectangleShape) {
+                        Text(if (state.connection == ConnectionStatus.CONNECTED) "断开连接" else "取消")
+                    }
                 }
             }
             return@Column
         }
         val migration = AppServerEndpoint.migration(endpoint)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = endpoint,
-                onValueChange = onEndpointChange,
-                modifier = Modifier.weight(1f).testTag("endpoint"),
-                singleLine = true,
-                shape = RectangleShape,
-                label = { Text("app-server 地址") },
-                placeholder = { Text("ws://127.0.0.1:8787") },
-            )
+            Sized(Element.ENDPOINT) {
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = onEndpointChange,
+                    modifier = Modifier.weight(1f).testTag("endpoint"),
+                    singleLine = true,
+                    shape = RectangleShape,
+                    label = { Text("app-server 地址") },
+                    placeholder = { Text("ws://127.0.0.1:8787") },
+                )
+            }
             Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = onConnect,
-                enabled = migration == null,
-                shape = RectangleShape,
-            ) {
-                Text("连接")
+            Sized(Element.CONNECT) {
+                Button(
+                    onClick = onConnect,
+                    enabled = migration == null,
+                    shape = RectangleShape,
+                ) {
+                    Text("连接")
+                }
             }
         }
-        OutlinedTextField(
-            value = bearerToken,
-            onValueChange = onTokenChange,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            singleLine = true,
-            shape = RectangleShape,
-            label = { Text("WebSocket capability token（可选）") },
-            placeholder = { Text("仅本次连接和重连使用，不保存") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = PasswordVisualTransformation(),
-        )
+        Sized(Element.TOKEN) {
+            OutlinedTextField(
+                value = bearerToken,
+                onValueChange = onTokenChange,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                singleLine = true,
+                shape = RectangleShape,
+                label = { Text("WebSocket capability token（可选）") },
+                placeholder = { Text("仅本次连接和重连使用，不保存") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = PasswordVisualTransformation(),
+            )
+        }
         migration?.let { suggestion ->
             Notice(
                 "检测到旧版地址。请确认后迁移为：$suggestion",
@@ -724,22 +813,23 @@ private fun Composer(
                 .padding(10.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                modifier = Modifier.weight(1f).testTag("composer"),
-                minLines = 1,
-                maxLines = 4,
-                shape = RectangleShape,
-                placeholder = { Text(if (busy) "可插话；留空则中断" else "输入消息") },
-            )
-            Spacer(Modifier.width(8.dp))
-            IconButton(onClick = onSend, enabled = enabled && (busy || draft.isNotBlank())) {
-                Icon(
-                    if (busy && draft.isBlank()) Icons.Default.Stop else Icons.Default.Send,
-                    contentDescription = if (!busy) "发送" else if (draft.isBlank()) "中断" else "插话",
+            Sized(Element.INPUT) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    modifier = Modifier.weight(1f).testTag("composer"),
+                    minLines = 1,
+                    maxLines = 4,
+                    shape = RectangleShape,
+                    placeholder = { Text(if (busy) "可插话；留空则中断" else "输入消息") },
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            AppIcon(
+                Element.SEND, if (busy && draft.isBlank()) Icons.Default.Stop else Icons.Default.Send,
+                if (!busy) "发送" else if (draft.isBlank()) "中断" else "插话",
+                enabled = enabled && (busy || draft.isNotBlank()), onClick = onSend,
+            )
         }
     }
 }

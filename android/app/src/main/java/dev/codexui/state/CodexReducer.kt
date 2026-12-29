@@ -40,6 +40,7 @@ object CodexReducer {
                 awaitingTurn = false,
                 loadingHistory = false,
                 loadingThreads = false,
+                loadingModels = false,
                 creatingThread = false,
                 batchRunning = false,
                 busy = false,

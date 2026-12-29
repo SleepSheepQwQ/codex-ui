@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -22,10 +21,13 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConversationState
 import dev.codexui.plugin.PluginDefinition
+import dev.codexui.ui.ScaledMenu
 import dev.codexui.ui.plugin.PluginEditor
 
 @Composable
 fun Settings(
+    openDisplay: () -> Unit,
+    connectionBar: @Composable () -> Unit,
     state: ConversationState,
     plugins: List<PluginDefinition>,
     pluginLogs: List<String>,
@@ -37,15 +39,19 @@ fun Settings(
     onDeletePlugin: (String) -> Unit,
     onRunPlugin: (PluginDefinition) -> Unit,
     onStopPlugin: (String) -> Unit,
-) {
+) = Sized(Element.SETTINGS) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        OutlinedButton(onClick = openDisplay, modifier = Modifier.fillMaxWidth()) { Text("显示与布局") }
+        Sized(null) { connectionBar() }
         val model = state.models.firstOrNull { it.id == state.model }
-        Picker("模型", state.model, state.models.associate { it.id to it.displayName }, selectModel)
+        Sized(Element.MODEL) {
+            Picker("模型", state.model, state.models.associate { it.id to it.displayName }, selectModel)
+        }
         val efforts = model?.supportedEfforts.orEmpty()
-        Picker("推理强度", state.effort, efforts.associateWith { it }, selectEffort)
+        Sized(Element.EFFORT) { Picker("推理强度", state.effort, efforts.associateWith { it }, selectEffort) }
         Text("当前会话", style = MaterialTheme.typography.titleMedium)
         Text(state.threadId ?: "未创建")
         state.cwd?.let { Text("工作目录：$it") }
@@ -81,7 +87,7 @@ private fun Picker(label: String, value: String?, options: Map<String, String>, 
             shape = RectangleShape,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("$label：${value ?: "服务端默认"}") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ScaledMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (id, name) ->
                 DropdownMenuItem(
                     text = { Text(if (name == id) id else "$name · $id") },

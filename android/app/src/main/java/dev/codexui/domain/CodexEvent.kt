@@ -150,6 +150,7 @@ data class ConversationState(
     val creatingThread: Boolean = false,
     val usage: TokenUsage? = null,
     val models: List<ModelOption> = emptyList(),
+    val loadingModels: Boolean = false,
     val newThreads: List<ThreadSummary> = emptyList(),
     val threads: List<ThreadSummary> = emptyList(),
     val retainedThreadIds: Set<String> = emptySet(),
@@ -165,7 +166,11 @@ data class ConversationState(
 ) {
     val allThreads: List<ThreadSummary> get() = newThreads + threads
     val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !creatingThread && !batchRunning
-    val canSend: Boolean get() = ready && !deliveryUncertain && !resumeFailed && (!busy || turnId != null)
+    // thread/resume precedes model/list during reconnect. Do not silently
+    // start the first turn with the server's model instead of the saved one.
+    val pendingChoice: Boolean get() = threadId != null && threadId in threadChoices && models.isEmpty()
+    val canSend: Boolean get() = ready && !deliveryUncertain && !resumeFailed &&
+        (if (busy) turnId != null else !pendingChoice)
     val knownTurnCount: Int? get() = turnCount.takeIf { threadId != null && historyCursor == null && !loadingHistory }
 }
 

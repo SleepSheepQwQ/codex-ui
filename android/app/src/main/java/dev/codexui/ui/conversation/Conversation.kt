@@ -1,14 +1,21 @@
 package dev.codexui.ui.conversation
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -16,11 +23,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
@@ -28,10 +40,13 @@ import dev.codexui.domain.StreamItem
 import dev.codexui.domain.string
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
+import dev.codexui.ui.settings.Element
+import dev.codexui.ui.settings.Sized
 
 @Composable
 fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(state.threadId) {
-    val rows = remember(state.items) { state.items.values.toList().asReversed() }
+    val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
@@ -53,7 +68,22 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
                 })
             }
         }
-        items(rows, key = { it.key }, contentType = { it.type }) { Message(it) }
+        items(rows, key = { it.key }, contentType = { it.message?.type ?: "activity" }) { row ->
+            Column {
+                row.message?.let { Message(it) }
+                if (row.activity.isNotEmpty()) {
+                    // The first activity keeps its key when a streaming reply appears.
+                    val id = row.activity.first().key
+                    val open = expanded[id] == true
+                    ActivityStrip(row, open) {
+                        if (open) expanded.remove(id) else expanded[id] = true
+                    }
+                    if (open) row.activity.forEach { item ->
+                        key(item.key) { ActivityDetail(item) }
+                    }
+                }
+            }
+        }
         if (state.historyCursor != null && onOlder != null) {
             item {
                 TextButton(
@@ -68,34 +98,68 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
 
 @Composable
 private fun Message(item: StreamItem) {
-    val label = when (item.type) {
-        "userMessage" -> "你"
-        "agentMessage" -> "Codex"
-        "reasoning" -> "推理"
-        "commandExecution" -> "命令"
-        "fileChange" -> "文件变更"
-        "webSearch" -> "网页搜索"
-        "mcpToolCall", "dynamicToolCall" -> "工具调用"
-        "plan" -> "计划"
-        else -> item.type
-    }
     val colors = MaterialTheme.colorScheme
-    val container = when (item.type) {
-        "userMessage" -> colors.secondaryContainer
-        "agentMessage" -> colors.primaryContainer
-        "reasoning", "plan" -> colors.surfaceContainerHigh
-        else -> when (item.status) {
-            "failed" -> colors.errorContainer
-            "declined", "interrupted" -> colors.tertiaryContainer
-            else -> colors.surfaceVariant
+    val (label, element, container) = when (item.type) {
+        "userMessage" -> Triple("你", Element.USER, colors.secondaryContainer)
+        "agentMessage" -> Triple("Codex", Element.REPLY, colors.primaryContainer)
+        else -> return ActivityDetail(item)
+    }
+    Sized(element) {
+        Surface(Modifier.fillMaxWidth(), color = container) {
+            Column(Modifier.padding(10.dp)) {
+                Sized(Element.SPEAKER) {
+                    val status = item.status ?: if (item.completed) null else "…"
+                    Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+                }
+                SelectionContainer { Text(item.text) }
+            }
         }
     }
-    Surface(modifier = Modifier.fillMaxWidth(), color = container) {
-        Column(Modifier.padding(10.dp)) {
-            val status = item.status ?: if (item.completed) null else "…"
-            Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
-            SelectionContainer { Text(item.text) }
-            if (item.output.isNotEmpty()) {
+}
+
+@Composable
+internal fun ActivityStrip(row: ConversationRow, open: Boolean, onToggle: () -> Unit) = Sized(Element.ACTIVITY) {
+    val colors = MaterialTheme.colorScheme
+    val (status, color) = when {
+        row.activity.any { it.status == "failed" } -> "失败" to colors.errorContainer
+        row.activity.any { it.status == "declined" } -> "已拒绝" to colors.tertiaryContainer
+        row.activity.any { it.status == "interrupted" } -> "已中断" to colors.tertiaryContainer
+        row.activity.any { !it.completed } -> "进行中" to colors.surfaceVariant
+        else -> null to colors.surfaceVariant
+    }
+    Surface(color = color, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.testTag("activityStrip")
+                .clickable(role = Role.Button, onClickLabel = if (open) "收起过程" else "展开过程", onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(row.summary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium)
+            if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
+            Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ActivityDetail(item: StreamItem) = Sized(item.activityElement ?: Element.TOOLS) {
+    val colors = MaterialTheme.colorScheme
+    val container = when (item.status) {
+        "failed" -> colors.errorContainer
+        "declined", "interrupted" -> colors.tertiaryContainer
+        else -> colors.surfaceVariant
+    }
+    Surface(Modifier.fillMaxWidth(), color = container) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+            val label = if (item.activityElement != null) item.activityLabel else item.type
+            Text(listOfNotNull(label, item.status).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+            if (item.text.isNotEmpty()) SelectionContainer {
+                Text(item.text, style = MaterialTheme.typography.bodySmall,
+                    fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)
+            }
+            if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
                 var expanded by remember(item.key) { mutableStateOf(false) }
                 TextButton(onClick = { expanded = !expanded }) {
                     Text(if (expanded) "收起输出" else "查看输出")

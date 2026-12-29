@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -37,6 +38,9 @@ import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
 import dev.codexui.ui.conversation.Conversation
+import dev.codexui.ui.settings.DisplayLayout
+import dev.codexui.ui.settings.DisplayScale
+import dev.codexui.ui.settings.Element
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -104,6 +108,37 @@ class ThemeUiTest {
     }
 
     @Test
+    fun globalAndLocalScalingChangeOnlyTheExpectedMessages() {
+        val scale = mutableStateOf(DisplayScale())
+        val items = listOf(
+            StreamItem("u", "userMessage", "User"),
+            StreamItem("a", "agentMessage", "Assistant"),
+            StreamItem("c", "commandExecution", "command"),
+        )
+        val state = ConversationState(items = items.associateBy { it.key })
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme { DisplayLayout(scale.value) { Conversation(state) } }
+            }
+        }
+        fun height(text: String) = ui.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.height
+        val user = height("User")
+        val reply = height("Assistant")
+        ui.runOnIdle { scale.value = DisplayScale().withControls(80) }
+        assertTrue(height("User") < user)
+        assertTrue(height("Assistant") < reply)
+        ui.runOnIdle { scale.value = DisplayScale().withLocal(Element.REPLY, 130) }
+        assertEquals(user, height("User"), 1f)
+        assertTrue(height("Assistant") > reply)
+        ui.runOnIdle { scale.value = DisplayScale().withControls(130) }
+        assertTrue(height("User") > user)
+        ui.runOnIdle { scale.value = DisplayScale().withLink(false).withControls(80) }
+        assertTrue(height("User") >= user - 1f)
+        ui.runOnIdle { scale.value = DisplayScale(adaptive = true) }
+        ui.onNodeWithTag("activityStrip").assertIsDisplayed()
+    }
+
+    @Test
     fun conversationFollowsSystemTheme() {
         val dark = mutableStateOf(false)
         val reply = "Long reply with multiple lines. ".repeat(5)
@@ -152,9 +187,13 @@ class ThemeUiTest {
             val layouts = mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(reply).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertTrue(layouts.single().let { it.lineCount > 1 && !it.hasVisualOverflow })
+            val strip = ui.onNodeWithTag("activityStrip")
+            ui.onNodeWithText("Tool command").assertDoesNotExist()
+            strip.performClick()
             ui.onNodeWithText("查看输出").performClick()
             checkText("Tool output", colors.surfaceVariant)
             ui.onNodeWithText("收起输出").performClick()
+            strip.performClick()
         }
     }
 

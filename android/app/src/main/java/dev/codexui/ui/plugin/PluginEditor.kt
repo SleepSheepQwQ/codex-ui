@@ -2,10 +2,10 @@ package dev.codexui.ui.plugin
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -23,7 +23,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginDefaults
+import dev.codexui.ui.ScaledMenu
+import dev.codexui.ui.settings.Element
+import dev.codexui.ui.settings.Sized
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PluginEditor(
     plugins: List<PluginDefinition>,
@@ -34,7 +38,7 @@ fun PluginEditor(
     onDelete: (String) -> Unit,
     onRun: (PluginDefinition) -> Unit,
     onStop: (String) -> Unit,
-) {
+) = Sized(Element.PLUGINS) {
     var selectedId by remember(plugins) { mutableStateOf(plugins.firstOrNull()?.id) }
     val selected = plugins.firstOrNull { it.id == selectedId }
     var name by remember(selected?.id) { mutableStateOf(selected?.name.orEmpty()) }
@@ -46,7 +50,7 @@ fun PluginEditor(
         "脚本在原生沙箱中运行，只能访问 ctx.* 和白名单 api.*；默认关闭的脚本不会监听事件。",
         style = MaterialTheme.typography.bodySmall,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = onAdd, shape = RectangleShape) { Text("新建") }
         OutlinedButton(onClick = onReset, shape = RectangleShape) { Text("恢复内置") }
     }
@@ -56,7 +60,7 @@ fun PluginEditor(
     ) {
         plugins.forEach { plugin ->
             val active = plugin.id == selectedId
-            Row(modifier = Modifier.fillMaxWidth()) {
+            FlowRow(modifier = Modifier.fillMaxWidth()) {
                 Checkbox(
                     checked = plugin.enabled,
                     onCheckedChange = {
@@ -95,17 +99,19 @@ fun PluginEditor(
             label = { Text("插件名称") },
         )
         TriggerPicker(trigger) { trigger = it }
-        OutlinedTextField(
-            value = code,
-            onValueChange = { code = it },
-            modifier = Modifier.fillMaxWidth().testTag("pluginCode"),
-            minLines = 8,
-            maxLines = 16,
-            shape = RectangleShape,
-            label = { Text("脚本代码") },
-            supportingText = { Text("支持 var/let、if、while、for、function、箭头函数和 await。") },
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Sized(Element.SCRIPT) {
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                modifier = Modifier.fillMaxWidth().testTag("pluginCode"),
+                minLines = 8,
+                maxLines = 16,
+                shape = RectangleShape,
+                label = { Text("脚本代码") },
+                supportingText = { Text("支持 var/let、if、while、for、function、箭头函数和 await。") },
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
                 onClick = {
                     onSave(selected.copy(name = name.ifBlank { "未命名插件" }, trigger = trigger, code = code))
@@ -126,9 +132,11 @@ fun PluginEditor(
             ) { Text("保存并运行") }
         }
     }
-    Text("运行日志", style = MaterialTheme.typography.titleSmall)
-    if (logs.isEmpty()) Text("暂无日志", style = MaterialTheme.typography.bodySmall)
-    else logs.takeLast(12).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+    Sized(Element.LOG) {
+        Text("运行日志", style = MaterialTheme.typography.titleSmall)
+        if (logs.isEmpty()) Text("暂无日志", style = MaterialTheme.typography.bodySmall)
+        else logs.takeLast(12).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
 }
 
 @Composable
@@ -140,7 +148,7 @@ private fun TriggerPicker(value: String, onChange: (String) -> Unit) {
             shape = RectangleShape,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("触发：$value") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ScaledMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             PluginDefaults.triggers.forEach { trigger ->
                 DropdownMenuItem(
                     text = { Text(trigger) },

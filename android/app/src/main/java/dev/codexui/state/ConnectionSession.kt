@@ -234,7 +234,8 @@ internal class ConnectionSession(
 
     suspend fun start(options: ConversationState = state.value): String {
         val current = state.value
-        check(current.connection == ConnectionStatus.CONNECTED && !current.creatingThread && !current.batchRunning) {
+        check(current.connection == ConnectionStatus.CONNECTED && !current.creatingThread &&
+            !current.batchRunning && !current.pendingChoice) {
             "暂时无法新建会话，请稍后重试"
         }
         val removed = mutableSetOf<String>()
@@ -392,6 +393,7 @@ internal class ConnectionSession(
     suspend fun send(text: String, onSent: () -> Unit) {
         val current = state.value
         check(!sending && !current.deliveryUncertain && !current.resumeFailed &&
+            (current.busy || !current.pendingChoice) &&
             current.connection == ConnectionStatus.CONNECTED) { "请先核对目标会话" }
         val id = checkNotNull(current.threadId)
         state.update { it.copy(awaitingTurn = !it.busy) }

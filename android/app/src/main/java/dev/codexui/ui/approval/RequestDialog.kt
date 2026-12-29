@@ -41,6 +41,8 @@ import dev.codexui.domain.questions
 import dev.codexui.domain.text
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
+import dev.codexui.ui.settings.Element
+import dev.codexui.ui.settings.Sized
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -72,7 +74,7 @@ private fun RequestDetails(
     onNext: () -> Unit,
     onDecision: (Boolean) -> Unit,
     onAnswer: (Map<String, String>) -> Unit,
-) = key(request) {
+) = Sized(Element.APPROVAL) { key(request) {
     val questions = remember { request.questions() }
     val approval = request.method in approvalMethods
     var open by remember { mutableStateOf(initiallyOpen) }
@@ -129,7 +131,7 @@ private fun RequestDetails(
             },
         )
     }
-}
+} }
 
 @Composable
 private fun ApprovalDetails(request: ServerRequest) {
@@ -175,7 +177,7 @@ private fun AnswerField(question: Question, value: String, onChange: (String) ->
             Text(listOfNotNull(if (value == label) "✓ $label" else label, description).joinToString("\n"))
         }
     }
-    if (question.allowText) {
+    if (question.allowText) Sized(Element.ANSWER) {
         OutlinedTextField(
             value = value,
             onValueChange = onChange,

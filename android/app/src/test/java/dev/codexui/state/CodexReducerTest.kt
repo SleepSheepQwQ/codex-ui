@@ -232,6 +232,26 @@ class CodexReducerTest {
     }
 
     @Test
+    fun restoredChoiceWaitsForModelsWithoutBlockingSteeringOrHistory() {
+        val initial = ConversationState(
+            connection = ConnectionStatus.CONNECTED,
+            threadChoices = mapOf("t" to ThreadChoice("saved", "high")),
+        )
+        val restored = CodexReducer.reduce(initial, CodexAction.ThreadSelected("t", model = "server"))
+        assertTrue(restored.ready)
+        assertFalse(restored.canSend)
+        assertTrue(restored.copy(busy = true, turnId = "active").canSend)
+        assertTrue(restored.copy(threadId = "other").canSend)
+        assertFalse(CodexReducer.reduce(restored, CodexAction.ModelsLoaded(emptyList())).canSend)
+        val loaded = CodexReducer.reduce(restored, CodexAction.ModelsLoaded(listOf(
+            ModelOption("saved", supportedEfforts = listOf("high")),
+        )))
+        assertTrue(loaded.canSend)
+        assertEquals("saved", loaded.model)
+        assertEquals("high", loaded.effort)
+    }
+
+    @Test
     fun persistedThreadChoiceWinsWhenAThreadIsRestored() {
         val state = ConversationState(
             models = listOf(

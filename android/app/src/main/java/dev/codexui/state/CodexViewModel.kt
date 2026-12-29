@@ -319,12 +319,20 @@ class CodexViewModel(
         pluginEventHub.begin(pluginConnection)
         preferences.edit().putString(ENDPOINT_KEY, state.value.endpoint).apply()
         refreshThreads()
+        refreshModels()
+    }
+
+    fun refreshModels() {
+        if (state.value.connection != ConnectionStatus.CONNECTED || state.value.loadingModels) return
+        _state.update { it.copy(loadingModels = true) }
         session.launch {
             try {
                 reduce(CodexAction.ModelsLoaded(chat.models()))
             } catch (e: Exception) {
                 ensureActive()
                 reduce(CodexAction.Error("读取模型失败：${e.message}"))
+            } finally {
+                if (isActive) _state.update { it.copy(loadingModels = false) }
             }
         }
     }
@@ -537,6 +545,7 @@ class CodexViewModel(
         val requestedThread = options["threadId"]?.toString()
         val threadId = requestedThread ?: current.threadId ?: pluginNewThread(emptyMap())
         val steer = requestedThread == null && current.turnId != null && current.busy
+        check(steer || !current.pendingChoice || options["model"] != null) { "请先核对会话模型" }
         val params = buildJsonObject {
             put("threadId", threadId)
             put("input", buildJsonArray {

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +20,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.codexui.domain.ConversationState
@@ -32,6 +38,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -107,11 +114,11 @@ class DirectUiTest {
         }
         icon("历史会话").performClick()
         text("Device history").assertIsDisplayed()
-        ui.onNodeWithTag("threadCheck:B").assertIsDisplayed()
-        ui.onNodeWithTag("threadCheck:A").assertIsDisplayed()
+        ui.onNodeWithTag("threadTitle:B").assertIsDisplayed()
+        ui.onNodeWithTag("threadTitle:A").assertIsDisplayed()
         text("新建对话 · 2").assertIsDisplayed()
         text("已就绪 · 1").assertIsDisplayed()
-        ui.onNodeWithTag("threadCheck:A").performClick()
+        ui.onNodeWithTag("threadCheck:A").assertDoesNotExist()
         text("Local A").performClick()
         server.reject("thread/resume")
         awaitState { it.ready && it.connectionMessage != null }
@@ -130,6 +137,7 @@ class DirectUiTest {
         awaitState { it.ready && it.models.isNotEmpty() && !it.loadingThreads }
         icon("历史会话").performClick()
         text("新建对话 · 2").assertIsDisplayed()
+        ui.onNodeWithTag("threadTitle:A").performTouchInput { longClick() }
         ui.onNodeWithTag("threadCheck:A").assertIsOn()
         icon("会话操作").performClick()
         text("刷新").performClick()
@@ -151,6 +159,105 @@ class DirectUiTest {
         text("新建对话 · 1").assertIsDisplayed()
         text("Local B").assertIsDisplayed()
         text("已就绪 · 61").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
+    fun longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds() {
+        icon("历史会话").performClick()
+        icon("会话操作").performClick()
+        text("刷新").performClick()
+        val rows = (1..200).joinToString(",") { """{"id":"row-$it","cwd":"/example"}""" }
+        server.reply("thread/list", """{"data":[$rows]}""")
+        awaitState { !it.loadingThreads && it.threads.size == 200 }
+        val list = ui.onNodeWithTag("threadList")
+        val title = ui.onNodeWithTag("threadTitle:row-1")
+        val check = ui.onNodeWithTag("threadCheck:row-1")
+        val before = title.fetchSemanticsNode().boundsInRoot
+        check.assertDoesNotExist()
+        title.performTouchInput { longClick() }
+        check.assertIsOn()
+        val after = title.fetchSemanticsNode().boundsInRoot
+        assertTrue(after.left > before.left)
+        assertEquals(before.right, after.right, 1f)
+        ui.onNodeWithTag("threadTitle:row-2").performClick()
+        val started = SystemClock.elapsedRealtime()
+        list.performTouchInput { swipeUp() }
+        list.performTouchInput { swipeDown() }
+        for (index in listOf(100, 201, 80, 0)) list.performScrollToIndex(index)
+        Log.i("CodexUiHistory", "rows=200 scrollSequenceMs=${SystemClock.elapsedRealtime() - started}")
+        check.assertIsOn()
+        assertEquals(setOf("row-1", "row-2"), model.state.value.checkedThreads)
+        icon("退出多选").performClick()
+        check.assertDoesNotExist()
+        assertEquals(before.left, title.fetchSemanticsNode().boundsInRoot.left, 1f)
+        title.performTouchInput { longClick() }
+        check.performClick()
+        check.assertDoesNotExist()
+        assertNull(model.state.value.threadId)
+        server.assertIdle()
+    }
+
+    @Test
+    fun streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput() {
+        startTurn()
+        server.send("""{"method":"item/reasoning/summaryTextDelta","params":{
+            "threadId":"t","turnId":"r","itemId":"a","delta":"Short summary"}}""")
+        awaitState { it.items.size == 1 }
+        val strip = ui.onNodeWithTag("activityStrip")
+        strip.assertIsDisplayed()
+        text("Short summary").assertDoesNotExist()
+        server.send("""{"method":"item/completed","params":{"threadId":"t","turnId":"r",
+            "item":{"id":"cmd","type":"commandExecution","command":"echo demo",
+            "aggregatedOutput":"result line","status":"failed"}}}""")
+        server.sendFixture("fileStarted")
+        server.sendFixture("completed")
+        awaitState { it.lastTurnStatus == "completed" && it.items.size == 4 }
+        text("推理 · 命令 · 文件变更").assertIsDisplayed()
+        text("失败").assertIsDisplayed()
+        text("echo demo").assertDoesNotExist()
+        val reply = text("hello!").fetchSemanticsNode().boundsInRoot
+        assertTrue(strip.fetchSemanticsNode().boundsInRoot.top >= reply.bottom)
+        strip.performClick()
+        text("Short summary").assertIsDisplayed()
+        text("echo demo").assertIsDisplayed()
+        text("/example/a.txt").assertIsDisplayed()
+        text("查看输出").performClick()
+        text("result line").assertIsDisplayed()
+        strip.performClick()
+        text("result line").assertDoesNotExist()
+        text("hello!").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
+    fun displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting() {
+        val store = ui.activity.getSharedPreferences("display_scale", android.content.Context.MODE_PRIVATE)
+        fun open() {
+            icon("设置").performClick()
+            text("显示与布局").performClick()
+        }
+        fun setScale(tag: String, value: Float) {
+            ui.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+        }
+        open()
+        setScale("globalScale", 90f)
+        setScale("localScale", 120f)
+        text("局部比例 · 120%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("saveScale").performClick()
+        assertEquals(90, store.getInt("controls", -1))
+        assertEquals(120, store.getInt("REPLY", -1))
+        text("显示与布局").performClick()
+        text("全部还原").performClick()
+        text("取消").performClick()
+        text("显示与布局").performClick()
+        text("全局比例 · 90%").performScrollTo().assertIsDisplayed()
+        text("全部还原").performClick()
+        ui.onNodeWithTag("saveScale").performClick()
+        assertEquals(100, store.getInt("controls", -1))
+        assertTrue(!store.contains("REPLY"))
+        icon("返回对话").performClick()
+        ui.onNodeWithTag("composer").assertTextContains("hello")
         server.assertIdle()
     }
 
