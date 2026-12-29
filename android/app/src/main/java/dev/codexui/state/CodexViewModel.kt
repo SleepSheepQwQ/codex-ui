@@ -15,6 +15,7 @@ import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
+import dev.codexui.domain.threadSelection
 import dev.codexui.domain.toPluginContext
 import dev.codexui.plugin.PluginCallPolicy
 import dev.codexui.plugin.PluginDefinition
