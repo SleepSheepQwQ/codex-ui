@@ -3,9 +3,9 @@
 set -euo pipefail
 cd android
 adb logcat -c
-metrics() { adb logcat -d -v raw CodexUiD8:I "*:S" | tee stream-metrics.txt; }
+metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
-gradle -PcodexPreview=true connectedDebugAndroidTest --no-daemon
+gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt

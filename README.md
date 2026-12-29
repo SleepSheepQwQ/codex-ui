@@ -112,10 +112,15 @@ should share the bridge rather than spawn their own.
 ## Android APK
 
 **Side-by-side install:** Extract `codex-ui-preview` from CI, run `sha256sum -c SHA256SUMS`
-and install only `codex-ui-preview.apk` (Codex UI Preview, `dev.codexui.preview`).
-Its data is separate. `codex-ui-preview-test.apk` is only for instrumentation with the
+and install only `codex-ui-preview.apk` (Codex UI Layout, `dev.codexui.preview.layout`).
+It stores data separately from both the regular app and the earlier Codex UI Preview
+(`dev.codexui.preview`). `codex-ui-preview-test.apk` is only for instrumentation with the
 matching build. CI debug signatures can differ across runs. Don't uninstall an app
 with data you need if an update is rejected.
+
+Adjust global or per-element sizing under Settings → Display & layout. Tap the strip
+under a reply to see reasoning and tool details. Long-press a history title to select
+multiple conversations; Back leaves selection mode.
 
 **Check your build first.** The APK built from `109d9c5` still needs the web
 bridge: run `npm start` as above and use `http://127.0.0.1:8787`. Changing

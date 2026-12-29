@@ -1,7 +1,11 @@
 package dev.codexui
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -173,19 +177,38 @@ class DirectUiTest {
         val list = ui.onNodeWithTag("threadList")
         val title = ui.onNodeWithTag("threadTitle:row-1")
         val check = ui.onNodeWithTag("threadCheck:row-1")
-        val before = title.fetchSemanticsNode().boundsInRoot
         check.assertDoesNotExist()
+        // Observe ordinary browsing separately from the selection checks. Do
+        // not make a timing threshold on a shared CI emulator a release gate.
+        val window = ui.activity.window
+        val frames = mutableListOf<Long>()
+        var droppedReports = 0
+        val listener = Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
+            droppedReports += dropped
+            val duration = frame.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (duration > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) frames.add(duration)
+        }
+        ui.runOnIdle { window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper())) }
+        try {
+            list.performTouchInput { swipeUp() }
+            list.performTouchInput { swipeDown() }
+        } finally {
+            ui.runOnIdle {
+                window.removeOnFrameMetricsAvailableListener(listener)
+                val sorted = frames.sorted()
+                val p95 = sorted.getOrNull((sorted.size * 95 - 1) / 100)?.div(1000) ?: -1
+                Log.i("CodexUiHistory", "rows=200 frames=${frames.size} p95Us=$p95 droppedReports=$droppedReports")
+            }
+        }
+        list.performScrollToIndex(0)
+        val before = title.fetchSemanticsNode().boundsInRoot
         title.performTouchInput { longClick() }
         check.assertIsOn()
         val after = title.fetchSemanticsNode().boundsInRoot
         assertTrue(after.left > before.left)
         assertEquals(before.right, after.right, 1f)
         ui.onNodeWithTag("threadTitle:row-2").performClick()
-        val started = SystemClock.elapsedRealtime()
-        list.performTouchInput { swipeUp() }
-        list.performTouchInput { swipeDown() }
         for (index in listOf(100, 201, 80, 0)) list.performScrollToIndex(index)
-        Log.i("CodexUiHistory", "rows=200 scrollSequenceMs=${SystemClock.elapsedRealtime() - started}")
         check.assertIsOn()
         assertEquals(setOf("row-1", "row-2"), model.state.value.checkedThreads)
         icon("退出多选").performClick()

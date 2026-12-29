@@ -59,9 +59,10 @@ class ThemeUiTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         // Never override the regular app's mode or the device-wide preference.
-        assumeTrue(context.packageName == "dev.codexui.preview")
-        assertEquals("dev.codexui.preview.test", instrumentation.context.packageName)
-        assertEquals("Codex UI Preview", context.applicationInfo.loadLabel(context.packageManager).toString())
+        assumeTrue(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout"))
+        assertEquals("${context.packageName}.test", instrumentation.context.packageName)
+        val label = if (context.packageName.endsWith(".layout")) "Codex UI Layout" else "Codex UI Preview"
+        assertEquals(label, context.applicationInfo.loadLabel(context.packageManager).toString())
         val modes = checkNotNull(context.getSystemService(UiModeManager::class.java))
         try {
             for (dark in listOf(false, true)) {

@@ -105,9 +105,12 @@ npm start            # http://127.0.0.1:8787
 ## Android APK
 
 **与原版并行安装：** 解压 CI 的 `codex-ui-preview`，先运行 `sha256sum -c SHA256SUMS`，
-只安装 `codex-ui-preview.apk`（Codex UI Preview，`dev.codexui.preview`）。数据与原版独立。
+只安装 `codex-ui-preview.apk`（本分支为 Codex UI Layout，`dev.codexui.preview.layout`）。
+原版和之前的 Codex UI Preview（`dev.codexui.preview`）均可保留，三者数据独立。
 `codex-ui-preview-test.apk` 仅供仪器测试，必须与应用来自同一次构建。
 不同 CI 构建可能使用不同调试签名；不能直接覆盖时不要卸载有数据的应用。
+
+**布局试用：** 在「设置 → 显示与布局」调整全局比例或单个元素，点保存应用。回复下的窄条可展开推理、命令和文件变更。历史中长按标题开启多选，点返回退出多选。
 
 **先核对版本。** `109d9c5` 的桥接版 APK 仍须按上面的网页端步骤启动 `npm start`，
 使用 `http://127.0.0.1:8787`。仅更换地址不能让旧 APK 直连。

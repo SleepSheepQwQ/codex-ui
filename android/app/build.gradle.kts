@@ -6,7 +6,7 @@ plugins {
 
 // The emulator and physical device must use the same app/test APK pair.
 // A separate application ID keeps existing installs and their preferences intact.
-val previewDebug = providers.gradleProperty("codexPreview").orNull == "true"
+val previewDebug = providers.gradleProperty("codexPreview").orNull
 
 android {
     namespace = "dev.codexui"
@@ -27,10 +27,11 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (previewDebug) {
-                applicationIdSuffix = ".preview"
+            if (previewDebug == "true" || previewDebug == "layout") {
+                val layout = previewDebug == "layout"
+                applicationIdSuffix = if (layout) ".preview.layout" else ".preview"
                 versionNameSuffix = "-preview"
-                manifestPlaceholders["appLabel"] = "Codex UI Preview"
+                manifestPlaceholders["appLabel"] = if (layout) "Codex UI Layout" else "Codex UI Preview"
             }
         }
         release {
