@@ -1,6 +1,6 @@
 # Codex UI 原生 Android：实现基线与验收归档
 
-> [返回当前开发计划](NATIVE_REWRITE_COORDINATION.md)。这里保留产品契约、已验收任务、各次构建和变更日志。记录中的“待 CI”“下一步”描述当时状态；D8–D10 的自动化记录不代表真机通过。旧桥接版 `109d9c5` 不能只换地址就直连。
+> [返回当前开发计划](NATIVE_REWRITE_COORDINATION.md)。这里保留产品契约、已验收任务、各次构建和变更日志。记录中的“待 CI”“下一步”描述当时状态；自动化记录不代表真机通过。旧桥接版 `109d9c5` 不能只换地址就直连。
 
 ## 目标与启动方式
 
@@ -166,6 +166,78 @@ error
 - 用规范化后端地址和 `threadId` 标识同一对话。首次在 `thread/list` 任一页出现时，合并标题、预览和目录并移到已就绪区，沿用后端排序和分页。保留当前选中、草稿、模型和勾选状态；迟到的创建通知不得把它移回新建区。刷新为空、失败、列表延迟或重连时，不因某一页缺少该 ID 就丢弃新建项或重复创建。
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
+
+### D13–D15 Layout 复验（2026-12-29 UTC）
+
+分支 `ci/native-direct-compact-activity-20261229`，`400e1c990c77a284d21576ef70d00d8216f2e340` [CI #52495287395](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52495287395)。修正 `eb6138d` 仪器测试的正文预期和滑动起止点后，四项均通过。
+
+- `app-server-contract`：隔离 CLI `0.178.0`，12 份 schema、5 条脱敏帧、空 `thread/list`；构造样例与仓库一致。`test-and-package`：网页回归与打包通过。
+- `android-native-apk`：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 82/82，含 WebSocket 40/40。
+- `android-compose-device`：`gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon`，Android 14 模拟器 [17/17](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52495287395/artifacts/18133399494)，68.68 秒，无跳过。200 行、600 个增量，1,642 ms，缺失、重复、无效均为 0。200 行列表滚动采到 29 帧，P95 168,386 μs，丢失报告 0；不能据此判定真机流畅度。
+- CI 校验了 [Layout 应用和仪器包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52495287395/artifacts/18134835453) 的包名、入口和仪器目标，两个签名证书 SHA-256 均为 `14980e3ef338ed4c778cea2ce716351d6a7684fa4bb730745c3fa8e4b77a0513`。下载后 `sha256sum -c` 与 CRC 检查通过，协议样例仅在仪器包中。
+
+| `400e1c9` 产物 | SHA-256 |
+|---|---|
+| `codex-ui-android.apk` | `0cc029ccaeccd1ce2aeb663531d44e941d0ffafa0f76668026e6e8b5fd154933` |
+| `codex-ui-preview.apk` | `e17f7c15abe7e52538834f4e1a88d1167010e488a0a6a6aa9a509d164251906d` |
+| `codex-ui-preview-test.apk` | `1a6f9e7163cb84441ca9ba802b78ebda40ccd10802ab8236d65d493f94089700` |
+| `codex-ui.zip` | `9f81a3730d648bd7ee95d4dc7092a88afe43a8bd990b90eab25503dab7ab13ff` |
+
+### D13、D15 窄屏多选（2026-12-29 UTC）
+
+同分支 `cd0f9461bd9f73137d2a713cb336e98ac16fc7de` [CI #52497931823](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52497931823)。`git push` 超时后通过 GitHub Git 数据接口核对文件树及完整提交号，快进工作分支，执行 `gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229`。
+
+- 列表按可用宽度、字号和触控空间统一决定两区布局。宽度不足时将右侧「预览」切换为带同名无障碍标签的图标；切换多选不改变布局模式，也不在普通浏览时为勾选框留空。
+- 新增必测项 `narrowHistoryKeepsTitleAndPreviewUsableDuringSelection`，用合成会话模拟 280 dp 窗口、160% 系统字号、130% 全局和局部倍率，检查长按、目标大小、边界、只读预览及取消后的宽度恢复。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过，核对源码和必测清单均为 18 项。XML 检查器拒绝旧版 17 项报告，以及逐项模拟缺失、跳过、失败、异常的 72 种报告。
+- `app-server-contract` 通过：隔离 CLI `0.178.0`、12 份 schema、5 条脱敏帧和空 `thread/list`，构造样例与提交一致。`test-and-package` 通过：`codex-ui.zip` 的 24 个文件逐一与提交相符，SHA-256 `8ced029d424e6737c7e6b31242ca99ff3b133cdf588169503b013d5b4527863e`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 82/82（含 WebSocket 40/40）。[普通包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52497931823/artifacts/18134149826) `codex-ui-android.apk` SHA-256 `ba26796110271806fbc55c9aa220badbafc238e1d040dc4b50f1b4bb95109aa5`。网页 ZIP 和普通包均已下载验证 SHA-256 与 CRC。
+- `android-compose-device` 失败：`gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon` [17/18](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52497931823/artifacts/18135522032)。新用例测到勾选框节点 132 × 111 px，未达到要求的 132 × 132 px。200 行、600 个增量，3,112 ms，缺失、重复、无效均为 0；滚动 29 帧，P95 150,340 μs，丢失报告 0。此提交没有生成试用包。
+
+### D13、D15 勾选热区复验（2026-12-29 UTC）
+
+同分支 `405ea08fab028cb6a6070c0d6974e8426cd44dd5` [CI #52499189083](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52499189083)。改为由整个单元格提供唯一的勾选操作，保留图形的局部缩放；测试保留 48 dp 边界断言，并点击距单元格上缘 2 px 的留白。核对文件树与提交号后通过 GitHub Git 数据接口快进，重跑 `gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229`。
+
+- `app-server-contract` 通过：隔离 CLI `0.178.0`，12 份 schema、5 条脱敏实测帧、空 `thread/list`；构造样例与仓库一致。
+- `test-and-package` 通过：引擎 30/30、设置页 smoke、模拟桥接 1/1。`codex-ui.zip` 的 24 个文件与提交一致，SHA-256 `0f2e26f15afe0186ea952d902e0685c05edf3ed09822200b09fdcc5abeb1c2a3`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 82/82，含传输 40/40。[普通包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52499189083/artifacts/18135796109) `codex-ui-android.apk` SHA-256 `b65e79952290149871acde6a77314f844fbb761e6125217e944c2c37390dc58e`。网页 ZIP 和普通 APK 的 `sha256sum -c` 与 CRC 均通过。
+- `android-compose-device` 失败：`gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon` [17/18](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52499189083/artifacts/18135608223)。窄屏触控用例通过；`newThreadsRemainVisibleBeforeIndexing` 在 `DirectUiTest.kt:153` 按文字查找「加载更多会话」时，Compose 遍历语义树触发 `SnapshotStateObserver` 跨线程访问异常。流式 200 行、600 个增量，2,600 ms，缺失、重复、无效均为 0；滚动 29 帧，P95 150,145 μs，丢失报告 0。未生成试用包。
+
+### D11、D13、D15 分页与窄屏联合复验（2026-12-29 UTC）
+
+分支 `ci/native-direct-compact-activity-20261229`，`c4686be0750154d767256df4e4de1d6682e69b97` [CI #52500414095](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52500414095)。核对提交与文件树后快进工作分支，执行 `gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229`。
+
+- 仅改仪器测试：等待首批 60 行加载完成，按 `more`、`thread:A` 两个稳定键定位，检查分页入口可用、列表没有跳回顶部、移区后服务端标题可见且保留原勾选。应用源码与 `405ea08` 一致。
+- `app-server-contract` 通过：隔离 CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与提交一致。`test-and-package` 通过：引擎 30/30、设置页 smoke、模拟桥接 1/1；网页 ZIP 中的 24 个文件与提交逐字节一致。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 82/82，含传输 40/40。[普通包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52500414095/artifacts/18134653733)和网页 ZIP 的 SHA-256、CRC 均通过。
+- `android-compose-device` 通过：`gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon`，Android 14 模拟器 [18/18](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52500414095/artifacts/18136760373)，110.614 秒，无跳过。分页移区和窄屏勾选边缘点击均通过。200 行、600 个增量，3,798 ms，缺失、重复、无效均为 0。200 行滚动采到 30 帧，P95 216,945 μs，丢失报告 0。
+- [Layout 应用和仪器包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52500414095/artifacts/18134179979)的包名、标签、入口和仪器目标经 CI 核验，签名证书 SHA-256 均为 `e7c21593409e71a7b44e659c247793a2d41dc3d7fbf9d25d66818322e487f8c8`。下载后 `sha256sum -c SHA256SUMS` 和 CRC 通过，协议样例仅在仪器包中且与提交一致。
+
+| `c4686be` 产物 | SHA-256 |
+|---|---|
+| `codex-ui-android.apk` | `17cc89f84ddda3592a9060978b99b7b0365f0307f35686c682ce3d0503b6743f` |
+| `codex-ui-preview.apk` | `6dc15be9c0ad94d5b338342ecdb4ae23238570ae3702f70d867c05254279cc44` |
+| `codex-ui-preview-test.apk` | `836538f5759f3bba3462e0b723075dd058681eb595a1a32e6c44b43127848a30` |
+| `codex-ui.zip` | `c53fc7b1fab189265c7c957f22fa2e769c996243a98997ead42890e631984f0b` |
+
+### D13 窄屏输入区触控（2026-12-29 UTC）
+
+分支 `ci/native-direct-compact-activity-20261229`，`10e806eed8500c6d48bba21558d7c1c5abc5593f` [CI #52531587922](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922)。`git push` 后核对远端提交，执行 `gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229`。
+
+- 输入框按系统密度保留至少 48 dp 高度，图标按钮保留至少 48 × 48 dp 的触控区域。`compactComposerKeepsInputAndTurnActionsReachable` 在 280 dp 宽、全局和局部均为 80% 时检查输入、发送、插话和中断的尺寸与边界；通过模拟回环发送消息，点击按钮左缘并核对中断的回合 ID。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。源码与 CI 必测清单均为 19 项。旧版 `c4686be` 的 18 项报告被判缺项，逐项模拟缺失、跳过、失败和异常的 76 份报告均被拒绝。
+- `app-server-contract` 通过：[隔离契约报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149930007) 中 CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与提交一致。
+- `test-and-package` 通过：引擎 30/30、设置页 smoke、模拟桥接 1/1。[网页 ZIP](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18147608967) 的 24 个文件与提交逐字节一致。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 82/82，含传输 40/40。[普通包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149475917) 的 11 个 DEX 不含仪器测试类和模拟服务，未打包协议样例。普通包和网页 ZIP 的 SHA-256、CRC 均通过。
+- `android-compose-device` 通过：`gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon`，Android 14 模拟器 [19/19](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18147434959)，102.046 秒，无跳过，窄屏输入区用例 8.438 秒。流式 200 行、600 个增量，2,890 ms，缺失、重复、无效均为 0。200 行列表滚动采到 29 帧，P95 152,069 μs，丢失报告 0；不作真机性能结论。
+- `bash tests/native/package-preview.sh` 验证 [Layout 预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149955519) 的包名 `dev.codexui.preview.layout`、标签、桌面入口及仪器目标，两个 APK 均通过验签，证书 SHA-256 同为 `246f3b10d3ed5a3c39eb63f9176dc6a62625c96bf1c928790ca1d8410ba23600`。下载后 `sha256sum -c SHA256SUMS` 和 CRC 通过，测试类、模拟服务和协议样例只出现在仪器包。与 `c4686be` 同包名异签，不覆盖旧版。
+
+| `10e806e` 产物 | SHA-256 |
+|---|---|
+| `codex-ui-android.apk` | `fe235619aab3dc7de7f2674678a37e64b23ac09683bb941caad97f9b71589b2a` |
+| `codex-ui-preview.apk` | `509d2edf6fd1948c1652e0878b77cd5ab174975cc3c302fba5c9c6f6e2bc9abe` |
+| `codex-ui-preview-test.apk` | `b0da0f6d71459b3226de437654750c065137d0e3525cd2296777bec7d1d168f0` |
+| `codex-ui.zip` | `26baa1c4adc978241b759612eeebaf58066d907295d83fb7a54fdfe83e5a3636` |
 
 ### D11 缺项复现与修复（2026-12-29 UTC）
 
@@ -460,7 +532,28 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - D14：仅在显示层归组，同回合的过程条附在最后一条正文后，插话另起一段。使用同一组件展示历史、实时回复和只读预览。
 - D15：普通浏览省去行内勾选框和未打开的菜单；历史列表不订阅聊天增量内容。模拟 200 行上下滑动时记录帧样本数、P95 耗时和丢失的统计报告数；不把模拟器数据当作真机帧率或对比结论。
 - 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。内存模拟报告验证 CI 检查器要求全部 14 个 Compose 用例，逐项缺失、跳过、失败、异常共 56 种报告均被拒绝。静态核对 40 个局部比例键均被引用。
-- CI 运行 `gradle testDebugUnitTest assembleDebug --no-daemon` 和 `gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon`。待核对四项结果、测试报告、流式及滚动数据、同批 APK 签名与 SHA-256；尚无本轮真机反馈。
+- `9791e85` 四项通过：`app-server-contract` 为隔离 CLI `0.178.0`，12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与仓库一致；`test-and-package` 的网页 ZIP 校验通过。`android-native-apk` 运行 `gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 81/81；`android-compose-device` 运行 `gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon`，Android 14 模拟器 14/14。流式 200 行、600 个增量、3249 ms，缺失、重复、无效均为 0。**滚动指标无效**：仅一次往返，`frames=0 p95Us=-1 droppedReports=0`，未得到可用耗时。
+- [Layout 产物](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52490497491/artifacts/18133076078) 已由 CI 核对包名、桌面入口、仪器目标并验签，应用和仪器包的签名证书 SHA-256 均为 `c24827f1213913a351ab9a875bea54f43fe6089701d19169c74162c0ddf71d8a`。下载后 `sha256sum -c` 与 ZIP/APK CRC 均通过，协议样例只在仪器包中。
+
+| `9791e85` 产物 | SHA-256 |
+|---|---|
+| `codex-ui-android.apk` | `a1389b0752a5950e89397d8495697da63078e64f43212a09469419b59745936b` |
+| `codex-ui-preview.apk` | `c43c5b5051ef1bb62935a6a2a8e51ee3456b283a811055c0dbdc48bf08da63b5` |
+| `codex-ui-preview-test.apk` | `2157c4ac0310bb3b6b127d2d66ac6737f8aed43ca3e834d6da3043d86b37db0e` |
+| `codex-ui.zip` | `dc756c943c708c4c86c23fe689560417735ba9ca26066460b7abcf7adbd3f38e` |
+
+### D13–D15 过程条、触控与滚动复验（2026-12-29 UTC）
+
+分支 `ci/native-direct-compact-activity-20261229`，`eb6138d40cf88f6e4940344d4604cb4575b6b035` [CI #52493958080](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52493958080)。Git HTTPS 连接中断后通过 GitHub Git 数据接口核对提交与文件树并快进工作分支，执行 `gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229`。
+
+- D13：会话标题和过程条在全局与局部缩小时保留至少 48 设备 dp 触控高度，测试覆盖 80% × 80% 的过程条。
+- D14：将回合终态与工具状态分开。实时、历史分页和只读预览保留各自回合的失败或中断提示；工具输出先展开再收到正文时保持可见，预览展开状态不传到正式会话。
+- D15：补跨分区多选期间接收 30 个增量的回归。200 行列表上下滑动六次往返，确认首行确实移出视口并等待异步帧报告；样本不足或无有效 P95 时不能通过，不以具体耗时判断真机流畅度。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。用内存报告验证全部 17 个仪器用例均为必需：逐项缺失、跳过、失败、异常共 68 种情况均被拒绝。滚动检查拒绝了 `9791e85` 的实测空报告及零样本、负 P95 的构造报告。
+- `app-server-contract` 通过，核对隔离 CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list` 及仓库构造样例。`test-and-package` 通过，网页 ZIP 校验通过。`android-native-apk` 通过 `gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 82/82（含传输测试 40/40）。
+- `eb6138d` 的 `android-compose-device` 失败，`gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon` 实际通过 15/17。`openOutputFollowsStreamingReplyAndShowsTurnInterruption` 等待 `hel`，而 `delta` 样例发出 `hello`；`longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds` 从带外留白的列表边缘起手，首次上滑后首行仍可见，采样提前结束（0 帧）。流式 200 行、600 个增量、3300 ms，缺失、重复、无效均为 0。未生成预览包，不作为试用构建。
+- 已核对该次 `codex-ui-android.apk` SHA-256 `85cf6bfabfc2c7d9c3daf473ff3c928dc69486dc71e82b1d074e38fbf1379d41`、`codex-ui.zip` SHA-256 `c6cd059922780d9dd3bb73b320f373b20433b412fdd4e1b8c6dfd587f88decbd`。
+- 同分支 `400e1c990c77a284d21576ef70d00d8216f2e340` [CI #52495287395](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52495287395) 仅修正仪器用例：核对实际 `hello` 正文和工具输出，滑动在列表高度 20%–80% 之间往返，仍检查首行移出视口。`git push` 后重跑 `gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229`。
 
 ## 变更日志
 
@@ -509,3 +602,6 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-29：在 `ci/native-direct-d11-20261229` 增加 `newThreadsRemainVisibleBeforeIndexing`，用设备内模拟后端检查已创建但尚未收录的对话，不发消息。
 - 2026-12-29：D11 由 `945b434` 复现、`52cf048` 修复并通过四项 CI。将 D1–D7、D11 及历史验证记录移入本归档；D8–D10 真机项保留在当前计划，后续方向等用户试用反馈。
 - 2026-12-29：按试用反馈推进 D13 全局与逐元素缩放、D14 回复下方的过程条、D15 历史列表滑动与长按多选；修复重连等待模型列表时可能提前使用其他模型发送的问题。分支 `ci/native-direct-compact-activity-20261229`，待 CI 和试用。仅做设备只读预检：Android 14、CLI `0.178.0`，已安装的普通包与 D8 `fd4ce72`、预览包与 D11 `52cf048` 各自 SHA-256 一致。未安装、启动后端或发送消息，不能视为 D8–D10 真机验收。
+- 2026-12-29：`9791e85` 首次生成独立 Layout 包；`eb6138d` 保留中断状态和已展开输出，`400e1c9` 修正模拟正文和滑动范围，模拟器 17/17，取得有效滚动帧样本。
+- 2026-12-29：`cd0f946` 的窄屏用例发现勾选热区不足，`405ea08` 改为整格点击；`c4686be` 改用稳定键定位分页行，四项 CI 均通过，JVM 82/82、模拟器 18/18。仅记录模拟器结果，未在真机安装或操作后端。
+- 2026-12-29：`10e806e` 补足缩小后的输入框和图标按钮触控尺寸，四项 CI 通过，JVM 82/82、模拟器 19/19。已核对契约、网页、普通 APK、Layout 包对和仪器报告。D13–D15 保留 `[~]` 待真机复核；未安装、未启动真实后端、未发起真实请求。
