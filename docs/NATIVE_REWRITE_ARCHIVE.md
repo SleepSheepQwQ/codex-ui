@@ -452,6 +452,16 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 
 非标签构建，未发布。未安装预览版，未在真机连接后端、发送消息或测试插件。后续使用同一次构建的预览包按上文 D9 视觉规则验收；D8 真实消息测试仍须明确授权。
 
+### D13–D15 试用反馈与构建（2026-12-29 UTC）
+
+分支 `ci/native-direct-compact-activity-20261229` 从 `e2f5e78` 派生。`997833e` [首版 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52489457513) 沿用 D11 包名；以 `9791e85b746b84920b0763ef09b28a6f325252d4` [独立 Layout 包 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52490497491) 为本轮验收对象。`gh workflow run ci.yml --ref ci/native-direct-compact-activity-20261229` 已触发。
+
+- D13：设置中可调整全局和 40 类界面元素，本机保存、不写入后端；默认 100%。局部比例以全局为基准，嵌套的控件不重复乘父元素的局部比例。
+- D14：仅在显示层归组，同回合的过程条附在最后一条正文后，插话另起一段。使用同一组件展示历史、实时回复和只读预览。
+- D15：普通浏览省去行内勾选框和未打开的菜单；历史列表不订阅聊天增量内容。模拟 200 行上下滑动时记录帧样本数、P95 耗时和丢失的统计报告数；不把模拟器数据当作真机帧率或对比结论。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。内存模拟报告验证 CI 检查器要求全部 14 个 Compose 用例，逐项缺失、跳过、失败、异常共 56 种报告均被拒绝。静态核对 40 个局部比例键均被引用。
+- CI 运行 `gradle testDebugUnitTest assembleDebug --no-daemon` 和 `gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon`。待核对四项结果、测试报告、流式及滚动数据、同批 APK 签名与 SHA-256；尚无本轮真机反馈。
+
 ## 变更日志
 
 - 2026-12-27：建立原生 APK 功能规格和模块任务表。

@@ -4,7 +4,9 @@
 >
 > [实现基线、已验收任务、CI 证据与变更日志](NATIVE_REWRITE_ARCHIVE.md) · [安装与连接说明](../README.zh-CN.md)
 
-**试用版：** [下载 `52cf048` 的 Codex UI Preview](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52483525490/artifacts/18128866876)。解压后仅安装 `codex-ui-preview.apk`，`-test.apk` 是仪器测试包。与原版包名不同；若已经装过异签预览版，不要卸载有数据的版本。
+**本轮构建：** `9791e85` [CI #52490497491](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52490497491) 待验证。试用包 Codex UI Layout（`dev.codexui.preview.layout`）和普通版、D11 预览版数据独立。等四项通过并核对校验值再试用，不覆盖旧包。
+
+**上一版（不含本轮改动）：** [下载 D11 `52cf048` 的 Codex UI Preview](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52483525490/artifacts/18128866876)。解压后仅安装 `codex-ui-preview.apk`，`-test.apk` 是仪器测试包。与原版包名不同；若已经装过异签预览版，不要卸载有数据的版本。
 
 试用时可留意：连续新建两个对话，不发消息也能在历史里找回；后端将其列入历史后，对应行会移到「已就绪」。未收录项只在应用进程内暂存。
 
