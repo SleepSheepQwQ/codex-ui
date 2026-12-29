@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
@@ -21,9 +22,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -42,12 +45,41 @@ import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 
 @Composable
-fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(state.threadId) {
+internal fun Conversation(
+    state: ConversationState,
+    onOlder: (() -> Unit)? = null,
+    parse: (String) -> List<ReplyBlock> = ::parseReply,
+) = key(state.threadId) {
+    val renderer = remember(parse) { ReplyRenderer(parse) }
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     // The lazy row key changes when a tool-only row moves under a new reply.
     val visibleOutputs = remember { mutableStateMapOf<String, Boolean>() }
+    val list = rememberLazyListState()
+    // In a reversed list, a tall reply grows *above* the bottom anchor. If
+    // reading within it, keep its top in place as more lines arrive.
+    LaunchedEffect(list) {
+        var previous: Pair<Any, Int>? = null
+        snapshotFlow {
+            list.layoutInfo.visibleItemsInfo.firstOrNull {
+                it.index == list.firstVisibleItemIndex && it.contentType == "agentMessage"
+            }
+                ?.let { it.key to it.size }
+        }.collect { row ->
+            val old = previous
+            previous = row
+            if (row != null && old != null && old.first == row.first &&
+                !list.isScrollInProgress && list.firstVisibleItemScrollOffset > 0
+            ) {
+                val growth = row.second - old.second
+                if (growth > 0) list.requestScrollToItem(
+                    list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset + growth,
+                )
+            }
+        }
+    }
     LazyColumn(
+        state = list,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(12.dp),
         reverseLayout = true,
@@ -70,7 +102,7 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
         }
         items(rows, key = { it.key }, contentType = { it.message?.type ?: "activity" }) { row ->
             Column {
-                row.message?.let { Message(it, visibleOutputs) }
+                row.message?.let { Message(it, visibleOutputs, renderer) }
                 if (row.activity.isNotEmpty()) {
                     // The first activity keeps its key when a streaming reply appears.
                     val id = row.activity.first().key
@@ -98,7 +130,7 @@ fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(
 }
 
 @Composable
-private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean>) {
+private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean>, renderer: ReplyRenderer) {
     val colors = MaterialTheme.colorScheme
     val (label, element, container) = when (item.type) {
         "userMessage" -> Triple("你", Element.USER, colors.secondaryContainer)
@@ -108,11 +140,16 @@ private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean
     Sized(element) {
         Surface(Modifier.fillMaxWidth(), color = container) {
             Column(Modifier.padding(10.dp)) {
-                Sized(Element.SPEAKER) {
-                    val status = item.status ?: if (item.completed) null else "…"
-                    Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Sized(Element.SPEAKER) {
+                        val status = item.status ?: if (item.completed) null else "…"
+                        Text(listOfNotNull(label, status).joinToString(" · "), Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                    if (element == Element.REPLY) CopyAction("复制原文", item.text)
                 }
-                SelectionContainer { Text(item.text) }
+                if (element == Element.REPLY) MarkdownReply(item, renderer)
+                else SelectionContainer { Text(item.text) }
             }
         }
     }

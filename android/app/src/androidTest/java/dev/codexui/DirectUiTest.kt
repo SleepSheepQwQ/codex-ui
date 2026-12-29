@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -73,6 +74,10 @@ class DirectUiTest {
 
     private fun icon(description: String) = ui.onNodeWithContentDescription(description)
     private fun text(value: String) = ui.onNodeWithText(value)
+    private fun rendered(value: String) {
+        ui.waitUntil(10_000) { ui.onAllNodes(hasText(value)).fetchSemanticsNodes().size == 1 }
+        text(value).assertIsDisplayed()
+    }
     private fun compose(message: String) =
         ui.onNodeWithTag("composer").performTextReplacement(message)
 
@@ -325,10 +330,19 @@ class DirectUiTest {
         awaitState { it.lastAgentText == "hello" && it.items.values.first().output == "first second" }
         text("hello").assertIsDisplayed()
         text("first second").assertIsDisplayed()
+        server.send("""{"method":"item/agentMessage/delta","params":{
+            "threadId":"t","turnId":"r","itemId":"i","delta":" **世界**"}}""")
+        awaitState { it.lastAgentText == "hello **世界**" }
+        rendered("hello 世界")
+        text("first second").assertIsDisplayed()
         strip.performClick()
         server.send("""{"method":"turn/completed","params":{"threadId":"t",
-            "turn":{"id":"r","status":"interrupted","items":[]}}}""")
+            "turn":{"id":"r","status":"interrupted","items":[
+            {"type":"agentMessage","id":"i","text":"hello **修正**"}]}}}""")
         awaitState { !it.busy }
+        rendered("hello 修正")
+        text("hello 世界").assertDoesNotExist()
+        assertEquals("hello **修正**", model.state.value.lastAgentText)
         text("回合已中断").assertIsDisplayed()
         text("first second").assertDoesNotExist()
         strip.performClick()
@@ -340,12 +354,13 @@ class DirectUiTest {
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
-            {"id":"reply","type":"agentMessage","text":"saved reply"}]}]}"""
+            {"id":"reply","type":"agentMessage","text":"saved **reply**"}]}],"nextCursor":"older"}"""
         icon("历史会话").performClick()
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
         awaitState { it.ready }
+        rendered("saved reply")
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
@@ -358,12 +373,19 @@ class DirectUiTest {
         server.reply("thread/resume", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
         awaitState { it.ready && it.threadId == "t" }
-        text("saved reply").assertIsDisplayed()
+        rendered("saved reply")
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
         text("命令 · completed").assertIsDisplayed()
         text("ok").assertDoesNotExist()
+        ui.onNodeWithTag("activityStrip").performClick()
+        text("加载更早回合").performScrollTo().performClick()
+        server.reply("thread/turns/list", """{"data":[{"id":"older","status":"completed","items":[
+            {"id":"reply","type":"agentMessage","text":"# Older reply"}]}]}""")
+        awaitState { it.historyCursor == null && it.items.size == 3 }
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        rendered("Older reply")
         ui.onNodeWithTag("composer").assertTextContains("hello")
         server.assertIdle()
     }
