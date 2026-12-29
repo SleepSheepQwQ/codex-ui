@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,10 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -443,7 +446,7 @@ internal fun ThreadList(
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleSmall,
                     )
-                    androidx.compose.foundation.layout.Box {
+                    Box {
                         AppIcon(Element.ACTIONS, Icons.Default.MoreVert, "会话操作", actionsEnabled) { actionsExpanded = true }
                         ScaledMenu(
                             expanded = actionsExpanded,
@@ -501,13 +504,17 @@ internal fun ThreadList(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (selectedCount > 0) Sized(Element.CHECK) {
-                        Checkbox(
+                        // Give the entire cell one toggle action, including
+                        // the space around the scaled checkbox glyph.
+                        val target = touchTarget()
+                        Box(
                             modifier = Modifier.testTag("threadCheck:${thread.id}")
-                                .then(if (compact) Modifier.width(touchTarget()) else Modifier),
-                            checked = checked,
-                            onCheckedChange = { toggle() },
-                            enabled = actionsEnabled,
-                        )
+                                .size(if (compact) target else maxOf(target, 48.dp))
+                                .toggleable(checked, enabled = actionsEnabled, role = Role.Checkbox) { toggle() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = null, enabled = actionsEnabled)
+                        }
                     }
                     Surface(
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -548,7 +555,7 @@ internal fun ThreadList(
                             }
                         }
                     }
-                    androidx.compose.foundation.layout.Box {
+                    Box {
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
                         AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled, compact) { menuExpanded = true }
                         if (menuExpanded) ScaledMenu(
@@ -656,7 +663,7 @@ private fun ThreadPicker(
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
+    Box {
         OutlinedButton(
             onClick = { expanded = true },
             enabled = options.isNotEmpty(),

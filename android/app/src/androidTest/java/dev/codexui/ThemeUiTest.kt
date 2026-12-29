@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -210,7 +212,8 @@ class ThemeUiTest {
         assertEquals(previewBounds, preview.fetchSemanticsNode().boundsInRoot)
         preview.performClick()
         assertEquals(thread.id, previewed)
-        check.assertIsOn().performClick()
+        // Tap the top margin, outside the painted checkbox.
+        check.assertIsOn().performTouchInput { click(Offset(center.x, 2f)) }
         check.assertDoesNotExist()
         assertEquals(before, title.fetchSemanticsNode().boundsInRoot)
     }
