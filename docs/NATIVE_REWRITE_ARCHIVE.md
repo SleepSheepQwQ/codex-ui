@@ -167,6 +167,41 @@ error
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
 
+### D15 分页与阅读位置（2026-12-30 UTC）
+
+`native/d15-history-anchor` 从 `e575363` 分出。`8b871ece7e929ad7f4b6058e0397b579aec3721c`（1.1.15，16）只为当前页建立有序索引。页内同 ID 以首次出现的位置排序，后来的非空字段优先；跨页重叠的已就绪行原位更新，新建项在后端收录后移区。刷新后仍被勾选但本页未返回的旧行排在末尾，直到后续页面给出位置。单项预览、恢复、配置和勾选查找不再拼接两区。仍需扫描旧行并构造新的结果列表，单次合并不是常数时间。
+
+**验证方法。** `git diff --check e575363 HEAD`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（7/7）。Git HTTPS 推送超时，经 GitHub Git 数据接口写入，核对远端树和提交 SHA 后执行 `gh workflow run ci.yml -R SleepSheepQwQ/codex-ui --ref native/d15-history-anchor` → [CI #52766789779](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779)。
+
+- `app-server-contract` 通过。[隔离 CLI 0.178.0](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18247057935) 覆盖 12 份 schema、24 条构造样例和 5 条脱敏帧。构造样例与提交一致。
+- `test-and-package` 通过。引擎 33/33、设置页冒烟测试、模拟桥接 1/1。[网页包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18247716685) 校验通过，26 个文件与提交逐字节一致。
+- `android-native-apk` 通过。`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 127/127（状态归约 13/13、直连 45/45）。[普通包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18246374541) `codex-ui-android.apk`，17,658,439 字节，SHA-256 `b8ca0a2d85c3e98ba7d6ef8a51a6f40034231e9600afb83dcf5b7fd48e46ee9e`，与 CI 一致。
+- `android-compose-device` 通过。`gradle -PcodexPreview=perf connectedPerformanceAndroidTest --daemon`，[Android 14 模拟器](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18248122337) 49/49，无跳过。`crossSectionSelectionStaysPutDuringChatDeltas` 在 100 行已就绪列表上核对 60 个正文增量、重叠页改名、重复 ID 移区、末行纵坐标误差不超过 1 px、跨区勾选和返回后的完整回复。独立的 200 条消息、600 个增量用时 1,475 ms，缺失、重复、内容错误均为 0。1,000 条回复、30 处展开、600 个增量后共 1,470 块，可见 10 项。长代码 120 个增量解析 2 次，共 1,575 µs。
+- [Perf 1.1.15-preview（16）](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18247064695) `codex-ui-preview.apk`，11,739,579 字节，SHA-256 `4a5dd0ed071fd0ddf36192e6307d093eea01676eff6d40a54aaaee84b944a925`。应用与仪器包证书 SHA-256 均为 `d897b4f3229690fbd76787d5e61f25410897f48865a18e303ce31fc9db6f45de`，与 1.1.14 异签。核对归档和包内校验值后仅保存应用 `codex-ui-1.1.15-preview-8b871ec.apk`，落盘复核一致。未安装、未连接真实后端。
+
+**对照口径。** `compareHistoryPages` 在同一进程使用预构造的 30 页数据，每页 100 行，相邻页重叠 1 行，共 2,971 个不同 ID。包括新建行移区与已勾选行暂留。预热后交替运行 `e575363` 的算法和当前归约器各 4 轮，保留每页状态，在计时外逐一比对。`history-pages.txt` 记录整组分页的耗时、进程分配和 GC，不含网络、解析、触摸和绘制。
+
+| 30 页合并 | 四轮总耗时（ms） | 耗时中位数（ms） | 分配中位数（字节） | 四轮 GC 合计 |
+|---|---|---:|---:|---:|
+| 重建全表索引 | 8.413、5.301、5.270、5.250 | 5.286 | 4,620,288 | 0 |
+| 只索引本页 | 6.607、2.780、1.847、1.633 | 2.314 | 360,448 | 1 |
+
+每页状态均一致，四轮耗时与分配都下降，中位数分别下降 56.2% 和 92.2%。新版第 2 轮发生一次 GC，不能推断 GC 减少。约 60 Hz 的 `surfaces.txt` 预热后三轮历史滚动：静态 43 帧，P95/P99 均为 66.835 ms，超过 100 ms 的帧为 0；600 个增量时 67 帧，P95/P99 为 66.832/67.361 ms，超过 100 ms 的帧为 1。此处仅有本版帧样本，未做新旧界面同机对照，未测 90/120 Hz 和真机。
+
+### D15 分页对照基线（2026-12-30 UTC）
+
+`ae8f0eb` 把历史多选改成每次按行 ID 在最新状态上切换，解决同一次界面刷新前连续点击会互相覆盖的问题。`e575363` 让只读预览的滑动采样在对话框所属界面线程派发触摸。[1.1.14 CI #52762016953](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52762016953) 四项通过，JVM 126/126、[Android 14 模拟器](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52762016953/artifacts/18246792249) 48/48。200 条消息、600 个增量用时 1,510 ms，缺失、重复和内容错误均为 0。
+
+`history-selection.txt` 的 1,000 行、600 次勾选与取消操作中，4 轮状态更新总耗时中位数从 58.380 降至 4.643 ms，进程分配中位数从 39,542,784 降至 507,904 字节。此项不测分页或界面帧。[Perf 1.1.14-preview（15）](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52762016953/artifacts/18245948019) `codex-ui-preview.apk` SHA-256 `c043af068b689800eba1c63876efda3d2d640ecebc651f3fb804f1668c81625f`，证书 SHA-256 `8c290afa8b24ad8ca785ab8528366e88da221a527d55df5112b5c10d37d6233a`。
+
+### D24 流式文本分块与恢复前缀（2026-12-30 UTC）
+
+`0fc765a` 分块保存流式文本，`43fd515` 按精确长度拼接。[1.1.13 复验](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52759175620)的[模拟器用例](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52759175620/artifacts/18245206578)通过 45/46，`streamAcrossSurfaces` 未通过。`e575363` 调整预览手势后通过。该次 `stream-text.txt` 对照 600 个增量，直接拼接与分块的四轮中位数：每次读取正文 88.444 → 49.200 ms、日志 101.647 → 47.971 ms；每 32 次读取一次并补读末尾，正文 84.020 → 2.225 ms、日志 97.571 → 7.648 ms。仅用于解释数据层成本。
+
+### D24 突发消息与主线程调度（2026-12-30 UTC）
+
+`4bdcb90` 引入有界接收与分批处理。[1.1.12 CI](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52753691738) 四项通过，[模拟器](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52753691738/artifacts/18243400295) 45/45。`stream-dispatch.txt` 的 600 条积压消息中，主线程探针在第 32 条而非第 600 条时获得执行机会。四轮等待中位数从 9.215 降至 0.429 ms，整批处理从 9.089 增至 12.491 ms。200 条消息、600 个增量用时 1,320 ms，缺失、重复和内容错误均为 0。
+
 ### D21 / D26 短回复与双向对照（2026-12-30 UTC）
 
 **基线。** `af6d81d` 引入分区订阅、工具与日志惰性布局、Markdown 和脚本缓存。`d81eea5` 改为按可见区读取日志块。[1.1.8 同机对照](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52738703281)中，查看长日志的中位数由 192.643 降至 37.284 ms，但流式预览和静态设置页 P95 上升。旧版先跑，无法排除预热差异。
@@ -855,3 +890,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-30 UTC：`b8f72ad` 取得 D21/D23 首组 200 条聊天基线，D22 单项失败与回合状态分开显示。CI #52706028599 四项通过，JVM 101/101、模拟器 36/36。性能对照与真机朗读仍待复核。
 - 2026-12-30 UTC：D24 `9391c08` 引入增量快照、有界事件环与惰性行索引。CI #52710407089 四项通过，JVM 105/105、模拟器 37/37。单独记录同机存储对照，不据此判定 D21 已完成。
 - 2026-12-30 UTC：D21 / D26 `9ba6eee` 让无格式短句直接排版，增加与 `3a1c246` 的双向对照。CI #52743094002 四项通过，JVM 116/116、模拟器 43/43、四次对照各 4/4。Chat 1.1.10-preview（11）已校验；D21 仍为 `[~]`。
+- 2026-12-30 UTC：D15 `8b871ec` 减少历史分页和按 ID 查找时的分配，补流式移区与分页对照。CI #52766789779 四项通过，JVM 127/127、模拟器 49/49。Perf 1.1.15-preview（16）落盘校验通过；真机流畅度仍为 `[~]`。
