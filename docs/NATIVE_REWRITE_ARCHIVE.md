@@ -167,6 +167,25 @@ error
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
 
+### D20 往返设置与历史时保留展开状态（2026-12-30 UTC）
+
+`native/d20-chat`，`2b586dc71d01bf6dcf4501406eb8ff4af1dda631`，[CI #52675889381](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381)。`git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/native/d20-chat`，核对远端 SHA 后执行 `gh workflow run ci.yml --ref native/d20-chat`。普通版 `1.1.3`（4），Chat `1.1.3-preview`（4）。
+
+- 以前离开聊天页就会丢弃过程和输出的展开状态。`ConversationViewport` 让两个展开记录与滚动位置共用当前地址和会话的生命周期，只暂存条目键，不持久化输出。只读预览单独持有状态，切换会话不继承。过程条增加「已展开 / 已收起」朗读状态。
+- 模拟会话先展开命令和输出，进入设置后继续追加输出、回复和用量。返回时检查展开内容；再预览同一会话并切换至复用回合 ID、条目 ID 的另一会话。重连用例分别核对恢复中、等待模型列表和恢复后的顶栏。
+- 长按排版后的 Markdown 选词，通过测试工具栏触发选区复制，另按「复制原文」核对完整 Markdown。测试剪贴板与系统隔离。角色和展开状态检查针对 Compose 语义，不代替真机朗读。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。核对 31 项仪器用例与必测清单一致。检查器拒绝缺少两项的旧报告，逐项模拟缺失、跳过、失败、异常的 124 份报告均被拒绝。
+- `app-server-contract` 通过：CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与提交一致。`test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。`codex-ui.zip` 的 SHA-256 为 `de93b4ffe6c7ce7925f512d6a3f06b2e3c439d2b332c4f0e56d133d162307fa0`，校验和与 CRC 通过，24 个文件与提交逐字节一致。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 97/97（含传输 40/40、顶栏 3/3）。`codex-ui-android.apk` SHA-256 `fc4f30d5cde37d836bd6178cb85df6a778cd32ed0a17f9f00ea86e6f3d87681a`。下载后核对校验和、CRC，包含 `ConversationViewport`，未发现仪器测试类、模拟服务或协议样例。
+- `android-compose-device` 通过：`gradle -PcodexPreview=chat connectedDebugAndroidTest --no-daemon`，[Android 14 模拟器报告与截图](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381/artifacts/18209732386) 31/31，122.558 秒，无跳过。下载后逐项核对 XML；明暗两张 PNG 与 `b4cda1f` [对照图](#d20-明暗截图对照)逐字节一致，窗口 1080 × 2138 px，末轮 366 px，单行正文 66 px。
+- 200 条消息、600 个增量，2,293 ms，缺失、重复、无效均为 0。历史 200 行采到 30 帧，P95 133,725 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 33,629 μs，耗时 314 ms。只代表本次模拟器样本。
+- `bash tests/native/package-preview.sh` 验证 [Chat 包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381/artifacts/18209777280) 的包名 `dev.codexui.preview.chat`、标签、入口、仪器目标和签名。两包证书 SHA-256 同为 `c4f806379206fb2cd1c2e8532e228668febeb45783fdab9cd9cc8bd53b855554`，与前两版异签。五项产物直接下载到公共下载目录下 `codex-ui-1.1.3-2b586dc/`。`sha256sum -c SHA256SUMS`、CRC、测试代码与样例隔离检查通过。
+
+| `2b586dc` 预览产物 | SHA-256 |
+|---|---|
+| `codex-ui-preview.apk` | `65005da44498fd5e41b5fe86cbd9017745436ecd2605ae9b1905caddb725e4ae` |
+| `codex-ui-preview-test.apk` | `d4db049f8281abc0e962d077b3fec88506d29033e51be125ed144c72f80e1600` |
+
 ### D20 聊天界面轻量化与对照（2026-12-30 UTC）
 
 分支 `native/d20-chat` 从 `6ebea12` 开出，应用代码与 D17 `7e5e320` 相同。`6203d385a160006b6059fdb153654a94db587e04` 只加入截图测试和 CI 取证。[对照 CI #52666964090](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52666964090) 协议、网页、普通 APK 三项通过。模拟器首次拉取 CommonMark 时 Maven Central 返回 HTTP 429，`gh run rerun 52666964090 --failed` 后 [Android 14 报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52666964090/artifacts/18205993580) 27/28、无跳过。历史列表反向滑动时 `performTouchInput` 读取语义树触发 `SnapshotStateObserver` 跨线程异常；截图用例通过。此次只作视觉对照，不更改 D17 原验收记录。
@@ -717,3 +736,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-29：D17 `c2c1908` 修复系统返回（24/26）；`a2d402c` 的聊天锚点和流式批次末行复验通过（25/26），模型与插件用例启动时意外恢复会话。
 - 2026-12-30 UTC：D17 `7e5e320` 隔离仪器用例偏好，补同地址重连回归。CI #52654902699 四项通过，JVM 94/94、模拟器 27/27；已核对五项产物，首次生成独立 Settings 包。保留 `[~]` 待真机复核，未在真机安装或操作真实会话。
 - 2026-12-30 UTC：D20 `4219ec5` 合并回复操作、精简顶栏并引入独立 Chat 包；`b4cda1f` 补窄屏大字和首屏回归。CI #52669351784 四项通过，JVM 97/97、模拟器 29/29。[明暗对照](#d20-明暗截图对照)的完整问答由 2 轮增至 4 轮。保留 `[~]` 待授权真机复核。
+- 2026-12-30 UTC：D20 `2b586dc` 修复跨页丢失过程和工具输出展开状态，补选词复制、角色语义、只读预览隔离和重连顶栏检查。CI #52675889381 四项通过，JVM 97/97、模拟器 31/31。Chat `1.1.3-preview`（4）保留 `[~]` 待授权真机复核。
