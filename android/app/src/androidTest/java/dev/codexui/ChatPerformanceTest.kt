@@ -35,6 +35,7 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.withToolOutput
 import dev.codexui.state.CodexReducer
 import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.conversation.Conversation
@@ -245,12 +246,12 @@ class ChatPerformanceTest {
         }
         val before = anchor()
         assertEquals(reading, before.first)
-        ui.runOnIdle { update(first, second.copy(output = second.output + "more\n".repeat(32))) }
+        ui.runOnIdle { update(first, second.withToolOutput("more\n".repeat(32), append = true)) }
         assertEquals(before, anchor())
         list.performScrollToKey("strip:${first.key}")
         toggleStrip()
         assertEquals(1, ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount })
-        val corrected = first.copy(output = "修正后的输出")
+        val corrected = first.withToolOutput("修正后的输出")
         ui.runOnIdle { update(corrected, second) }
         toggleStrip()
         list.performScrollToKey("output:0:${first.key}")

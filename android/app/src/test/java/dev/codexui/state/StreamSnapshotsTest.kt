@@ -4,6 +4,7 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.domain.groupingKey
 import dev.codexui.domain.withItem
 import dev.codexui.ui.conversation.ConversationRowKeys
@@ -46,12 +47,12 @@ class StreamSnapshotsTest {
         val command = StreamItem("c", "commandExecution", "build", "r")
         val blank = StreamItem("a", "agentMessage", " ", "r")
         val pending = emptyMap<String, StreamItem>().withItem(command).withItem(blank)
-        val reply = blank.copy(text = "first")
+        val reply = blank.copy(body = StreamText.of("first"))
         val visible = pending.withItem(reply)
         assertNotSame(pending.groupingKey, visible.groupingKey)
         val keys = ConversationRowKeys(conversationRows(visible.values).single())
-        val updated = visible.withItem(command.copy(output = "new", status = "failed"))
-            .withItem(reply.copy(text = "corrected"))
+        val updated = visible.withItem(command.copy(log = StreamText.of("new"), status = "failed"))
+            .withItem(reply.copy(body = StreamText.of("corrected")))
         assertSame(visible.groupingKey, updated.groupingKey)
         assertEquals(conversationRows(updated.values).single(), keys.resolve(updated))
         assertEquals("new", keys.resolve(updated).activity.single().output)

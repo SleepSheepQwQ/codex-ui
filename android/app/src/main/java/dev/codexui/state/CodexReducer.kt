@@ -5,6 +5,7 @@ import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.blocking
@@ -102,7 +103,7 @@ object CodexReducer {
                     model = fallback?.id, effort = fallback?.defaultEffort,
                     turnCount = 0, finishedTurns = emptyMap(), lastFinishedTurnId = null,
                     lastTurnStatus = null, historyCursor = null, loadingHistory = false,
-                    events = emptyList(), items = emptyMap(), lastError = null, lastAgentText = null,
+                    events = emptyList(), items = emptyMap(), lastError = null, lastReply = null,
                     usage = null, resumeFailed = false,
                 )
             }
@@ -135,7 +136,7 @@ object CodexReducer {
             is CodexAction.TurnSelected -> {
                 if (action.threadId != state.threadId || action.turnId in state.finishedTurnIds ||
                     state.turnId != null) return state
-                state.copy(turnId = action.turnId, busy = true, awaitingTurn = false, lastAgentText = null,
+                state.copy(turnId = action.turnId, busy = true, awaitingTurn = false, lastReply = null,
                     lastError = null, lastTurnStatus = null)
             }
 
@@ -173,17 +174,17 @@ object CodexReducer {
         val items = persistentMapOf<String, StreamItem>().builder()
         val completed = linkedMapOf<String, String?>()
         var lastError: JsonObject? = null
-        var lastAgentText: String? = null
+        var lastReply: StreamText? = null
         for (turn in action.turns) {
             val status = turn.string("status")
             val finished = status == "completed" || status == "failed" || status == "interrupted"
             if (finished) turn.string("id")?.let { completed[it] = status }
             lastError = turn["error"] as? JsonObject
-            lastAgentText = null
+            lastReply = null
             for (raw in turn.objects("items")) {
                 val item = raw.streamItem(turn.string("id"), finished) ?: continue
                 items[item.key] = item
-                if (item.type == "agentMessage") lastAgentText = item.text
+                if (item.type == "agentMessage") lastReply = item.body
             }
         }
         val active = action.turns.lastOrNull()?.takeIf { it.string("status") == "inProgress" }
@@ -213,7 +214,7 @@ object CodexReducer {
             events = emptyList(),
             items = items.build(),
             lastError = lastError,
-            lastAgentText = lastAgentText,
+            lastReply = lastReply,
         )
     }
 
@@ -264,7 +265,7 @@ object CodexReducer {
                     busy = true,
                     awaitingTurn = false,
                     lastError = null,
-                    lastAgentText = null,
+                    lastReply = null,
                     lastTurnStatus = null,
                 )
             }
@@ -274,12 +275,12 @@ object CodexReducer {
                 if (state.turnId != id && !(state.turnId == null && (state.awaitingTurn || state.busy) &&
                         source != null && source == state.threadId)) return state
                 var items = state.items
-                var agent = state.lastAgentText.takeIf { id == state.turnId }
+                var agent = state.lastReply.takeIf { id == state.turnId }
                 for (raw in turn?.objects("items").orEmpty()) {
                     val itemId = raw.string("id") ?: continue
                     val item = raw.streamItem(id, true, items[StreamItem.keyFor(id, itemId)]) ?: continue
                     items = items.withItem(item)
-                    if (item.type == "agentMessage") agent = item.text
+                    if (item.type == "agentMessage") agent = item.body
                 }
                 // Iterate the snapshot after applying authoritative final items,
                 // not the pre-completion text that those items may have replaced.
@@ -297,7 +298,7 @@ object CodexReducer {
                     lastFinishedTurnId = id,
                     lastTurnStatus = status,
                     items = items,
-                    lastAgentText = agent,
+                    lastReply = agent,
                     lastError = error,
                 )
             }
@@ -326,10 +327,10 @@ object CodexReducer {
                 val item = raw.streamItem(turnId, event.method == "item/completed", old) ?: return next
                 next = next.copy(
                     items = state.items.withItem(item),
-                    lastAgentText = if (item.type == "agentMessage" && item.text.isNotEmpty() &&
+                    lastReply = if (item.type == "agentMessage" && item.body.length > 0 &&
                         (turnId == null || turnId !in state.finishedTurnIds)) {
-                        item.text
-                    } else state.lastAgentText,
+                        item.body
+                    } else state.lastReply,
                 )
             }
 
@@ -337,17 +338,25 @@ object CodexReducer {
             "item/commandExecution/outputDelta", "item/fileChange/outputDelta", "item/plan/delta" -> {
                 val id = p.string("itemId") ?: return next
                 val delta = p.string("delta") ?: return next
-                val type = event.method.substringAfter('/').substringBefore('/')
-                val old = state.items[StreamItem.keyFor(turnId, id)] ?: StreamItem(id, type, turnId = turnId)
+                val type = when (event.method) {
+                    "item/agentMessage/delta" -> "agentMessage"
+                    "item/commandExecution/outputDelta" -> "commandExecution"
+                    "item/fileChange/outputDelta" -> "fileChange"
+                    "item/plan/delta" -> "plan"
+                    else -> "reasoning"
+                }
+                val key = StreamItem.keyFor(turnId, id)
+                val previous = state.items[key]
+                val old = previous ?: StreamItem(id, type, turnId = turnId)
                 if (old.completed) return next
                 val item = if (type == "commandExecution" || type == "fileChange") {
                     old.withToolOutput(delta, append = true)
                 } else {
-                    old.copy(text = old.text + delta)
+                    old.copy(body = old.body.append(delta))
                 }
                 next = next.copy(
-                    items = state.items.withItem(item),
-                    lastAgentText = if (type == "agentMessage") item.text else state.lastAgentText,
+                    items = state.items.withItem(item, key, previous),
+                    lastReply = if (type == "agentMessage") item.body else state.lastReply,
                 )
             }
 

@@ -14,6 +14,8 @@ import kotlinx.serialization.json.JsonObject
  * state update. Never replay buffered notifications through plugin dispatch.
  */
 internal class ThreadSync(val threadId: String) {
+    private class Prefix(val full: String, var offset: Int)
+
     private val pending = mutableListOf<CodexEvent>()
     private var overflow = false
 
@@ -29,7 +31,7 @@ internal class ThreadSync(val threadId: String) {
         var merged = snapshot
         // Only an item/started gives us a known stream origin. Matching a
         // suffix alone would drop legitimate repeated tokens ("ha" + "ha").
-        val hydrated = mutableMapOf<String, String>()
+        val hydrated = mutableMapOf<String, Prefix>()
         for (event in pending) {
             // A full terminal snapshot already includes the final value. Do not
             // overwrite it with an earlier item/completed from the same turn.
@@ -43,7 +45,7 @@ internal class ThreadSync(val threadId: String) {
                     val prefix = if (tool) start.output else start.text
                     val full = if (tool) saved.output else saved.text
                     if (full.startsWith(prefix)) {
-                        hydrated[start.key] = full.drop(prefix.length)
+                        hydrated[start.key] = Prefix(full, prefix.length)
                         continue
                     }
                 }
@@ -52,10 +54,14 @@ internal class ThreadSync(val threadId: String) {
             val delta = event.params.string("delta")
             if (itemId != null && delta != null) {
                 val key = StreamItem.keyFor(turnId, itemId)
-                val remaining = hydrated.remove(key)
-                if (!remaining.isNullOrEmpty() && remaining.startsWith(delta)) {
-                    hydrated[key] = remaining.drop(delta.length)
-                    continue
+                val prefix = hydrated[key]
+                if (prefix != null) {
+                    if (prefix.offset < prefix.full.length && prefix.full.startsWith(delta, prefix.offset)) {
+                        prefix.offset += delta.length
+                        continue
+                    }
+                    // After a mismatch even a later matching token is live.
+                    hydrated.remove(key)
                 }
             }
             merged = CodexReducer.reduce(merged, CodexAction.Notification(event))

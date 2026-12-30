@@ -114,6 +114,30 @@ class ThreadHistoryTest {
     }
 
     @Test
+    fun resumeTracksEachPrefixSeparatelyAndStopsSuppressingAfterMismatch() {
+        val sync = ThreadSync("t")
+        fun record(method: String, raw: String) = sync.record(CodexEvent("item/$method", obj(
+            """{"threadId":"t","turnId":"r",$raw}""",
+        )))
+        record("started", """"item":{"id":"i","type":"agentMessage","text":"a"}""")
+        record("started", """"item":{"id":"c","type":"commandExecution"}""")
+        record("agentMessage/delta", """"itemId":"i","delta":"b"""")
+        record("commandExecution/outputDelta", """"itemId":"c","delta":"12"""")
+        record("agentMessage/delta", """"itemId":"i","delta":"x"""")
+        record("agentMessage/delta", """"itemId":"i","delta":"c"""")
+        record("commandExecution/outputDelta", """"itemId":"c","delta":"3"""")
+        record("commandExecution/outputDelta", """"itemId":"c","delta":"3"""")
+        val snapshot = CodexAction.ThreadSelected("t", turns = listOf(obj("""
+            {"id":"r","status":"inProgress","items":[{"type":"agentMessage","id":"i","text":"abc"},
+                {"type":"commandExecution","id":"c","aggregatedOutput":"123"}]}
+        """)))
+        val state = sync.restore(ConversationState(), snapshot)
+        assertEquals("abcxc", state.lastAgentText)
+        assertEquals("1233", state.items.values.last().output)
+        assertEquals(3, state.events.size)
+    }
+
+    @Test
     fun overlappingOlderPagesAndStaleResponsesCannotReplaceCurrentMessages() {
         val latest = obj("""{"id":"r","status":"completed","items":[{"id":"i","type":"agentMessage","text":"latest"}]}""")
         val older = obj("""{"id":"q","status":"completed","items":[{"id":"i","type":"agentMessage","text":"old"}]}""")

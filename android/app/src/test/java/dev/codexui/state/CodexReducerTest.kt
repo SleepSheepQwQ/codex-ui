@@ -7,6 +7,7 @@ import dev.codexui.domain.ConversationState
 import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.ModelOption
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.domain.ThreadChoice
 import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
@@ -81,7 +82,7 @@ class CodexReducerTest {
     @Test
     fun terminalNotificationsWinOverDelayedAcknowledgementsAndDuplicateEvents() {
         for (status in listOf("failed", "completed", "interrupted")) {
-            val initial = ConversationState(threadId = "t", submitting = true, lastAgentText = "previous")
+            val initial = ConversationState(threadId = "t", submitting = true, lastReply = StreamText.of("previous"))
             val start = """{"threadId":"t","turn":{"id":"r","status":"inProgress","items":[]}}"""
             val active = initial.note("turn/started", start)
                 .note("thread/status/changed", """{"threadId":"t","status":{"type":"idle"}}""")

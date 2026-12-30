@@ -64,11 +64,11 @@ fun JsonObject.streamItem(turnId: String?, completed: Boolean, previous: StreamI
     val item = StreamItem(
         id = id,
         type = type,
-        text = body?.takeIf { it.isNotEmpty() } ?: previous?.text.orEmpty(),
+        body = if (body.isNullOrEmpty()) previous?.body ?: StreamText.of("") else StreamText.of(body),
         turnId = turnId ?: previous?.turnId,
         completed = completed,
         status = string("status") ?: previous?.status,
-        output = previous?.output.orEmpty(),
+        log = previous?.log ?: StreamText.of(""),
         outputTruncated = previous?.outputTruncated == true,
     )
     val snapshot = string("aggregatedOutput") ?: string("output")
@@ -79,9 +79,9 @@ const val MAX_TOOL_OUTPUT = 20_000
 
 // A nonempty snapshot replaces the stream. Only deltas inherit an earlier cut.
 internal fun StreamItem.withToolOutput(value: String, append: Boolean = false): StreamItem {
-    val text = if (append) output + value else value
-    var start = (text.length - MAX_TOOL_OUTPUT).coerceAtLeast(0)
-    // The limit counts UTF-16 units; never keep half of a surrogate pair.
-    if (start > 0 && text[start].isLowSurrogate() && text[start - 1].isHighSurrogate()) start++
-    return copy(output = text.substring(start), outputTruncated = start > 0 || (append && outputTruncated))
+    val base = if (append) log else StreamText.of("")
+    return copy(
+        log = base.append(value, MAX_TOOL_OUTPUT),
+        outputTruncated = value.length > MAX_TOOL_OUTPUT - base.length || (append && outputTruncated),
+    )
 }

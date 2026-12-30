@@ -45,6 +45,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.domain.withToolOutput
 import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.conversation.ContinuousOutput
@@ -107,7 +108,7 @@ class MarkdownUiTest {
             }
         }
         fun show(source: String, visible: String, completed: Boolean = false) {
-            ui.runOnIdle { reply.value = reply.value.copy(text = source, completed = completed) }
+            ui.runOnIdle { reply.value = reply.value.copy(body = StreamText.of(source), completed = completed) }
             waitFor(visible)
             ui.onNodeWithContentDescription("复制原文").performClick()
             assertEquals(source, ui.runOnIdle { clipboard.value?.text })
@@ -399,10 +400,10 @@ class MarkdownUiTest {
         val start = SystemClock.elapsedRealtime()
         val deltas = 120
         for (n in 1..deltas) {
-            ui.runOnUiThread { reply.value = reply.value.copy(text = reply.value.text + "  println($n)\n") }
+            ui.runOnUiThread { reply.value = reply.value.copy(body = reply.value.body.append("  println($n)\n")) }
             if (n % 10 == 0) ui.mainClock.advanceTimeByFrame()
         }
-        ui.runOnUiThread { reply.value = reply.value.copy(text = reply.value.text + "```", completed = true) }
+        ui.runOnUiThread { reply.value = reply.value.copy(body = reply.value.body.append("```"), completed = true) }
         waitFor(reply.value.text.removePrefix("```kt\n").removeSuffix("```"))
         ui.waitForIdle()
         val elapsed = SystemClock.elapsedRealtime() - start

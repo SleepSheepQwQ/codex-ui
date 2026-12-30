@@ -27,15 +27,17 @@ private class StreamItems(
 internal val Map<String, StreamItem>.groupingKey: Any
     get() = (this as? StreamItems)?.grouping ?: this
 
-internal fun Map<String, StreamItem>.withItem(item: StreamItem): Map<String, StreamItem> {
-    val key = item.key
-    val old = this[key]
+internal fun Map<String, StreamItem>.withItem(
+    item: StreamItem,
+    key: String = item.key,
+    old: StreamItem? = this[key],
+): Map<String, StreamItem> {
     if (old == item) return this
     val snapshot = this as? StreamItems
     // A blank reply is absent from the list. Its first nonblank delta moves
     // the pending tools under that reply, even though its ID did not change.
     val sameGroup = old != null && old.type == item.type &&
-        (item.type != "agentMessage" || old.text.isBlank() == item.text.isBlank())
+        (item.type != "agentMessage" || old.body.isBlank() == item.body.isBlank())
     val grouping = if (sameGroup && snapshot != null) snapshot.grouping else Any()
     return StreamItems((snapshot?.data ?: toPersistentMap()).put(key, item), grouping, key)
 }

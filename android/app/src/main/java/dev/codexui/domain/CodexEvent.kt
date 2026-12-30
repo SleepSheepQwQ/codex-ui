@@ -69,16 +69,24 @@ data class ThreadSummary(
     )
 }
 
-data class StreamItem(
+data class StreamItem internal constructor(
     val id: String,
     val type: String,
-    val text: String = "",
+    internal val body: StreamText,
     val turnId: String? = null,
     val completed: Boolean = false,
     val status: String? = null,
-    val output: String = "",
+    internal val log: StreamText,
     val outputTruncated: Boolean = false,
 ) {
+    constructor(
+        id: String, type: String, text: String = "", turnId: String? = null,
+        completed: Boolean = false, status: String? = null, output: String = "",
+        outputTruncated: Boolean = false,
+    ) : this(id, type, StreamText.of(text), turnId, completed, status, StreamText.of(output), outputTruncated)
+
+    val text: String get() = body.toString()
+    val output: String get() = log.toString()
     val key: String get() = keyFor(turnId, id)
 
     companion object {
@@ -165,10 +173,11 @@ data class ConversationState(
     val items: Map<String, StreamItem> = emptyMap(),
     val requests: List<ServerRequest> = emptyList(),
     val lastError: JsonObject? = null,
-    val lastAgentText: String? = null,
+    internal val lastReply: StreamText? = null,
     // The selected thread need not be in the currently loaded history page.
     val threadTitle: String? = null,
 ) {
+    val lastAgentText: String? get() = lastReply?.toString()
     val finishedTurnIds: Set<String> get() = finishedTurns.keys
     val allThreads: List<ThreadSummary> get() = newThreads + threads
     val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !creatingThread && !batchRunning

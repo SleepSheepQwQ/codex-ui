@@ -4,6 +4,7 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.state.CodexReducer
 import dev.codexui.ui.conversation.ActivityStatus
@@ -36,18 +37,20 @@ class ConversationRowsTest {
         val items = listOf(log, body, other).associateBy { it.key }
         val resolver = VisibleStrip(ConversationRowKeys(conversationRows(items.values).first()))
         val initial = resolver.resolve(items)
-        assertSame(initial, resolver.resolve(items + (other.key to other.copy(text = "second"))))
-        val changed = items + (log.key to log.copy(output = "new", completed = true, status = "failed"))
+        assertSame(initial, resolver.resolve(items + (other.key to other.copy(body = StreamText.of("second")))))
+        val changed = items + (log.key to log.copy(log = StreamText.of("new"), completed = true, status = "failed"))
         val updated = resolver.resolve(changed)
         assertEquals("new", updated.activity.single().output)
         assertEquals(1, updated.summary().failures)
-        assertEquals("corrected", resolver.resolve(changed + (body.key to body.copy(text = "corrected"))).message?.text)
+        val corrected = body.copy(body = StreamText.of("corrected"))
+        assertEquals("corrected", resolver.resolve(changed + (body.key to corrected)).message?.text)
         assertEquals(initial, resolver.resolve(items))
     }
 
     @Test fun deltasDoNotInvalidateUnrelatedSurfacesButUsageAndDisconnectDo() {
         val active = ConversationState(threadId = "t", connection = ConnectionStatus.CONNECTED)
-        val next = active.copy(items = mapOf("a" to StreamItem("a", "agentMessage", "new")), lastAgentText = "new")
+        val reply = StreamItem("a", "agentMessage", "new")
+        val next = active.copy(items = mapOf("a" to reply), lastReply = reply.body)
         assertEquals(active.shellState(), next.shellState())
         assertEquals(active.chatHeader(), next.chatHeader())
         assertEquals(active.composerState(), next.composerState())
@@ -204,7 +207,7 @@ class ConversationRowsTest {
         val user = StreamItem("u", "userMessage", "more", "1")
         val reply = StreamItem("a", "agentMessage", "answer", "1")
         val rows = conversationRows(listOf(tool, user, reply, tool.copy(turnId = "2"),
-            reply.copy(turnId = "2", text = "")))
+            reply.copy(turnId = "2", body = StreamText.of(""))))
         assertEquals(4, rows.size)
         assertNull(rows.first().message)
         assertEquals(user, rows[1].message)
@@ -217,7 +220,7 @@ class ConversationRowsTest {
         val state = ConversationState(threads = listOf(ThreadSummary("1")))
         val history = HistoryState.from(state)
         val item = StreamItem("a", "agentMessage", "delta", "1")
-        assertEquals(history, HistoryState.from(state.copy(items = mapOf(item.key to item), lastAgentText = "delta")))
+        assertEquals(history, HistoryState.from(state.copy(items = mapOf(item.key to item), lastReply = item.body)))
         assertNotEquals(history, HistoryState.from(state.copy(checkedThreads = setOf("1"))))
         assertNotEquals(history, HistoryState.from(state.copy(threadsCursor = "p2")))
     }

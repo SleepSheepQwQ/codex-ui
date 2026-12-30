@@ -6,7 +6,9 @@ import androidx.test.platform.io.PlatformTestStorageRegistry
 import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.domain.withEvent
 import dev.codexui.domain.withItem
 import dev.codexui.state.CodexReducer
@@ -32,6 +34,56 @@ import org.junit.runner.RunWith
 // activity. Prebuild all three indexes; this compares replacements, not inserts.
 @RunWith(AndroidJUnit4::class)
 class StreamStorageTest {
+    // Same process, same input, alternating order. Include the cost of reading
+    // the result, both on every delta and once per full mailbox slice.
+    @Test fun compareStreamText() {
+        val initial = "原始内容012345".repeat(2000)
+        val deltas = List(600) { "新增$it😀\n" }
+        val samples = mutableListOf<String>()
+        for (limit in listOf(Int.MAX_VALUE, MAX_TOOL_OUTPUT)) for (readEvery in listOf(1, 32)) {
+            val mode = if (limit == MAX_TOOL_OUTPUT) "log" else "reply"
+            val expected = mutableListOf<String>()
+            var reference = initial
+            for ((i, delta) in deltas.withIndex()) {
+                reference = (reference + delta).takeLast(limit)
+                if (reference.first().isLowSurrogate()) reference = reference.drop(1)
+                if ((i + 1) % readEvery == 0 || i == deltas.lastIndex) expected += reference
+            }
+            for (round in 0..4) for (offset in 0..1) {
+                val chunks = (round + offset) % 2 == 0
+                val reads = ArrayList<String>(expected.size)
+                var flat = initial
+                var text = StreamText.of(initial)
+                val before = Debug.getRuntimeStats()
+                val start = System.nanoTime()
+                for ((i, delta) in deltas.withIndex()) {
+                    if (chunks) {
+                        text = text.append(delta, limit)
+                    } else {
+                        val all = flat + delta
+                        var cut = (all.length - limit).coerceAtLeast(0)
+                        if (cut > 0 && all[cut].isLowSurrogate() && all[cut - 1].isHighSurrogate()) cut++
+                        flat = all.substring(cut)
+                    }
+                    if ((i + 1) % readEvery == 0 || i == deltas.lastIndex) {
+                        reads += if (chunks) text.toString() else flat
+                    }
+                }
+                val elapsedUs = (System.nanoTime() - start) / 1000
+                val after = Debug.getRuntimeStats()
+                fun change(key: String) = after.getValue(key).toLong() - before.getValue(key).toLong()
+                assertEquals(expected.size, reads.size)
+                for (i in reads.indices) assertEquals(expected[i], reads[i])
+                if (round > 0) samples += "text=$mode readEvery=$readEvery chunks=$chunks round=$round " +
+                    "deltas=${deltas.size} reads=${reads.size} elapsedUs=$elapsedUs " +
+                    "allocatedBytes=${change("art.gc.bytes-allocated")} gc=${change("art.gc.gc-count")}"
+            }
+        }
+        PlatformTestStorageRegistry.getInstance().openOutputFile("stream-text.txt").bufferedWriter().use {
+            for (line in samples) it.appendLine(line)
+        }
+    }
+
     // Isolate main-loop fairness from the network. Both paths have the same
     // 600 frames ready before the collector starts. This is not a frame time.
     @Test fun queuedBurstLetsMainRunBeforeDrain() = runBlocking {
@@ -95,7 +147,7 @@ class StreamStorageTest {
         val initial = history + tools
         // ART can report the same allocation counter across a very short
         // 600-update window. Sample four times as much work in every mode.
-        val updates = List(2400) { i -> tools[i % tools.size].copy(output = "line $i") }
+        val updates = List(2400) { i -> tools[i % tools.size].copy(log = StreamText.of("line $i")) }
         val notifications = List(updates.size) { CodexEvent("sample", JsonObject(emptyMap()), it.toLong()) }
         val expected = history + updates.takeLast(tools.size)
         val modes = listOf("copy", "chunks", "ordered")

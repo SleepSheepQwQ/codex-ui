@@ -86,6 +86,7 @@ required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSa
 required.add(("dev.codexui.ChatPerformanceTest", "openLogsKeepTheirAnchorAndRefreshAfterFolding"))
 required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
 required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
+required.add(("dev.codexui.StreamStorageTest", "compareStreamText"))
 required.add(("dev.codexui.StreamStorageTest", "queuedBurstLetsMainRunBeforeDrain"))
 required.add(("dev.codexui.ListRendererTest", "plainTextScroll"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
@@ -149,8 +150,21 @@ for line in bursts:
         raise SystemExit(f"Invalid dispatch sample: {line}")
 if expected:
     raise SystemExit(f"Missing dispatch samples: {sorted(expected)}")
+text, = Path("app/build/outputs/connected_android_test_additional_output").rglob("stream-text.txt")
+edits = text.read_text().splitlines()
+expected = {(mode, period, chunks, r) for mode in ("reply", "log") for period in (1, 32)
+            for chunks in ("true", "false") for r in range(1, 5)}
+for line in edits:
+    fields = dict(pair.split("=") for pair in line.split())
+    period = int(fields["readEvery"])
+    expected.remove((fields["text"], period, fields["chunks"], int(fields["round"])))
+    if (int(fields["deltas"]) != 600 or int(fields["reads"]) != (600 + period - 1) // period
+            or int(fields["elapsedUs"]) <= 0 or int(fields["allocatedBytes"]) <= 0 or int(fields["gc"]) < 0):
+        raise SystemExit(f"Invalid text sample: {line}")
+if expected:
+    raise SystemExit(f"Missing text samples: {sorted(expected)}")
 with Path("stream-metrics.txt").open("a") as metrics:
-    for line in (header, *lines, *measurements, *bursts):
+    for line in (header, *lines, *measurements, *bursts, *edits):
         print(line)
         print(line, file=metrics)
 PY
