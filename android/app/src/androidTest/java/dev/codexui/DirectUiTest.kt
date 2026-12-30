@@ -7,7 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 import android.view.FrameMetrics
+import android.view.MotionEvent
+import android.view.View
 import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -37,6 +40,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -1018,10 +1022,10 @@ class DirectUiTest {
     fun streamAcrossSurfaces() {
         startTurn()
         val counts = mutableMapOf<String, Int>()
-        var dialog: Window? = null
+        var previewView: View? = null
         val probe: (String, android.view.View) -> Unit = { area, view ->
             counts[area] = counts.getOrDefault(area, 0) + 1
-            if (area == "preview") dialog = (view.parent as DialogWindowProvider).window
+            if (area == "preview") previewView = view
         }
         ui.activityRule.scenario.onActivity { activity ->
             activity.setContent {
@@ -1042,9 +1046,12 @@ class DirectUiTest {
         var suffix = ""
         fun sample(area: String, tag: String, reverse: Boolean) {
             val node = ui.onNodeWithTag(tag)
-            node.assertIsDisplayed()
             check(ui.runOnIdle { counts.getOrDefault(area, 0) > 0 })
-            val window = if (area == "preview") requireNotNull(dialog) else ui.activity.window
+            val owner = if (area == "preview") ui.runOnIdle { requireNotNull(previewView) } else null
+            val window = if (owner == null) ui.activity.window else
+                ui.runOnIdle { (owner.parent as DialogWindowProvider).window }
+            val swipePreview = owner?.let { previewSwipe(it, tag) }
+            if (swipePreview == null) node.assertIsDisplayed()
             for (round in 0..3) for (deltas in listOf(0, 600)) {
                 val frames = mutableListOf<Long>()
                 var dropped = 0
@@ -1070,8 +1077,9 @@ class DirectUiTest {
                             awaitState { it.lastAgentText == expected }
                             if (start + size == 200) suffix += "."
                         }
-                        node.performTouchInput {
-                            if ((batch % 2 == 0) == reverse) swipeDown(startY = bottom * .2f, endY = bottom * .8f)
+                        val down = (batch % 2 == 0) == reverse
+                        if (swipePreview != null) swipePreview(down) else node.performTouchInput {
+                            if (down) swipeDown(startY = bottom * .2f, endY = bottom * .8f)
                             else swipeUp(startY = bottom * .8f, endY = bottom * .2f)
                         }
                     }
@@ -1122,6 +1130,41 @@ class DirectUiTest {
         server.assertIdle()
         PlatformTestStorageRegistry.getInstance().openOutputFile("surfaces.txt").bufferedWriter().use {
             for (line in results) it.appendLine(line)
+        }
+    }
+
+    // The preview has its own Compose owner and a fixed viewport. Resolve
+    // it once: performTouchInput's diagnostic tree walk on each swipe can
+    // race the dialog's layout on the instrumentation thread.
+    private fun previewSwipe(owner: View, tag: String): (Boolean) -> Unit {
+        val node = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().single()
+        val bounds = ui.runOnIdle { node.boundsInRoot }
+        val scroll = ui.runOnIdle { node.config[SemanticsProperties.VerticalScrollAxisRange] }
+        check(bounds.width > 0 && bounds.height > 0)
+        var first = true
+        return { down ->
+            val before = ui.runOnIdle { scroll.value() }
+            val start = SystemClock.uptimeMillis()
+            for (step in 0..6) ui.runOnIdle {
+                val action = when (step) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    6 -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val offset = step.coerceAtMost(5) * .12f
+                val y = bounds.top + bounds.height * (if (down) .2f + offset else .8f - offset)
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, bounds.center.x, y, 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    check(owner.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            if (first) {
+                check(ui.runOnIdle { scroll.value() != before }) { "Preview did not scroll" }
+                first = false
+            }
         }
     }
 
