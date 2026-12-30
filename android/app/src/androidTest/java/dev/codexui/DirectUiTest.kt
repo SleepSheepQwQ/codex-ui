@@ -873,16 +873,23 @@ class DirectUiTest {
         category("脚本与插件")
         val editor = ui.onNodeWithTag("pluginCode")
         val script = "return 12345;"
+        // The confirmation lives in a separate window. Observe each open
+        // and close before looking up a button in the next window.
+        fun confirm(action: String) {
+            rendered("脚本尚未保存")
+            rendered(action)
+            text(action).performClick()
+            ui.waitUntil(10_000) { ui.onAllNodes(hasText("脚本尚未保存")).fetchSemanticsNodes().isEmpty() }
+        }
         editor.performScrollTo().performTextReplacement(script)
         back()
-        text("脚本尚未保存").assertIsDisplayed()
-        text("继续编辑").performClick()
+        confirm("继续编辑")
         editor.assertTextContains(script)
-        text("新建").performScrollTo().performClick()
-        text("继续编辑").performClick()
+        text("新建").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        confirm("继续编辑")
         editor.assertTextContains(script)
         icon("返回设置").performClick()
-        text("丢弃修改").performClick()
+        confirm("丢弃修改")
         editor.assertDoesNotExist()
         // Re-entering the editor creates a new draft guard. Back must consult
         // this visit's draft, not the clean guard from the previous visit.
@@ -890,7 +897,7 @@ class DirectUiTest {
         editor.performScrollTo().assertTextContains(before.first().code)
         editor.performTextReplacement("return 67890;")
         back()
-        text("丢弃修改").assertIsDisplayed().performClick()
+        confirm("丢弃修改")
         editor.assertDoesNotExist()
         icon("返回对话").assertIsDisplayed()
         assertEquals(before, model.plugins.value)

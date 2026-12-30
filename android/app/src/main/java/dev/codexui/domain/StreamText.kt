@@ -18,10 +18,20 @@ class StreamText private constructor(
     @Volatile private var cached = flat
     @Volatile private var blankCache = blank
 
-    override fun toString(): String = cached ?: buildString(length) {
-        append(blocks[0], start, blocks[0].length)
-        for (i in 1 until blocks.size) append(blocks[i])
-    }.also { cached = it }
+    override fun toString(): String {
+        cached?.let { return it }
+        // Copy directly into a single exact-size buffer, including when the
+        // first block is a suffix. No temporary substrings or builder growth.
+        val chars = CharArray(length)
+        var position = 0
+        for (i in blocks.indices) {
+            val block = blocks[i]
+            val from = if (i == 0) start else 0
+            block.toCharArray(chars, position, from, block.length)
+            position += block.length - from
+        }
+        return chars.concatToString().also { cached = it }
+    }
 
     // Group membership is checked on every reply delta. Don't flatten even
     // when a long whitespace-only prefix is followed by its first visible text.
