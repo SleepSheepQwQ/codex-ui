@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
@@ -460,6 +461,74 @@ class DirectUiTest {
     }
 
     @Test
+    fun expandedOutputSurvivesNavigationButStaysLocalToTheActiveChat() {
+        fun history(status: String, output: String) = """{"data":[{"id":"r","status":"$status","items":[
+            {"type":"commandExecution","id":"cmd","command":"demo","aggregatedOutput":"$output"}]}]}"""
+        val strip = ui.onNodeWithTag("activityStrip")
+        fun assertExpansion(expected: String) {
+            assertEquals(expected, strip.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        }
+
+        icon("历史会话").performClick()
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"},"model":"m","reasoningEffort":"high"}""")
+        server.reply("thread/turns/list", history("inProgress", "first"))
+        awaitState { it.ready && it.turnId == "r" }
+        strip.performClick()
+        text("查看输出").performClick()
+        text("first").assertIsDisplayed()
+        icon("设置").performClick()
+        server.send("""{"method":"item/commandExecution/outputDelta","params":{
+            "threadId":"t","turnId":"r","itemId":"cmd","delta":" second"}}""")
+        server.sendFixture("delta")
+        server.sendFixture("completed")
+        server.send("""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r",
+            "tokenUsage":{"modelContextWindow":5000,"last":{"inputTokens":1250}}}}""")
+        awaitState { !it.busy && it.usage?.lastInputTokens == 1250L }
+        back()
+        rendered("hello!")
+        assertExpansion("已展开")
+        text("first second").assertIsDisplayed()
+        ui.onNodeWithTag("chatDetails").assertTextContains("m · high · 上下文 25%")
+
+        // The same thread in a read-only dialog is a different reading surface.
+        icon("历史会话").performClick()
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history("completed", "preview"))
+        awaitState { it.ready }
+        assertExpansion("已收起")
+        strip.performClick()
+        text("查看输出").assertIsDisplayed()
+        text("preview").assertDoesNotExist()
+        text("关闭").performClick()
+        icon("返回对话").performClick()
+        assertExpansion("已展开")
+        text("first second").assertIsDisplayed()
+
+        // Reuse both IDs in a different thread. Neither toggle may carry over.
+        icon("历史会话").performClick()
+        icon("会话操作").performClick()
+        text("刷新").performClick()
+        server.reply("thread/list", """{"data":[{"id":"other","name":"Second"}]}""")
+        awaitState { !it.loadingThreads && it.threads.singleOrNull()?.id == "other" }
+        text("Second").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"other"},"model":"base"}""")
+        server.reply("thread/turns/list", history("interrupted", "different"))
+        awaitState { it.ready && it.threadId == "other" }
+        ui.onNodeWithTag("chatTitle").assertTextContains("Second")
+        ui.onNodeWithTag("chatDetails").assertTextContains("base · — · 上下文 —")
+        ui.onNodeWithTag("chatExecution").assertTextContains("已中断")
+        assertExpansion("已收起")
+        strip.performClick()
+        text("different").assertDoesNotExist()
+        text("查看输出").performClick()
+        text("different").assertIsDisplayed()
+        text("first second").assertDoesNotExist()
+        server.assertIdle()
+    }
+
+    @Test
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
@@ -889,17 +958,29 @@ class DirectUiTest {
     fun resumeAfterRestartKeepsDraft() {
         startTurn()
         server.sendFixture("completed")
-        awaitState { it.lastTurnStatus == "completed" }
+        server.send("""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r",
+            "tokenUsage":{"modelContextWindow":5000,"last":{"inputTokens":1250}}}}""")
+        awaitState { it.lastTurnStatus == "completed" && it.usage?.lastInputTokens == 1250L }
         text("hello!").assertIsDisplayed()
+        val details = ui.onNodeWithTag("chatDetails")
+        details.assertTextContains("base · — · 上下文 25%")
         compose("still editing")
         server.restart()
         server.handshake()
+        awaitState { it.connection == ConnectionStatus.RESTORING }
+        ui.onNodeWithTag("chatTitle").assertTextContains("新对话")
+        ui.onNodeWithTag("chatExecution").assertTextContains("—")
+        details.assertTextContains("— · — · 上下文 —")
         val resume = server.reply("thread/resume", """{"thread":{"id":"t"}}""")
         assertEquals("t", resume.getValue("threadId").jsonPrimitive.content)
         server.reply("thread/turns/list", """{"data":[{"id":"r","status":"completed",
             "items":[{"id":"i","type":"agentMessage","text":"recovered"}]}]}""")
+        awaitState { it.ready && it.lastAgentText == "recovered" && it.loadingModels }
+        details.assertTextContains("— · — · 上下文 —")
         server.loadLists()
-        awaitState { it.ready && it.lastAgentText == "recovered" && it.models.size == 2 }
+        awaitState { it.ready && !it.loadingThreads && !it.loadingModels && it.models.size == 2 }
+        ui.onNodeWithTag("chatTitle").assertTextContains("Device history")
+        details.assertTextContains("base · — · 上下文 —")
         text("recovered").assertIsDisplayed()
         ui.onNodeWithTag("composer").assertTextContains("still editing")
         icon("发送").assertIsEnabled()

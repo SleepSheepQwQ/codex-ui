@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,19 +51,29 @@ import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.currentDisplay
 import dev.codexui.ui.settings.touchHeight
 
+// Keep the live chat's reading state while other pages replace it. A preview
+// owns a separate instance, even when it shows the currently active thread.
+internal class ConversationViewport(val scroll: LazyListState) {
+    val expanded = mutableStateMapOf<String, Boolean>()
+    val visibleOutputs = mutableStateMapOf<String, Boolean>()
+}
+
+@Composable
+internal fun rememberConversationViewport(state: ConversationState) = key(state.endpoint, state.threadId) {
+    val scroll = rememberLazyListState()
+    remember(scroll) { ConversationViewport(scroll) }
+}
+
 @Composable
 internal fun Conversation(
     state: ConversationState,
     onOlder: (() -> Unit)? = null,
     parse: (String) -> List<ReplyBlock> = ::parseReply,
-    scroll: LazyListState? = null,
-) = key(state.threadId) {
+    viewport: ConversationViewport = rememberConversationViewport(state),
+) = key(viewport) {
     val renderer = remember(parse) { ReplyRenderer(parse) }
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
-    // The lazy row key changes when a tool-only row moves under a new reply.
-    val visibleOutputs = remember { mutableStateMapOf<String, Boolean>() }
-    val list = scroll ?: rememberLazyListState()
+    val list = viewport.scroll
     // In a reversed list, a tall reply grows *above* the bottom anchor. If
     // reading within it, keep its top in place as more lines arrive.
     LaunchedEffect(list) {
@@ -110,11 +121,11 @@ internal fun Conversation(
         items(rows, key = { it.key }, contentType = { it.message?.type ?: "activity" }) { row ->
             // Keep expansion keyed to the first tool even when a reply takes over its row.
             val first = row.activity.firstOrNull()
-            val open = first != null && expanded[first.key] == true
+            val open = first != null && viewport.expanded[first.key] == true
             val outcome = first?.turnId?.let { state.finishedTurns[it] }
-            MessageRow(row, renderer, visibleOutputs, open, outcome) {
+            MessageRow(row, renderer, viewport.visibleOutputs, open, outcome) {
                 if (first != null) {
-                    if (open) expanded.remove(first.key) else expanded[first.key] = true
+                    if (open) viewport.expanded.remove(first.key) else viewport.expanded[first.key] = true
                 }
             }
         }
@@ -200,6 +211,7 @@ private fun ActivityStrip(
     Surface(color = color, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.testTag("activityStrip")
+                .semantics { stateDescription = if (open) "已展开" else "已收起" }
                 .clickable(role = Role.Button, onClickLabel = if (open) "收起过程" else "展开过程", onClick = onToggle)
                 .touchHeight()
                 .padding(horizontal = 10.dp, vertical = 5.dp),

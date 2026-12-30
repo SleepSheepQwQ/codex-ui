@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,7 +56,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,6 +85,7 @@ import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
 import dev.codexui.ui.conversation.Conversation
+import dev.codexui.ui.conversation.rememberConversationViewport
 import dev.codexui.ui.plugin.PluginEditor
 import dev.codexui.ui.plugin.PluginEdits
 import dev.codexui.ui.settings.AppDisplay
@@ -134,7 +133,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val settings = page != null
     val homeScroll = rememberScrollState()
-    val chatScroll = key(state.endpoint, state.threadId) { rememberLazyListState() }
+    val chatViewport = rememberConversationViewport(state)
     var details by rememberSaveable { mutableStateOf(true) }
     val edits = remember(page) { PluginEdits() }
     var history by rememberSaveable { mutableStateOf(false) }
@@ -333,7 +332,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     onConfigure = viewModel::configureThread,
                     onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
                 )
-                else -> Conversation(state, onOlder = viewModel::olderTurns, scroll = chatScroll)
+                else -> Conversation(state, onOlder = viewModel::olderTurns, viewport = chatViewport)
             }
         }
     }

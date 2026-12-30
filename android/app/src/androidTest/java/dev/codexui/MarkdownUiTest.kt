@@ -8,19 +8,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -49,6 +56,12 @@ import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+private class TestClipboard : ClipboardManager {
+    var value: AnnotatedString? = null
+    override fun getText() = value
+    override fun setText(annotatedString: AnnotatedString) { value = annotatedString }
+}
+
 @RunWith(AndroidJUnit4::class)
 class MarkdownUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
@@ -57,13 +70,51 @@ class MarkdownUiTest {
         ui.waitUntil(10_000) { ui.onAllNodes(hasText(text)).fetchSemanticsNodes().size == 1 }
     }
 
+    @Test fun longPressCopiesSelectedWordWithoutReplacingTheWholeReplyAction() {
+        val clipboard = TestClipboard()
+        // Exercise the real selection gesture and copy callback without relying
+        // on the device's system menu language or reading its clipboard.
+        val toolbar = object : TextToolbar {
+            var copySelection: (() -> Unit)? = null
+            override val status get() = if (copySelection == null) TextToolbarStatus.Hidden else TextToolbarStatus.Shown
+            override fun hide() { copySelection = null }
+            override fun showMenu(
+                rect: Rect,
+                onCopyRequested: (() -> Unit)?,
+                onPasteRequested: (() -> Unit)?,
+                onCutRequested: (() -> Unit)?,
+                onSelectAllRequested: (() -> Unit)?,
+            ) { copySelection = onCopyRequested }
+        }
+        val source = "left **selected** right"
+        val items = listOf(
+            StreamItem("u", "userMessage", "question"),
+            StreamItem("a", "agentMessage", source, completed = true),
+        )
+        val state = ConversationState(items = items.associateBy { it.key })
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CompositionLocalProvider(LocalClipboardManager provides clipboard, LocalTextToolbar provides toolbar) {
+                    CodexUiTheme { Conversation(state) }
+                }
+            }
+        }
+        waitFor("left selected right")
+        ui.onNode(hasText("question") and hasAnyAncestor(hasContentDescription("你")), useUnmergedTree = true)
+            .assertIsDisplayed()
+        ui.onNode(hasText("left selected right") and hasAnyAncestor(hasContentDescription("Codex")),
+            useUnmergedTree = true).performTouchInput { longClick() }
+        ui.runOnIdle {
+            checkNotNull(toolbar.copySelection) { "Selection did not offer Copy" }.invoke()
+            assertEquals("selected", clipboard.value?.text)
+        }
+        ui.onNodeWithContentDescription("复制原文").performClick()
+        assertEquals(source, ui.runOnIdle { clipboard.value?.text })
+    }
+
     @Test fun narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes() {
         val night = mutableStateOf(false)
-        val copied = object : ClipboardManager {
-            var value: AnnotatedString? = null
-            override fun getText() = value
-            override fun setText(annotatedString: AnnotatedString) { value = annotatedString }
-        }
+        val copied = TestClipboard()
         val opened = mutableListOf<String>()
         val handler = object : UriHandler {
             override fun openUri(uri: String) { opened += uri }
