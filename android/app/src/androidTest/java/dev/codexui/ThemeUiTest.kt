@@ -125,6 +125,7 @@ class ThemeUiTest {
         val context = instrumentation.targetContext
         // Never override the regular app's mode or the device-wide preference.
         val label = when (context.packageName) {
+            "dev.codexui.preview.perf" -> "Codex UI Perf"
             "dev.codexui.preview.chat" -> "Codex UI Chat"
             "dev.codexui.preview.settings" -> "Codex UI Settings"
             "dev.codexui.preview.layout" -> "Codex UI Layout"

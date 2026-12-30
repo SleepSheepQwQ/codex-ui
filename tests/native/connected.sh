@@ -2,21 +2,18 @@
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
 comparison_status=0
-if [[ -d perf-baseline/android ]]; then
+if [[ ${1:-single} == compare ]]; then
     # Compare identical focused runs, never a filtered run against the full suite.
-    for driver in android/app/src/androidTest/java/dev/codexui/{ChatPerformanceTest,DirectUiTest}.kt; do
-        cp "$driver" "perf-baseline/$driver"
-    done
     for pass in 1-baseline 2-current 3-current 4-baseline; do
-        project=android
-        if [[ $pass == *-baseline ]]; then project=perf-baseline/android; fi
+        task=(connectedPerformanceAndroidTest)
+        if [[ $pass == *-baseline ]]; then task=(-PcodexCompareDebug=true connectedDebugAndroidTest); fi
         evidence="$PWD/perf-pairs/$pass"
         mkdir -p "$evidence"
-        pushd "$project" >/dev/null
+        pushd android >/dev/null
         echo "Performance pass $pass"
         adb logcat -c
-        gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
-          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines' \
+        gradle -PcodexPreview=perf "${task[@]}" --daemon \
+          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines,dev.codexui.ListRendererTest#plainTextScroll' \
           || comparison_status=$?
         adb logcat -d -v raw CodexUiMarkdown:I CodexUiChat:I "*:S" | tee "$evidence/metrics.txt"
         # Isolate evidence and force fresh results even for two consecutive runs
@@ -35,7 +32,7 @@ cd android
 adb logcat -c
 metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I CodexUiChat:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
-gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon
+gradle -PcodexPreview=perf connectedPerformanceAndroidTest --daemon
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
@@ -89,6 +86,7 @@ required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSa
 required.add(("dev.codexui.ChatPerformanceTest", "openLogsKeepTheirAnchorAndRefreshAfterFolding"))
 required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
 required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
+required.add(("dev.codexui.ListRendererTest", "plainTextScroll"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
         key = (case.get("classname"), case.get("name"))
@@ -109,8 +107,8 @@ for theme in ("light", "dark"):
 # Require every scenario and round, without imposing a timing threshold on CI.
 samples, = Path("app/build/outputs/connected_android_test_additional_output").rglob("chat-frames.txt")
 header, *lines = samples.read_text().splitlines()
-expected = {(case, r) for r in range(1, 4) for case in ("open", "more", "output", "hide", "close")}
-expected.update(("scroll", r, n, d) for r in range(1, 4) for n in (0, 10) for d in (0, 600))
+expected = {(case, r) for r in range(4) for case in ("open", "more", "output", "hide", "close")}
+expected.update(("scroll", r, n, d) for r in range(4) for n in (0, 10) for d in (0, 600))
 for line in lines:
     fields = dict(pair.split("=") for pair in line.split())
     key = (fields.pop("case"), int(fields.pop("round")))
@@ -146,4 +144,4 @@ if (( comparison_status )); then
     echo "No matched samples: comparison instrumentation failed" >&2
     exit "$comparison_status"
 fi
-python3 -B ../tests/native/performance.py | tee -a stream-metrics.txt
+python3 -B ../tests/native/performance.py "${1:-single}" | tee -a stream-metrics.txt

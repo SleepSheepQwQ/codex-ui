@@ -7,8 +7,8 @@ from unittest.mock import call, patch
 from verify_preview import BEGIN, END, verify
 
 APP = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.codexui.preview.chat">
-    <application android:label="Codex UI Chat">
+    package="dev.codexui.preview.perf">
+    <application android:label="Codex UI Perf">
         <activity android:name="dev.codexui.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -18,8 +18,8 @@ APP = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
     </application>
 </manifest>"""
 TEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.codexui.preview.chat.test">
-    <instrumentation android:targetPackage="dev.codexui.preview.chat"/>
+    package="dev.codexui.preview.perf.test">
+    <instrumentation android:targetPackage="dev.codexui.preview.perf"/>
 </manifest>"""
 CERT = f"{BEGIN}\nYWJj\n{END}\n"
 OTHER = f"{BEGIN}\nZGVm\n{END}\n"
@@ -56,17 +56,21 @@ class PreviewTest(unittest.TestCase):
             self.check_pair(APP, TEST, CERT, subprocess.CalledProcessError(1, "apksigner", CERT))
 
     def test_wrong_app_or_split_launcher_filter(self):
-        for app in (APP.replace(".preview.chat", ""), APP.replace(".chat", ""),
-                    APP.replace(".chat", ".layout"), APP.replace(".chat", ".settings"),
-                    APP.replace(" UI Chat", " UI Settings"),
+        for app in (APP.replace(".preview.perf", ""), APP.replace(".perf", ""),
+                    APP.replace(".perf", ".chat"), APP.replace(".perf", ".settings"),
+                    APP.replace(" UI Perf", " UI Chat"),
                     APP.replace("true", "false"), APP.replace("MainActivity", "OtherActivity"),
                     APP.replace("<category", "</intent-filter><intent-filter><category")):
             with self.subTest(app=app), self.assertRaises(SystemExit):
                 self.check_pair(app, TEST)
 
+    def test_debuggable_preview_is_rejected(self):
+        with self.assertRaisesRegex(SystemExit, "debuggable"):
+            self.check_pair(APP.replace("<application ", '<application android:debuggable="true" '), TEST)
+
     def test_wrong_or_ambiguous_instrumentation(self):
-        for tests in (TEST.replace(".test", ".other"), TEST.replace('.chat"', '"'),
-                      TEST.replace('.chat"', '.layout"'), TEST.replace('.chat"', '.settings"'),
+        for tests in (TEST.replace(".test", ".other"), TEST.replace('.perf"', '"'),
+                      TEST.replace('.perf"', '.chat"'), TEST.replace('.perf"', '.settings"'),
                       TEST.replace("<instrumentation", "<instrumentation/><instrumentation")):
             with self.subTest(tests=tests), self.assertRaises(SystemExit):
                 self.check_pair(APP, tests)

@@ -96,7 +96,7 @@ internal fun Conversation(
     val expanded = viewport.expanded.toMap()
     val layout = remember(rows, expanded) { ChatLayout(rows, expanded) }
     val outputIndex = remember { OutputIndex() }
-    val ranges = buildMap<String, List<IntRange>> {
+    val ranges = if (viewport.visibleOutputs.isEmpty()) emptyMap() else buildMap<String, List<IntRange>> {
         for (id in viewport.visibleOutputs.keys) {
             if (!layout.showsTool(id)) continue
             val output = state.items[id]?.output ?: continue
@@ -181,11 +181,12 @@ internal fun Conversation(
             when (entry) {
                 is ChatEntry.Body -> {
                     val item = state.items.getValue(entry.key)
-                    MessageRow(ConversationRow(item), renderer, viewport.visibleOutputs,
+                    MessageRow(remember(item) { ConversationRow(item) }, renderer, viewport.visibleOutputs,
                         showActions = entry.row.activity.isEmpty())
                 }
                 is ChatEntry.Strip -> {
-                    val row = entry.row.resolve(state.items)
+                    val resolver = remember(entry.row) { VisibleStrip(entry.row) }
+                    val row = resolver.resolve(state.items)
                     val first = row.activity.first()
                     val open = expanded[first.key] == true
                     MessageActions(row, open, first.turnId?.let { state.finishedTurns[it] }) {
@@ -213,7 +214,8 @@ internal fun Conversation(
                 }
                 is ChatEntry.Output -> {
                     val item = state.items.getValue(entry.id)
-                    OutputBlock(entry.key, item.output.substring(entry.range), item.containerColor())
+                    val text = remember(item.output, entry.range) { item.output.substring(entry.range) }
+                    OutputBlock(entry.key, text, item.containerColor())
                 }
             }
         }

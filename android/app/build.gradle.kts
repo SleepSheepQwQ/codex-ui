@@ -16,8 +16,8 @@ android {
         applicationId = "dev.codexui"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.1.10"
+        versionCode = 12
+        versionName = "1.1.11"
         manifestPlaceholders["appLabel"] = "Codex UI"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,12 +25,15 @@ android {
     // Use the same schema-checked frames as the JVM tests, never in the shipped APK.
     sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
 
+    testBuildType = if (previewDebug == "perf" && providers.gradleProperty("codexCompareDebug").orNull != "true")
+        "performance" else "debug"
     buildTypes {
         getByName("debug") {
-            if (previewDebug in listOf("true", "layout", "settings", "chat")) {
+            if (previewDebug in listOf("true", "layout", "settings", "chat", "perf")) {
                 applicationIdSuffix = if (previewDebug == "true") ".preview" else ".preview.$previewDebug"
                 versionNameSuffix = "-preview"
                 manifestPlaceholders["appLabel"] = when (previewDebug) {
+                    "perf" -> "Codex UI Perf"
                     "chat" -> "Codex UI Chat"
                     "settings" -> "Codex UI Settings"
                     "layout" -> "Codex UI Layout"
@@ -40,6 +43,16 @@ android {
         }
         release {
             isMinifyEnabled = false
+        }
+        // A separate preview, never an install over Chat or a signed release.
+        create("performance") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".preview.perf"
+            versionNameSuffix = "-preview"
+            manifestPlaceholders["appLabel"] = "Codex UI Perf"
         }
     }
     buildFeatures {
@@ -52,7 +65,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        // Compose compiler 1.5.14: skip unchanged rows even with a renderer
+        // parameter, and memoize callbacks capturing the same objects.
+        freeCompilerArgs += listOf("-P", "plugin:androidx.compose.compiler.plugins.kotlin:experimentalStrongSkipping=true")
+    }
 }
 
 dependencies {
@@ -77,6 +95,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.recyclerview:recyclerview:1.3.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.7.4")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

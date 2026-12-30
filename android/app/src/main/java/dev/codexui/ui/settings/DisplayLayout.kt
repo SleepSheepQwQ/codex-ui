@@ -80,12 +80,26 @@ internal fun Sized(element: Element?, content: @Composable () -> Unit) {
     }
     val (system, scale) = screen
     val controls = scale.controls / 100f * scale.factor(element)
+    // Most rows inherit the device scale. Do not install a new density and
+    // touch-size provider for each of them. A scaled parent must still be
+    // reset when its child intentionally uses the original system size.
+    // Never switch the root, editor or input between composition sites: they
+    // own remembered UI state that must survive a change of scale.
+    val inherited = LocalDensity.current
+    val target = (48f / controls.coerceAtMost(1f)).dp
     val density = remember(system, controls, scale.text, scale.controls) {
         Density(system.density * controls, system.fontScale * scale.text / scale.controls)
     }
+    if ((element == Element.REPLY || element == Element.USER || element == Element.OUTPUT ||
+            element == Element.ACTIVITY || element == Element.SPEAKER) &&
+        inherited.density == density.density && inherited.fontScale == density.fontScale &&
+        LocalMinimumInteractiveComponentSize.current == target) {
+        content()
+        return
+    }
     CompositionLocalProvider(
         LocalDensity provides density,
-        LocalMinimumInteractiveComponentSize provides (48f / controls.coerceAtMost(1f)).dp,
+        LocalMinimumInteractiveComponentSize provides target,
         content = content,
     )
 }

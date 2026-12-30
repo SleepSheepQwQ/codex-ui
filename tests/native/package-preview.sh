@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Keep the exact pair produced by connectedDebugAndroidTest, not a rebuild
+# Keep the exact pair produced by connectedPerformanceAndroidTest, not a rebuild
 # signed with a different runner's debug key. Run from the repository root.
 set -euo pipefail
 tools=$(find "${ANDROID_HOME:?}/build-tools" -mindepth 1 -maxdepth 1 -type d |
     sort -V | tail -n 1)
 analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
 [[ -x "$analyzer" && -x "$tools/apksigner" ]]
-app=android/app/build/outputs/apk/debug/app-debug.apk
-test_apk=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+app=android/app/build/outputs/apk/performance/app-performance.apk
+test_apk=android/app/build/outputs/apk/androidTest/performance/app-performance-androidTest.apk
 
 python3 tests/native/verify_preview.py "$analyzer" "$tools/apksigner" "$app" "$test_apk"
 

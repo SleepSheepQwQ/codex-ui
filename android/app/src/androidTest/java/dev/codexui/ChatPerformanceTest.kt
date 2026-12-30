@@ -1,5 +1,6 @@
 package dev.codexui
 
+import android.content.pm.ApplicationInfo
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
@@ -49,7 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicLong
 
-// In-process Debug regression samples, not a release benchmark. Use real
+// In-process regression samples, not a release benchmark. Use real
 // Window frames, not the Compose test clock, for elapsed times.
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -152,7 +153,8 @@ class ChatPerformanceTest {
         val fixture = mutableStateOf(1)
         ui.activityRule.scenario.onActivity { activity ->
             val display = requireNotNull(activity.window.decorView.display)
-            results += "build=debug hz=${display.refreshRate} rows=200 outputUnits=19992"
+            val debug = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+            results += "build=${if (debug) "debug" else "performance"} hz=${display.refreshRate} rows=200 outputUnits=19992"
             activity.setContent {
                 CodexUiTheme {
                     key(fixture.value) {
@@ -162,7 +164,8 @@ class ChatPerformanceTest {
                 }
             }
         }
-        for (round in 1..3) {
+        // Round zero captures first exposure, not a process cold start.
+        for (round in 0..3) {
             // Don't carry fling velocity, a partially scrolled lazy item or
             // a pending remeasure from the preceding gesture into a click.
             ui.runOnIdle {

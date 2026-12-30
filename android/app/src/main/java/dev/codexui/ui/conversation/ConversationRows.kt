@@ -99,6 +99,20 @@ internal class ConversationRowKeys(row: ConversationRow) {
     )
 }
 
+// A lazy slot owns this cache, not the history. A delta in a different turn
+// must not allocate a new tool list or invalidate an unchanged strip's actions.
+internal class VisibleStrip(private val keys: ConversationRowKeys) {
+    private var last: ConversationRow? = null
+
+    fun resolve(items: Map<String, StreamItem>): ConversationRow {
+        val old = last
+        if (old != null && old.message === keys.message?.let { items.getValue(it) } &&
+            keys.activity.indices.all { old.activity[it] === items.getValue(keys.activity[it]) }
+        ) return old
+        return keys.resolve(items).also { last = it }
+    }
+}
+
 // No text in the lazy index: corrected outputs of equal length still resolve
 // from the newest snapshot. Prefixes cannot collide with numeric StreamItem keys.
 internal sealed interface ChatEntry {

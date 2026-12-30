@@ -96,7 +96,7 @@ private class FreshPreviewPreferences : ExternalResource() {
 
     override fun before() {
         check(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout",
-            "dev.codexui.preview.settings", "dev.codexui.preview.chat"))
+            "dev.codexui.preview.settings", "dev.codexui.preview.chat", "dev.codexui.preview.perf"))
         check(stores.all { it.all.isEmpty() }) {
             "Use a fresh preview on a dedicated test device. Existing preferences were not modified."
         }
@@ -990,7 +990,7 @@ class DirectUiTest {
             node.assertIsDisplayed()
             check(ui.runOnIdle { counts.getOrDefault(area, 0) > 0 })
             val window = if (area == "preview") requireNotNull(dialog) else ui.activity.window
-            for (round in 1..3) for (deltas in listOf(0, 600)) {
+            for (round in 0..3) for (deltas in listOf(0, 600)) {
                 val frames = mutableListOf<Long>()
                 var dropped = 0
                 val listener = Window.OnFrameMetricsAvailableListener { _, frame, lost ->
@@ -1004,13 +1004,16 @@ class DirectUiTest {
                     window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
                 }
                 try {
-                    for (batch in 0 until 6) {
+                    // Longer samples on short pages, still exactly 600 updates.
+                    val batches = if (area == "settings" || area == "preview") 24 else 6
+                    for (batch in 0 until batches) {
                         if (deltas != 0) {
-                            val start = batch % 2 * 100
-                            for (n in start + 1..start + 100) append(n, ".")
-                            val expected = "row-${start + 100}$suffix."
+                            val size = deltas / batches
+                            val start = batch * size % 200
+                            for (n in start + 1..start + size) append(n, ".")
+                            val expected = "row-${start + size}$suffix."
                             awaitState { it.lastAgentText == expected }
-                            if (start > 0) suffix += "."
+                            if (start + size == 200) suffix += "."
                         }
                         node.performTouchInput {
                             if ((batch % 2 == 0) == reverse) swipeDown(startY = bottom * .2f, endY = bottom * .8f)

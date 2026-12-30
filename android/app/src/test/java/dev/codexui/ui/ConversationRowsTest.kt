@@ -15,6 +15,7 @@ import dev.codexui.ui.conversation.ConversationRowKeys
 import dev.codexui.ui.conversation.ChatLayout
 import dev.codexui.ui.conversation.OutputIndex
 import dev.codexui.ui.conversation.ToggleAnchor
+import dev.codexui.ui.conversation.VisibleStrip
 import dev.codexui.ui.conversation.outputRanges
 import dev.codexui.domain.TokenUsage
 import dev.codexui.domain.ConnectionStatus
@@ -28,6 +29,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationRowsTest {
+    @Test fun visibleStripReusesOnlyUnchangedToolsAndReply() {
+        val log = StreamItem("log", "commandExecution", "test", "t1", output = "old")
+        val body = StreamItem("a", "agentMessage", "first", "t1")
+        val other = body.copy(turnId = "t2")
+        val items = listOf(log, body, other).associateBy { it.key }
+        val resolver = VisibleStrip(ConversationRowKeys(conversationRows(items.values).first()))
+        val initial = resolver.resolve(items)
+        assertSame(initial, resolver.resolve(items + (other.key to other.copy(text = "second"))))
+        val changed = items + (log.key to log.copy(output = "new", completed = true, status = "failed"))
+        val updated = resolver.resolve(changed)
+        assertEquals("new", updated.activity.single().output)
+        assertEquals(1, updated.summary().failures)
+        assertEquals("corrected", resolver.resolve(changed + (body.key to body.copy(text = "corrected"))).message?.text)
+        assertEquals(initial, resolver.resolve(items))
+    }
+
     @Test fun deltasDoNotInvalidateUnrelatedSurfacesButUsageAndDisconnectDo() {
         val active = ConversationState(threadId = "t", connection = ConnectionStatus.CONNECTED)
         val next = active.copy(items = mapOf("a" to StreamItem("a", "agentMessage", "new")), lastAgentText = "new")
