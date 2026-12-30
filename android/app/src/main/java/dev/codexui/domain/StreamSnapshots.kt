@@ -5,10 +5,20 @@ import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
 
-// Keep one edge, not a chain of snapshots. Readers can distinguish a single
-// changed log from several changes coalesced between two UI frames.
-internal class OutputRevision(val key: String, val previous: Any?) {
-    val token = Any()
+// A run starts just before the first of any number of edits to the same log.
+// Keep only opaque identities, never the previous revision or its snapshot.
+internal class OutputRevision(val key: String, previous: OutputRevision?) {
+    private val token = Any()
+    private val beforeRun: Any = when {
+        previous == null -> Any() // Independent restores must not share a root.
+        previous.key == key -> previous.beforeRun
+        else -> previous.token
+    }
+
+    // Two branches from one snapshot can start different runs at the same
+    // token. Only a shared key guarantees every other output is identical.
+    fun onlyThisLogChangedSince(other: OutputRevision): Boolean =
+        beforeRun === other.token || (key == other.key && beforeRun === other.beforeRun)
 }
 
 // Preserve insertion order, including corrections to an earlier item. The
@@ -50,7 +60,7 @@ internal fun Map<String, StreamItem>.withItem(
         (item.type != "agentMessage" || old.body.isBlank() == item.body.isBlank())
     val grouping = if (sameGroup && snapshot != null) snapshot.grouping else Any()
     val outputs = if (snapshot != null && old?.log === item.log) snapshot.outputs
-        else OutputRevision(key, snapshot?.outputs?.token)
+        else OutputRevision(key, snapshot?.outputs)
     return StreamItems((snapshot?.data ?: toPersistentMap()).put(key, item), grouping, key, outputs)
 }
 

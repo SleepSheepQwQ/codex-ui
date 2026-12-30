@@ -98,8 +98,8 @@ internal fun Conversation(
     val outputIndex = remember { OutputIndex() }
     val openOutputs = viewport.visibleOutputs.toMap()
     val outputs = remember(layout, openOutputs) { VisibleOutputs(layout, openOutputs.keys, outputIndex::ranges) }
-    val ranges = outputs.resolve(state.items)
-    val entries = remember(layout, ranges) { layout.entries(ranges) }
+    val snapshot = outputs.resolve(state.items)
+    val entries = snapshot.entries
     val pendingAnchor = remember { mutableStateOf<ToggleAnchor?>(null) }
     SideEffect {
         outputIndex.retain(outputs.ids)
@@ -107,7 +107,7 @@ internal fun Conversation(
         // onClick can scroll the old list and pin an unrelated turn by key.
         pendingAnchor.value?.let { anchor ->
             pendingAnchor.value = null
-            anchor.resolve(entries, if (state.lastError == null) 0 else 1)?.let { list.requestScrollToItem(it) }
+            anchor.resolve(snapshot, if (state.lastError == null) 0 else 1)?.let { list.requestScrollToItem(it) }
         }
     }
     fun anchorToggle(key: String, count: Int, opening: Boolean, show: Int) {
@@ -198,7 +198,7 @@ internal fun Conversation(
                 is ChatEntry.Tool -> {
                     val id = entry.id
                     val item = state.items.getValue(id)
-                    val blocks = ranges[id].orEmpty().size
+                    val blocks = snapshot.ranges[id].orEmpty().size
                     ActivityDetail(item, viewport.visibleOutputs, outputBlocks = blocks,
                         onSelect = remember(id) { { selecting = id } },
                         onOutputChange = remember(id, item.log, blocks) {

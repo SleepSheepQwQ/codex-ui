@@ -6,6 +6,7 @@ import dev.codexui.domain.StreamText
 import dev.codexui.domain.outputRevision
 import dev.codexui.ui.settings.Element
 import kotlinx.collections.immutable.PersistentList
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 
@@ -147,9 +148,9 @@ internal sealed interface ChatEntry {
 // In reverse layout, newly revealed rows precede the button. A concurrent
 // delta or error banner can shift its predicted position before composition.
 internal class ToggleAnchor(private val key: String, private val predicted: Int, private val reveal: Int) {
-    fun resolve(entries: List<ChatEntry>, leading: Int): Int? {
+    fun resolve(snapshot: VisibleOutputs.Snapshot, leading: Int): Int? {
         val guess = predicted - leading
-        val index = if (entries.getOrNull(guess)?.key == key) guess else entries.indexOfFirst { it.key == key }
+        val index = if (snapshot.entries.getOrNull(guess)?.key == key) guess else snapshot.positions.buttonIndex(key)
         if (index < 0) return null
         return leading + (index - reveal).coerceAtLeast(0)
     }
@@ -229,37 +230,53 @@ internal class OutputIndex {
 // One instance per layout and expansion selection. A folded strip remembers
 // open logs in the viewport, but they must not participate in indexing.
 internal class VisibleOutputs(
-    layout: ChatLayout,
+    private val layout: ChatLayout,
     open: Set<String>,
     private val split: (String, StreamText) -> List<IntRange>,
 ) {
+    // Bind one immutable list to one set of ranges. Reusing a snapshot does
+    // not require Compose to compare a map of every open log on each delta.
+    class Snapshot(
+        val ranges: PersistentMap<String, List<IntRange>>,
+        val positions: ChatLayout.Positions,
+    ) {
+        val entries = positions.entries(ranges)
+    }
+
     val ids: Set<String> = open.filterTo(mutableSetOf()) { layout.showsTool(it) }
     private var previous: OutputRevision? = null
-    private var ranges = persistentMapOf<String, List<IntRange>>()
+    private var cached: Snapshot? = null
 
-    fun resolve(items: Map<String, StreamItem>): Map<String, List<IntRange>> {
-        if (ids.isEmpty()) return emptyMap()
+    fun resolve(items: Map<String, StreamItem>): Snapshot {
+        val prior = cached
         val current = items.outputRevision
         val last = previous
-        if (current != null && current === last) return ranges
-        if (current != null && last != null && current.previous === last.token) {
+        if (prior != null && (ids.isEmpty() || (current != null && current === last))) return prior
+        val ranges = prior?.ranges ?: persistentMapOf<String, List<IntRange>>()
+        var positions = prior?.positions
+        val next = if (current != null && last != null && current.onlyThisLogChangedSince(last)) {
             val id = current.key
-            if (id in ids) {
+            if (id !in ids) ranges else {
                 val blocks = split(id, items.getValue(id).log)
-                if (ranges[id] !== blocks) ranges = ranges.put(id, blocks)
+                val old = ranges[id]
+                if (old?.size != blocks.size) positions = null
+                if (old === blocks) ranges else ranges.put(id, blocks)
             }
         } else {
-            // Initial layout, restored maps and skipped updates cannot be
-            // inferred from the last changed key. Reconcile every open ID.
-            val next = ranges.builder()
+            // Restores and edits to multiple logs need every open ID. Compare
+            // counts per tool: two opposite changes can cancel in the total.
+            val updated = ranges.builder()
             for (id in ids) {
                 val log = items[id]?.log
-                if (log == null) next.remove(id) else next[id] = split(id, log)
+                val blocks = log?.let { split(id, it) }
+                if (ranges[id]?.size != blocks?.size) positions = null
+                if (blocks == null) updated.remove(id) else updated[id] = blocks
             }
-            ranges = next.build()
+            updated.build()
         }
         previous = current
-        return ranges
+        if (prior != null && next === ranges) return prior
+        return Snapshot(next, positions ?: layout.Positions(next)).also { cached = it }
     }
 }
 
@@ -288,35 +305,56 @@ internal class ChatLayout(rows: List<ConversationRowKeys>, expanded: Map<String,
 
     fun showsTool(id: String) = id in tools
 
-    private class Run(val id: String, val start: Int, val ranges: List<IntRange>, val cumulative: Int)
+    private class Run(val id: String, val start: Int, val count: Int, val cumulative: Int)
 
-    fun entries(outputs: Map<String, List<IntRange>>): List<ChatEntry> {
-        if (outputs.isEmpty()) return base
-        val runs = mutableListOf<Run>()
-        var added = 0
-        for ((id, position) in tools) {
-            val ranges = outputs[id] ?: continue
-            if (ranges.isEmpty()) continue
-            val start = position + added
-            added += ranges.size
-            runs.add(Run(id, start, ranges, added))
+    // The positions depend only on block counts. Each returned lazy list
+    // binds its own immutable ranges, including same-count boundary changes.
+    inner class Positions(outputs: Map<String, List<IntRange>>) {
+        private val runs = mutableListOf<Run>()
+
+        init {
+            var added = 0
+            if (outputs.isNotEmpty()) for ((id, position) in tools) {
+                val count = outputs[id]?.size ?: continue
+                if (count == 0) continue
+                val start = position + added
+                added += count
+                runs.add(Run(id, start, count, added))
+            }
         }
-        if (runs.isEmpty()) return base
-        return object : AbstractList<ChatEntry>() {
-            override val size = base.size + added
 
-            override fun get(index: Int): ChatEntry {
-                val found = runs.binarySearchBy(index) { it.start }
-                val preceding = if (found >= 0) found else -found - 2
-                if (preceding < 0) return base[index]
-                val run = runs[preceding]
-                val offset = index - run.start
-                return if (offset < run.ranges.size) {
-                    ChatEntry.Output(run.id, run.ranges[run.ranges.lastIndex - offset])
-                } else base[index - run.cumulative]
+        // A displaced toggle belongs to the skeleton. Skip whole runs instead
+        // of constructing every offscreen Output on the way to its button.
+        fun buttonIndex(key: String): Int {
+            var index = base.indexOfFirst { it.key == key }
+            if (index < 0) return -1
+            for (run in runs) {
+                if (run.start > index) break
+                index += run.count
+            }
+            return index
+        }
+
+        fun entries(ranges: Map<String, List<IntRange>>): List<ChatEntry> {
+            if (runs.isEmpty()) return base
+            return object : AbstractList<ChatEntry>() {
+                override val size = base.size + runs.last().cumulative
+
+                override fun get(index: Int): ChatEntry {
+                    val found = runs.binarySearchBy(index) { it.start }
+                    val preceding = if (found >= 0) found else -found - 2
+                    if (preceding < 0) return base[index]
+                    val run = runs[preceding]
+                    val offset = index - run.start
+                    return if (offset < run.count) {
+                        ChatEntry.Output(run.id, ranges.getValue(run.id)[run.count - 1 - offset])
+                    } else base[index - run.cumulative]
+                }
             }
         }
     }
+
+    fun entries(outputs: Map<String, List<IntRange>>): List<ChatEntry> = Positions(outputs).entries(outputs)
 }
 
 // Preserve every message as an independently keyed lazy item. Only process

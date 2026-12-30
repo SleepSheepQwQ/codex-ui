@@ -63,15 +63,15 @@ class ConversationRowsTest {
         val folded = ChatLayout(rows, emptyMap())
         val expanded = ChatLayout(rows, mapOf(first.key to true))
         val index = OutputIndex()
-        assertTrue(VisibleOutputs(folded, items.keys, index::ranges).resolve(items).isEmpty())
-        assertTrue(VisibleOutputs(expanded, emptySet(), index::ranges).resolve(items).isEmpty())
+        assertTrue(VisibleOutputs(folded, items.keys, index::ranges).resolve(items).ranges.isEmpty())
+        assertTrue(VisibleOutputs(expanded, emptySet(), index::ranges).resolve(items).ranges.isEmpty())
         assertTrue(first.outputTruncated)
         assertEquals(20_000, first.log.length)
         assertFalse(first.log.isMaterialized)
         assertFalse(second.log.isMaterialized)
 
         val visible = VisibleOutputs(expanded, setOf(second.key), index::ranges)
-        val ranges = visible.resolve(items)
+        val ranges = visible.resolve(items).ranges
         assertEquals(setOf(second.key), ranges.keys)
         assertFalse(first.log.isMaterialized)
         assertFalse(second.log.isMaterialized)
@@ -82,7 +82,7 @@ class ConversationRowsTest {
         assertEquals(original.drop(1) + "😀", first.output)
         val correction = second.withToolOutput("\n".repeat(20_000))
         val updated = items + (second.key to correction)
-        val latest = visible.resolve(updated)
+        val latest = visible.resolve(updated).ranges
         assertFalse(correction.outputTruncated)
         assertEquals(2500, latest.getValue(second.key).size)
         assertEquals("\n".repeat(20_000), correction.output)
@@ -165,21 +165,48 @@ class ConversationRowsTest {
     @Test fun longOutputAnchorUsesTheNewListAndTracksTheButtonAcrossConcurrentChanges() {
         val command = StreamItem("log", "commandExecution", "test", "t200", output = "x".repeat(19_992))
         val replies = (1..199).map { StreamItem("a", "agentMessage", "reply", "t$it") }
-        val rows = conversationRows(replies + command).asReversed().map(::ConversationRowKeys)
-        val layout = ChatLayout(rows, mapOf(command.key to true))
+        fun snapshot(items: List<StreamItem>, open: Boolean): VisibleOutputs.Snapshot {
+            val rows = conversationRows(items).asReversed().map(::ConversationRowKeys)
+            val layout = ChatLayout(rows, mapOf(command.key to true))
+            val outputs = if (open) setOf(command.key) else emptySet()
+            return VisibleOutputs(layout, outputs, OutputIndex()::ranges).resolve(items.associateBy { it.key })
+        }
         val chunks = outputRanges(command.output)
-        val closed = layout.entries(emptyMap())
-        val opened = layout.entries(mapOf(command.key to chunks))
+        val closed = snapshot(replies + command, false)
+        val opened = snapshot(replies + command, true)
         val button = "tool:${command.key}"
         val first = "output:0:${command.key}"
         val opening = ToggleAnchor(button, chunks.size, 1)
-        assertNotEquals(first, closed[chunks.lastIndex].key)
-        assertEquals(first, opened[requireNotNull(opening.resolve(opened, 0))].key)
+        assertNotEquals(first, closed.entries[chunks.lastIndex].key)
+        assertEquals(first, opened.entries[requireNotNull(opening.resolve(opened, 0))].key)
         // Another item and the error banner arrived between click and layout.
-        val shifted = listOf(ChatEntry.Tool("other")) + opened
-        assertEquals(first, shifted[requireNotNull(opening.resolve(shifted, 1)) - 1].key)
+        val shifted = snapshot(replies + command + command.copy(id = "other"), true)
+        assertEquals(first, shifted.entries[requireNotNull(opening.resolve(shifted, 1)) - 1].key)
         assertEquals(1, ToggleAnchor(button, 0, 0).resolve(closed, 1))
-        assertNull(opening.resolve(closed.drop(1), 0))
+        assertNull(opening.resolve(snapshot(replies, false), 0))
+    }
+
+    @Test fun displacedButtonsSkipAllThirtyLongLogs() {
+        val tools = (1..30).map { StreamItem("$it", "commandExecution", turnId = "t") }
+        val items = tools.associateBy { it.key }
+        val first = tools.first().key
+        val rows = conversationRows(tools).map(::ConversationRowKeys)
+        val layout = ChatLayout(rows, mapOf(first to true))
+        // A retained 20,000-newline log has 2,500 blocks. A failed prediction
+        // outside the list must not inspect any of their individual ranges.
+        val blocks = object : AbstractList<IntRange>() {
+            override val size = 2_500
+            override fun get(index: Int): IntRange = error("unexpected block read: $index")
+        }
+        val snapshot = VisibleOutputs(layout, items.keys) { _, _ -> blocks }.resolve(items)
+        val strip = tools.size * (blocks.size + 1)
+        assertEquals(strip + 1, snapshot.entries.size)
+        assertEquals(strip, ToggleAnchor("strip:$first", 0, 1).resolve(snapshot, 1))
+        for ((i, tool) in tools.asReversed().withIndex()) {
+            val anchor = ToggleAnchor("tool:${tool.key}", 0, 1)
+            assertEquals(i * (blocks.size + 1) + blocks.size, anchor.resolve(snapshot, 1))
+        }
+        assertNull(ToggleAnchor("tool:missing", 0, 0).resolve(snapshot, 1))
     }
 
     @Test fun sparseOutputsKeepOtherToolsAndMessagesAtTheRightIndices() {

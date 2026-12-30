@@ -9,6 +9,7 @@ import dev.codexui.ui.conversation.ChatEntry
 import dev.codexui.ui.conversation.ChatLayout
 import dev.codexui.ui.conversation.ConversationRowKeys
 import dev.codexui.ui.conversation.OutputIndex
+import dev.codexui.ui.conversation.ToggleAnchor
 import dev.codexui.ui.conversation.VisibleOutputs
 import dev.codexui.ui.conversation.conversationRows
 import kotlin.random.Random
@@ -72,11 +73,113 @@ class OutputIndexTest {
         val after = outputs.resolve(items)
         assertEquals(listOf(active), visited)
         assertNotSame(before, after)
-        assertEquals(reference(tools.first().output), before.getValue(active))
-        assertEquals(reference(tools.first().output + "\n".repeat(16)), after.getValue(active))
-        for (id in open - active) assertSame(before[id], after[id])
+        assertEquals(reference(tools.first().output), before.ranges.getValue(active))
+        assertEquals(reference(tools.first().output + "\n".repeat(16)), after.ranges.getValue(active))
+        for (id in open - active) assertSame(before.ranges[id], after.ranges[id])
         assertFalse(items.getValue(active).log.isMaterialized)
         assertFalse(items.getValue(hidden).log.isMaterialized)
+    }
+
+    @Test fun burstsVisitOneLogAndRebuildPositionsOnlyWhenItsBlockCountChanges() {
+        val log = "x".repeat(18_700)
+        val tools = (1..31).map { StreamItem("log$it", "commandExecution", turnId = "t", output = log) }
+        var items = emptyMap<String, StreamItem>()
+        for (tool in tools) items = items.withItem(tool)
+        val layout = ChatLayout(conversationRows(items.values).map(::ConversationRowKeys),
+            mapOf(tools.first().key to true))
+        val open = tools.take(30).mapTo(mutableSetOf()) { it.key }
+        val visited = mutableListOf<String>()
+        val index = OutputIndex()
+        val visible = VisibleOutputs(layout, open) { id, text ->
+            visited.add(id)
+            index.ranges(id, text)
+        }
+        val before = visible.resolve(items)
+        var previous = before
+        val active = tools[29].key
+        val hidden = tools.last().key
+        fun append(id: String) {
+            items = items.withItem(items.getValue(id).withToolOutput(".", append = true))
+        }
+        visited.clear()
+        var rebuilds = 0
+        repeat(75) { batch ->
+            repeat(8) { append(active) }
+            val current = visible.resolve(items)
+            if (previous.positions !== current.positions) rebuilds++
+            previous = current
+            val expected = reference(log + ".".repeat(8 * (batch + 1)))
+            val entries = current.entries
+            assertEquals(expected, current.ranges.getValue(active))
+            // Reversed: the last tool still has a button, just no output blocks.
+            assertEquals("tool:$hidden", entries.first().key)
+            val tail = entries[1] as ChatEntry.Output
+            assertEquals(active, tail.id)
+            assertEquals(expected.last(), tail.range)
+            assertEquals("tool:$active", entries[1 + expected.size].key)
+            assertFalse(items.getValue(active).log.isMaterialized)
+        }
+        assertEquals(List(75) { active }, visited)
+        assertEquals(2, rebuilds)
+        assertEquals(reference(log).last(), (before.entries[1] as ChatEntry.Output).range)
+        repeat(600) { append(hidden) }
+        assertSame(previous, visible.resolve(items))
+        assertEquals(75, visited.size)
+        assertEquals(log + ".".repeat(600), items.getValue(active).output)
+    }
+
+    @Test fun correctedBoundariesReusePositionsButOppositeResizesMoveTheToolAnchor() {
+        val a = StreamItem("a", "commandExecution", turnId = "t", output = "short")
+        val b = a.copy(id = "b").withToolOutput("x".repeat(390))
+        val items = emptyMap<String, StreamItem>().withItem(a).withItem(b)
+        val layout = ChatLayout(conversationRows(items.values).map(::ConversationRowKeys), mapOf(a.key to true))
+        val visible = VisibleOutputs(layout, items.keys, OutputIndex()::ranges)
+        val initial = visible.resolve(items)
+        val correction = "\n".repeat(8) + "y".repeat(382)
+        val corrected = items.withItem(b.withToolOutput("partial")).withItem(b.withToolOutput(correction))
+        val sameCount = visible.resolve(corrected)
+        assertSame(initial.positions, sameCount.positions)
+        assertEquals(384..389, (initial.entries.first() as ChatEntry.Output).range)
+        assertEquals(8..389, (sameCount.entries.first() as ChatEntry.Output).range)
+        val button = "tool:${b.key}"
+        assertEquals(button, sameCount.entries[2].key)
+        val anchor = ToggleAnchor(button, 2, 1)
+
+        // The new layout has just as many rows, but B lost the block A gained.
+        val moved = visible.resolve(corrected.withItem(a.withToolOutput(correction)).withItem(b.withToolOutput("ok")))
+        assertEquals(sameCount.entries.size, moved.entries.size)
+        assertNotSame(sameCount.positions, moved.positions)
+        assertEquals(listOf("output:0:${b.key}", button, "output:8:${a.key}", "output:0:${a.key}",
+            "tool:${a.key}", "strip:${a.key}"), moved.entries.map { it.key })
+        assertEquals(0, anchor.resolve(moved, 0))
+        assertEquals(1, anchor.resolve(sameCount, 0))
+        assertEquals(8..389, (sameCount.entries.first() as ChatEntry.Output).range)
+    }
+
+    @Test fun siblingBurstsShareAnOriginButOnlyTheSameKeyCanSkipOtherLogs() {
+        val a = StreamItem("Aa", "commandExecution", turnId = "t", output = "a")
+        val b = a.copy(id = "BB")
+        val c = a.copy(id = "c")
+        val base = emptyMap<String, StreamItem>().withItem(a).withItem(b).withItem(c)
+        val layout = ChatLayout(conversationRows(base.values).map(::ConversationRowKeys), mapOf(a.key to true))
+        val visited = mutableListOf<String>()
+        val index = OutputIndex()
+        val visible = VisibleOutputs(layout, base.keys) { id, log ->
+            visited.add(id)
+            index.ranges(id, log)
+        }
+        fun burst(tool: StreamItem, value: String) =
+            base.withItem(tool.withToolOutput("partial")).withItem(tool.withToolOutput(value))
+        visible.resolve(burst(a, "x".repeat(500)))
+        visited.clear()
+        val sibling = visible.resolve(burst(a, "x".repeat(800)))
+        assertEquals(listOf(a.key), visited)
+        assertEquals(3, sibling.ranges.getValue(a.key).size)
+        visited.clear()
+        val other = visible.resolve(burst(b, "\n".repeat(16)))
+        assertEquals(base.keys, visited.toSet())
+        assertEquals(listOf(0..0), other.ranges[a.key])
+        assertEquals(listOf(0..7, 8..15), other.ranges[b.key])
     }
 
     @Test fun skippedUpdatesBranchesAndRestoresReconcileEveryLog() {
@@ -90,8 +193,8 @@ class OutputIndexTest {
         fun check(items: Map<String, StreamItem>) {
             val expected = items.mapValues { reference(it.value.output) }
             val actual = visible.resolve(items)
-            assertEquals(expected, actual)
-            assertEquals(layout.entries(expected).map { it.key }, layout.entries(actual).map { it.key })
+            assertEquals(expected, actual.ranges)
+            assertEquals(layout.entries(expected).map { it.key }, actual.entries.map { it.key })
         }
         check(base)
         val left = base.withItem(a.withToolOutput("\n".repeat(800)))
@@ -116,10 +219,10 @@ class OutputIndexTest {
             return VisibleOutputs(layout, items.keys, index::ranges)
         }
         val first = visible(a.key)
-        val old = first.resolve(items).getValue(a.key)
+        val old = first.resolve(items).ranges.getValue(a.key)
         index.retain(first.ids)
         val switched = visible(b.key)
-        assertEquals(setOf(b.key), switched.resolve(items).keys)
+        assertEquals(setOf(b.key), switched.resolve(items).ranges.keys)
         index.retain(switched.ids)
         // A click that precomputes a split can be superseded before layout.
         val prepared = index.ranges(a.key, a.log)
@@ -128,9 +231,9 @@ class OutputIndexTest {
         assertNotSame(prepared, index.ranges(a.key, a.log))
         val hidden = visible()
         val changed = items.withItem(a.withToolOutput("\n".repeat(800)))
-        assertEquals(0, hidden.resolve(changed).size)
+        assertEquals(0, hidden.resolve(changed).ranges.size)
         index.retain(hidden.ids)
-        val reopened = visible(a.key, b.key).resolve(changed)
+        val reopened = visible(a.key, b.key).resolve(changed).ranges
         assertEquals(reference("\n".repeat(800)), reopened.getValue(a.key))
         assertEquals(reference(b.output), reopened.getValue(b.key))
         assertEquals(reference(a.output), old)
@@ -146,7 +249,7 @@ class OutputIndexTest {
         val layout = ChatLayout(rows, mapOf(tools.first().key to true))
         val open = tools.mapTo(linkedSetOf()) { it.key }
         val outputs = VisibleOutputs(layout, open, OutputIndex()::ranges)
-        val initial = outputs.resolve(items)
+        val initial = outputs.resolve(items).ranges
         var previous = initial
         var legacyUnits = 0
         var materialized = 0
@@ -156,10 +259,11 @@ class OutputIndexTest {
                 assertFalse(next.log.isMaterialized)
                 items[key] = next
             }
-            val ranges = outputs.resolve(items)
+            val snapshot = outputs.resolve(items)
+            val ranges = snapshot.ranges
             val expected = log + ".".repeat(tick + 1)
             val blocks = reference(expected)
-            val entries = layout.entries(ranges)
+            val entries = snapshot.entries
             assertEquals(1000 + 1 + 30 + blocks.size * 30, entries.size)
             for (key in open) {
                 val actual = ranges.getValue(key)
