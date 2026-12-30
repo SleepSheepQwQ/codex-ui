@@ -1,5 +1,6 @@
 package dev.codexui.ui
 
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -7,11 +8,13 @@ import dev.codexui.domain.StreamItem
 import dev.codexui.ui.conversation.ReplyBlock
 import dev.codexui.ui.conversation.ReplyRenderer
 import dev.codexui.ui.conversation.WEB_LINK
+import dev.codexui.ui.conversation.isShortPlainReply
 import dev.codexui.ui.conversation.parseReply
 import dev.codexui.ui.conversation.webLink
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -20,6 +23,18 @@ import org.junit.Test
 class ReplyMarkdownTest {
     private val source = "# Hello 世界\n\n**粗体** *italic* `内联`\n[说明](https://example.org/a)\n\n" +
         "```kt\n  val x = 1\n\n  println(x)\n```"
+
+    @Test fun shortPlainRepliesMatchTheCompleteParserAndRejectAmbiguousInput() {
+        for (text in listOf("Preview 123", "row-7...", "测试通过，见 src/main。  ", "中".repeat(512))) {
+            assertTrue(text, isShortPlainReply(text))
+            assertEquals(listOf(ReplyBlock(AnnotatedString(text))), parseReply(text))
+        }
+        for (text in listOf("", "a".repeat(513), "1. item", "- item", "# heading", "    code",
+            "text\n---", "text\rcontinued", "text\tcode", "A **bold**", "a_b_", "a `b`",
+            "a [b](https://example.org)", "a <b>", "a &amp;", "a \\!", "a\u0000b")) {
+            assertFalse(text, isShortPlainReply(text))
+        }
+    }
 
     @Test fun proseKeepsBreaksAndStylesWithoutExposingFormattingSyntax() {
         val blocks = parseReply(source)

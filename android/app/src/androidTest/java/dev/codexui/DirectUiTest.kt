@@ -2,6 +2,7 @@ package dev.codexui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -997,6 +998,7 @@ class DirectUiTest {
                     val ns = frame.getMetric(FrameMetrics.TOTAL_DURATION)
                     if (ns > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) frames += ns
                 }
+                val before = Debug.getRuntimeStats()
                 ui.runOnIdle {
                     counts.clear()
                     window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
@@ -1019,6 +1021,8 @@ class DirectUiTest {
                 } finally {
                     ui.runOnIdle { window.removeOnFrameMetricsAvailableListener(listener) }
                 }
+                val after = Debug.getRuntimeStats()
+                fun change(key: String) = after.getValue(key).toLong() - before.getValue(key).toLong()
                 val sorted = ui.runOnIdle { frames.sorted() }
                 fun p(q: Int) = sorted[(sorted.size * q - 1) / 100] / 1000
                 val commits = ui.runOnIdle { counts.toMap() }
@@ -1026,7 +1030,8 @@ class DirectUiTest {
                 assertEquals((1..200).map { "row-$it$suffix" }, live.map { it.text })
                 results += "surface=$area round=$round deltas=$deltas root=${commits["root"] ?: 0} " +
                     "commits=${commits[area] ?: 0} frames=${sorted.size} p95Us=${p(95)} p99Us=${p(99)} " +
-                    "over100ms=${sorted.count { it > 100_000_000L }} droppedReports=$dropped"
+                    "over100ms=${sorted.count { it > 100_000_000L }} droppedReports=$dropped " +
+                    "allocatedBytes=${change("art.gc.bytes-allocated")} gc=${change("art.gc.gc-count")}"
             }
         }
         sample("top", "conversation", true)

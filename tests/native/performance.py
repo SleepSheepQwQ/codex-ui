@@ -1,6 +1,7 @@
 """Validate matched Android samples. Never gate speed on a shared runner."""
 from pathlib import Path
 from statistics import median
+from xml.etree import ElementTree
 
 
 def read_cases(lines, label, baseline):
@@ -20,7 +21,7 @@ def read_cases(lines, label, baseline):
             if name == "scroll":
                 key += (values.pop("open"),)
             else:
-                if not {"root", "commits"} <= values.keys():
+                if not {"root", "commits", "allocatedBytes", "gc"} <= values.keys():
                     raise ValueError(line)
             key += (values.pop("deltas"),)
             if not (values["frames"] >= 3 and 0 < values["p95Us"] <= values["p99Us"]
@@ -37,13 +38,16 @@ def read_cases(lines, label, baseline):
     return groups
 
 
-def report(folder, baseline):
-    root = folder / "app/build/outputs/connected_android_test_additional_output"
+def read_run(root, baseline):
     surfaces, = root.rglob("surfaces.txt")
     chat, = root.rglob("chat-frames.txt")
     header, *cases = chat.read_text().splitlines()
     groups = read_cases(surfaces.read_text().splitlines(), "surface", baseline)
     groups.update(read_cases(cases, "case", baseline))
+    return header, groups
+
+
+def report(label, groups):
     for group, rows in sorted(groups.items()):
         stats = {}
         for field in rows[0]:
@@ -51,12 +55,32 @@ def report(folder, baseline):
             stats[field] = aggregate(row[field] for row in rows)
         if "frames" in stats:
             stats["slowPct"] = round(100 * stats["over100ms"] / stats["frames"], 2)
-        print("baseline" if baseline else "current", *group, *(f"{k}={v}" for k, v in stats.items()))
-    return header
+        print(label, *group, *(f"{k}={v}" for k, v in stats.items()))
+
+
+def read_pairs(folder, header):
+    samples = {}
+    for name in ("1-baseline", "2-current", "3-current", "4-baseline"):
+        path = folder / name
+        expected = {"streamAcrossSurfaces", "expandedLogsAndLongChatFrameSamples",
+                    "thousandRepliesWithThirtyStreamingLogs", "longCodeStreamCoalescesWhileReadingEarlierLines"}
+        for xml in (path / "connected").rglob("TEST-*.xml"):
+            for case in ElementTree.parse(xml).iter("testcase"):
+                if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
+                    raise ValueError(f"{name}: test did not pass: {case.get('name')}")
+                expected.remove(case.get("name"))
+        if expected:
+            raise ValueError(f"{name}: missing tests: {sorted(expected)}")
+        actual, groups = read_run(path / "connected_android_test_additional_output", name.endswith("-baseline"))
+        if actual != header:
+            raise ValueError(f"{name}: different build, display or chat fixture")
+        samples[name] = groups
+    return samples
 
 
 if __name__ == "__main__":
-    current = report(Path("."), False)
-    baseline = Path("../perf-baseline/android")
-    if baseline.is_dir() and report(baseline, True) != current:
-        raise ValueError("Different build, display or chat fixture")
+    fixture, full = read_run(Path("app/build/outputs/connected_android_test_additional_output"), False)
+    report("current", full)
+    if Path("../perf-baseline/android").is_dir():
+        for label, groups in read_pairs(Path("../perf-pairs"), fixture).items():
+            report(label, groups)

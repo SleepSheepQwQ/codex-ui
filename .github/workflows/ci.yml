@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       compare_performance:
-        description: "Run the 1.1.7 log layout baseline on the same emulator first"
+        description: "Compare 1.1.9 and candidate on one emulator in both orders"
         type: boolean
         default: false
 
@@ -136,7 +136,7 @@ jobs:
       - uses: actions/checkout@v4
         if: github.event_name == 'workflow_dispatch' && inputs.compare_performance
         with:
-          ref: af6d81d91ab76339ac80cd38da1687462637b8e1
+          ref: 3a1c24660b84d36770b3f8c644f71e74311ce285
           path: perf-baseline
           persist-credentials: false
       - name: Test preview manifest and signing checks
@@ -188,9 +188,7 @@ jobs:
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/connected_android_test_additional_output/**/chat-*.png
             android/app/build/outputs/connected_android_test_additional_output/**/*.txt
-            perf-baseline/android/app/build/outputs/androidTest-results/connected/
-            perf-baseline/android/app/build/outputs/connected_android_test_additional_output/**/*.txt
-            perf-baseline/android/markdown-metrics.txt
+            perf-pairs/
             android/stream-metrics.txt
           if-no-files-found: error
 

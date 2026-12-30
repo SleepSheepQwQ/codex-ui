@@ -91,6 +91,38 @@ class MarkdownUiTest {
         ui.waitUntil(10_000) { ui.onAllNodes(hasText(text)).fetchSemanticsNodes().size == 1 }
     }
 
+    @Test fun plainRepliesSkipParsingUntilMarkupAndResetOnCorrection() {
+        val clipboard = TestClipboard()
+        val parses = AtomicInteger()
+        val measure: (String) -> List<ReplyBlock> = { parses.incrementAndGet(); parseReply(it) }
+        val reply = mutableStateOf(StreamItem("a", "agentMessage", "回复", "turn"))
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                    CodexUiTheme {
+                        val item = reply.value
+                        Conversation(ConversationState(items = mapOf(item.key to item)), parse = measure)
+                    }
+                }
+            }
+        }
+        fun show(source: String, visible: String, completed: Boolean = false) {
+            ui.runOnIdle { reply.value = reply.value.copy(text = source, completed = completed) }
+            waitFor(visible)
+            ui.onNodeWithContentDescription("复制原文").performClick()
+            assertEquals(source, ui.runOnIdle { clipboard.value?.text })
+        }
+        waitFor("回复")
+        show("回复 123", "回复 123")
+        assertEquals(0, parses.get())
+        show("回复 123 **加粗**", "回复 123 加粗")
+        assertEquals(1, parses.get())
+        show("修正后的原文", "修正后的原文", completed = true)
+        assertEquals(1, parses.get())
+        show("打开 [文档](https://example.org)", "打开 文档", completed = true)
+        assertEquals(2, parses.get())
+    }
+
     @Test fun longPressCopiesSelectedWordWithoutReplacingTheWholeReplyAction() {
         val clipboard = TestClipboard()
         val toolbar = SelectionToolbar()

@@ -60,6 +60,12 @@ internal fun CopyAction(label: String, text: String) {
 
 @Composable
 internal fun MarkdownReply(item: StreamItem, renderer: ReplyRenderer) {
+    // Recheck each delta. Leaving this branch starts parsing the full source;
+    // returning to it on correction disposes the old collector and link dialog.
+    if (isShortPlainReply(item.text)) {
+        SelectionContainer { Text(item.text, style = MaterialTheme.typography.bodyLarge) }
+        return
+    }
     val latest by rememberUpdatedState(item.text)
     var blocks by remember(renderer, item.key) { mutableStateOf(renderer.cached(item.key, item.text)) }
     LaunchedEffect(renderer, item.key, item.completed) {

@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
-baseline_status=0
+comparison_status=0
 if [[ -d perf-baseline/android ]]; then
-    # Only share the instrumented driver; the baseline app stays at its pinned SHA.
-    driver=android/app/src/androidTest/java/dev/codexui/ChatPerformanceTest.kt
-    cp "$driver" "perf-baseline/$driver"
-    # Keep the candidate's diagnostics even if the old build fails. A failed
-    # baseline still blocks the comparison and packaging of the preview.
-    pushd perf-baseline/android >/dev/null
-    adb logcat -c
-    gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
-      '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines' \
-      || baseline_status=$?
-    if (( baseline_status )); then
-        echo "::error::Baseline instrumentation failed; running candidate for diagnostics only"
-    fi
-    adb logcat -d -v raw CodexUiMarkdown:I "*:S" | tee markdown-metrics.txt
-    popd >/dev/null
+    # Compare identical focused runs, never a filtered run against the full suite.
+    for driver in android/app/src/androidTest/java/dev/codexui/{ChatPerformanceTest,DirectUiTest}.kt; do
+        cp "$driver" "perf-baseline/$driver"
+    done
+    for pass in 1-baseline 2-current 3-current 4-baseline; do
+        project=android
+        if [[ $pass == *-baseline ]]; then project=perf-baseline/android; fi
+        evidence="$PWD/perf-pairs/$pass"
+        mkdir -p "$evidence"
+        pushd "$project" >/dev/null
+        echo "Performance pass $pass"
+        adb logcat -c
+        gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
+          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines' \
+          || comparison_status=$?
+        adb logcat -d -v raw CodexUiMarkdown:I CodexUiChat:I "*:S" | tee "$evidence/metrics.txt"
+        # Isolate evidence and force fresh results even for two consecutive runs
+        # of the same build. Never reuse a preceding pass after a failure.
+        for output in app/build/outputs/{androidTest-results/connected,connected_android_test_additional_output}; do
+            if [[ -d $output ]]; then mv "$output" "$evidence/"; fi
+        done
+        popd >/dev/null
+        if (( comparison_status )); then
+            echo "::error::$pass failed; running full candidate suite for diagnostics only"
+            break
+        fi
+    done
 fi
 cd android
 adb logcat -c
@@ -67,6 +79,7 @@ required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsabl
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
 required.add(("dev.codexui.ThemeUiTest", "offlineSettingsScrollAndReturnWithoutOpeningAConnection"))
 required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
+required.add(("dev.codexui.MarkdownUiTest", "plainRepliesSkipParsingUntilMarkupAndResetOnCorrection"))
 required.add(("dev.codexui.MarkdownUiTest", "longPressCopiesSelectedWordWithoutReplacingTheWholeReplyAction"))
 required.add(("dev.codexui.MarkdownUiTest", "continuousOutputScalesAndCopiesOneWordAcrossTwoBlocks"))
 required.add(("dev.codexui.MarkdownUiTest", "toolCopyTracksTheVisibleItemAndWarnsBeforeCopyingATruncatedTail"))
@@ -129,8 +142,8 @@ with Path("stream-metrics.txt").open("a") as metrics:
         print(line)
         print(line, file=metrics)
 PY
-if (( baseline_status )); then
-    echo "No matched samples: baseline instrumentation failed" >&2
-    exit "$baseline_status"
+if (( comparison_status )); then
+    echo "No matched samples: comparison instrumentation failed" >&2
+    exit "$comparison_status"
 fi
 python3 -B ../tests/native/performance.py | tee -a stream-metrics.txt

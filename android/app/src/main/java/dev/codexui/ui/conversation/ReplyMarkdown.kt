@@ -72,6 +72,13 @@ private val parser by lazy {
     Parser.builder().maxOpenBlockParsers(MAX_DEPTH + 2).maxInlineNesting(MAX_DEPTH + 2).build()
 }
 
+// A letter excludes block markers (including numbered lists). Restrict the
+// rest to literal characters: no inline delimiters, escapes, entities or newlines.
+// Bound the scan since this runs on the UI thread for each changed source.
+internal fun isShortPlainReply(source: String): Boolean =
+    source.length in 1..512 && source.first().isLetter() &&
+        source.all { it.isLetterOrDigit() || it in " .,;:!?-/，。；：！？、（）" }
+
 internal fun parseReply(source: String): List<ReplyBlock> {
     fun original() = listOf(ReplyBlock(AnnotatedString(source)))
     if (source.length > 65_536) return original()
