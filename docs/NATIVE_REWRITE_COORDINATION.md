@@ -1,5 +1,14 @@
 # Codex UI 原生 Android 开发计划
 
+## 固定交付流程：先拉起后端，再交付一个 APK
+
+1. **启动后端。** 用户要求拉起或重启时，先核对目标工作目录、进程和端口，在 Termux 后台运行 `codex app-server`，只监听 `ws://127.0.0.1:8787`。重启仅针对确认的测试实例，保留原目录和鉴权；端口被其他服务占用或可能中断任务时先确认。不启动 Node 桥，不在文档、日志或下载目录中写入令牌。
+2. **验证连接。** 按当前鉴权方式完成 WebSocket `initialize` / `initialized` 握手，确认后端持续运行。无需读取历史、新建会话或向模型发消息。
+3. **只取最新应用 APK。** 核对开发分支、版本和同一代码提交的四项 CI 结果；仅文档更新可沿用上一次通过的代码构建。默认从 `codex-ui-preview` 提取 `codex-ui-preview.apk`，明确指定普通版时只取普通版。归档在内存中解包，校验 CI 的 SHA-256，仅将一个 APK 直接保存到公共下载目录根部 `/storage/emulated/0/Download/codex-ui-<版本>-<短提交号>.apk`。不建子目录，不另存 ZIP、测试 APK、校验文件、截图或报告，不经项目或 Termux 私有目录中转。
+4. **交接。** 复核落盘 APK 的 SHA-256，告知连接地址、握手结果、版本和文件路径。同名同校验值可复用；文件冲突、目录不可写或校验不通过时先说明，不覆盖旧包。不要自动安装或卸载应用。
+
+## 当前进度
+
 > **当前阶段：[D14 单条工具输出复制与截断提示](#d14-单条工具输出复制与截断提示) 已通过 CI，待授权真机复核。** D13–D17、D20 的真机项仍待验收。D12 抽屉仍待确认。
 >
 > [明暗截图对照](NATIVE_REWRITE_ARCHIVE.md#d20-明暗截图对照)：同一组模拟对话中，首屏完整问答从 2 轮增至 4 轮，单行回复正文仍为 66 px。
@@ -8,7 +17,7 @@
 
 **本轮构建：** [下载 Codex UI Chat `d405d8e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18217125622)，`1.1.4-preview`（5）。[CI #52691827894](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894) 四项通过，JVM 99/99、Android 14 模拟器 33/33。预览应用 APK 的 SHA-256：`d537523b31876c1b4c0ffbc5a9cb7c4cc9d0ebefaf4bfc964d36dc184c5176aa`。
 
-**试用包：** Codex UI Chat（`dev.codexui.preview.chat`）与普通版、D11 预览版、Layout 和 Settings 数据独立。解压后运行 `sha256sum -c SHA256SUMS`，手动试用只需 `codex-ui-preview.apk`，`-test.apk` 仅供配套仪器测试。Chat `4219ec5`、`b4cda1f` 和 [1.1.3 `2b586dc`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381/artifacts/18209777280) 与本版同包名异签，不覆盖安装，不卸载有数据的版本。
+**试用包：** Codex UI Chat（`dev.codexui.preview.chat`）与普通版、D11 预览版、Layout 和 Settings 数据独立。本轮本地文件为 `codex-ui-1.1.4-preview-d405d8e.apk`。Chat `4219ec5`、`b4cda1f` 和 [1.1.3 `2b586dc`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381/artifacts/18209777280) 与本版同包名异签，不覆盖安装，不卸载有数据的版本。
 
 **旧版复核：** [D17 Settings `7e5e320`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52654902699/artifacts/18200747577) 单独记录。[D16 Layout `7375d38`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977/artifacts/18172866012) 与 [D13–D15 Layout `10e806e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149955519) 同包名异签，不覆盖安装。
 
@@ -133,7 +142,7 @@
 ### 版本与本地下载（后续各轮适用）
 
 - **版本号可随迭代前进。** 在 `android/app/build.gradle.kts` 中按改动更新 `versionName`，同步递增 `versionCode`，预览版保留 `-preview` 后缀。例如从 `1.1.1`（2）推进到 `1.1.2`（3）。交接时注明实际版本；更新版本号不代表授权打标签或发布。
-- **直接下载到公共「下载」文件夹。** 每次下载 APK、ZIP 等交付产物及配套校验文件到本机时，直接保存到 `/storage/emulated/0/Download/`（即 `/sdcard/Download/`），不经项目工作区或 Termux 私有目录中转。用版本号和短提交号区分不同构建，避免覆盖旧包。校验 SHA-256 后告知用户实际路径；目录不可写时先说明，不自行改存到私有目录。
+- **本地只交付一个应用 APK。** 按页首固定流程执行，其他验收证据保留在 CI，归档引用对应链接。
 
 ### 开发与验收流程
 
