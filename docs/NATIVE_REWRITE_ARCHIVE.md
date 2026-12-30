@@ -167,6 +167,24 @@ error
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
 
+### D14 单条工具输出复制与截断提示（2026-12-30 UTC）
+
+`native/d14-output`，基于 D20 `820c7c5`。`d405d8eb77684615c3fe0f64cb42fc8154c7fb23`，[CI #52691827894](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894)。Git HTTPS 中断后通过 GitHub Git 数据接口核对文件树和提交 SHA，创建独立分支；`gh workflow run ci.yml --ref native/d14-output`。普通版 `1.1.4`（5），Chat `1.1.4-preview`（5）。
+
+- 原先流式和历史输出分别使用 `takeLast`，超长时缺少提示，且可能留下半个 UTF‑16 代理对。现在共用 `withToolOutput`，上限不变。后续增量与省略输出的完成帧保留截断标记，非空快照替换原内容并重新判定。过程内每条输出可独立查看或复制，保留长按选择。
+- 本地 `git diff --check 820c7c5 d405d8e`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。33 项仪器用例与必测清单一致。检查器拒绝缺两项的 `2b586dc` 报告，以及逐项模拟缺失、跳过、失败、异常的 132 份报告。
+- `app-server-contract` 通过：[隔离报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18215769958) CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与提交一致。
+- `test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。[网页 ZIP](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18214719864) 的校验和、CRC 通过，24 个文件均与提交逐字节一致。`codex-ui.zip` SHA-256 `3f09191095bdedaae73b49c192de6b88d0ecc10b2346d77051c7e3516ab98324`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 99/99（含状态归并 12/12、传输 40/40）。覆盖长度边界、跨代理对截断、稀疏完成帧与最终快照修正。[普通版](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18215869929) `codex-ui-android.apk` SHA-256 `8191061ab53d6e68440315ad1cc15ccd2dd0647e14982697327bc079ce839687`。校验和、CRC 通过，11 个 DEX 中有 `ToolOutput` 和 `outputTruncated`，未发现仪器用例、模拟服务或协议样例。
+- `android-compose-device` 通过：`gradle -PcodexPreview=chat connectedDebugAndroidTest --no-daemon`，[Android 14 模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18215189760) XML 逐项核对 33/33，149.926 秒，无跳过。模拟剪贴板检查连续命令、截断提醒、流式追加后复制与 Markdown 原文隔离。280 dp、1.6 倍系统字体、明暗主题下，全局与输出同时设为 80% 或 130%，查看和复制热区各至少 48 × 48 dp，互不重叠。两张聊天样例截图与 `2b586dc` 逐字节一致。
+- 200 条消息、600 个增量，2,589 ms，缺失、重复、无效均为 0。历史 200 行采到 28 帧，P95 150,132 μs，丢失报告 0。长代码追加 120 次，解析 5 次合计 11,988 μs，耗时 318 ms。仅为这次模拟器样本。
+- `bash tests/native/package-preview.sh` 验证 [Chat 包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18217125622) 的包名 `dev.codexui.preview.chat`、标签、入口、仪器目标和签名。证书 SHA-256 同为 `8c8778c8893de99b553d1e92cfdb39f42364ea51aaddabd4b1ebddcc08be6b1d`，与 `2b586dc` 异签。五项产物直接下载到公共下载目录下的 `codex-ui-1.1.4-d405d8e/`；`sha256sum -c SHA256SUMS` 与 CRC 通过，模拟服务、测试用例与协议样例仅在仪器包。未安装或操作真机。
+
+| `d405d8e` 预览产物 | SHA-256 |
+|---|---|
+| `codex-ui-preview.apk` | `d537523b31876c1b4c0ffbc5a9cb7c4cc9d0ebefaf4bfc964d36dc184c5176aa` |
+| `codex-ui-preview-test.apk` | `0c98b8d16b866a1a5b97e99f380ff111268ca185b178247888ae6481c9a84f59` |
+
 ### D20 往返设置与历史时保留展开状态（2026-12-30 UTC）
 
 `native/d20-chat`，`2b586dc71d01bf6dcf4501406eb8ff4af1dda631`，[CI #52675889381](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381)。`git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/native/d20-chat`，核对远端 SHA 后执行 `gh workflow run ci.yml --ref native/d20-chat`。普通版 `1.1.3`（4），Chat `1.1.3-preview`（4）。
@@ -737,3 +755,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-30 UTC：D17 `7e5e320` 隔离仪器用例偏好，补同地址重连回归。CI #52654902699 四项通过，JVM 94/94、模拟器 27/27；已核对五项产物，首次生成独立 Settings 包。保留 `[~]` 待真机复核，未在真机安装或操作真实会话。
 - 2026-12-30 UTC：D20 `4219ec5` 合并回复操作、精简顶栏并引入独立 Chat 包；`b4cda1f` 补窄屏大字和首屏回归。CI #52669351784 四项通过，JVM 97/97、模拟器 29/29。[明暗对照](#d20-明暗截图对照)的完整问答由 2 轮增至 4 轮。保留 `[~]` 待授权真机复核。
 - 2026-12-30 UTC：D20 `2b586dc` 修复跨页丢失过程和工具输出展开状态，补选词复制、角色语义、只读预览隔离和重连顶栏检查。CI #52675889381 四项通过，JVM 97/97、模拟器 31/31。Chat `1.1.3-preview`（4）保留 `[~]` 待授权真机复核。
+- 2026-12-30 UTC：D14 `d405d8e` 增加单条工具输出复制与截断提示，修复截断可能拆开 UTF‑16 代理对的问题。CI #52691827894 四项通过，JVM 99/99、模拟器 33/33。Chat `1.1.4-preview`（5）保留 `[~]` 待授权真机复核。

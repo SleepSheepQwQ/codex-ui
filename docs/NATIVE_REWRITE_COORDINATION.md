@@ -1,14 +1,14 @@
 # Codex UI 原生 Android 开发计划
 
-> **当前阶段：[D20 聊天界面轻量化](#d20-聊天界面轻量化) 已通过 CI，待授权真机复核。** D13–D17 的真机项仍待验收。D12 抽屉仍待确认。
+> **当前阶段：[D14 单条工具输出复制与截断提示](#d14-单条工具输出复制与截断提示) 已通过 CI，待授权真机复核。** D13–D17、D20 的真机项仍待验收。D12 抽屉仍待确认。
 >
 > [明暗截图对照](NATIVE_REWRITE_ARCHIVE.md#d20-明暗截图对照)：同一组模拟对话中，首屏完整问答从 2 轮增至 4 轮，单行回复正文仍为 66 px。
 >
 > [实现基线、已验收任务、CI 证据与变更日志](NATIVE_REWRITE_ARCHIVE.md) · [安装与连接说明](../README.zh-CN.md)
 
-**本轮构建：** [下载 D20 Codex UI Chat `2b586dc`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381/artifacts/18209777280)，`1.1.3-preview`（4）。[CI #52675889381](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381) 四项通过，JVM 97/97、Android 14 模拟器 31/31。预览应用 APK 的 SHA-256：`65005da44498fd5e41b5fe86cbd9017745436ecd2605ae9b1905caddb725e4ae`。
+**本轮构建：** [下载 Codex UI Chat `d405d8e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18217125622)，`1.1.4-preview`（5）。[CI #52691827894](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894) 四项通过，JVM 99/99、Android 14 模拟器 33/33。预览应用 APK 的 SHA-256：`d537523b31876c1b4c0ffbc5a9cb7c4cc9d0ebefaf4bfc964d36dc184c5176aa`。
 
-**试用包：** Codex UI Chat（`dev.codexui.preview.chat`）与普通版、D11 预览版、Layout 和 Settings 数据独立。解压后运行 `sha256sum -c SHA256SUMS`，手动试用只需 `codex-ui-preview.apk`，`-test.apk` 仅供配套仪器测试。Chat `4219ec5`、`b4cda1f` 与本版同包名异签，不覆盖安装，不卸载有数据的版本。
+**试用包：** Codex UI Chat（`dev.codexui.preview.chat`）与普通版、D11 预览版、Layout 和 Settings 数据独立。解压后运行 `sha256sum -c SHA256SUMS`，手动试用只需 `codex-ui-preview.apk`，`-test.apk` 仅供配套仪器测试。Chat `4219ec5`、`b4cda1f` 和 [1.1.3 `2b586dc`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52675889381/artifacts/18209777280) 与本版同包名异签，不覆盖安装，不卸载有数据的版本。
 
 **旧版复核：** [D17 Settings `7e5e320`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52654902699/artifacts/18200747577) 单独记录。[D16 Layout `7375d38`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977/artifacts/18172866012) 与 [D13–D15 Layout `10e806e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149955519) 同包名异签，不覆盖安装。
 
@@ -17,6 +17,16 @@
 **历史列表：** 连续新建两个对话，不发消息也能在历史里找回；后端将其列入历史后，对应行会移到「已就绪」。未收录项只在应用进程内暂存。
 
 ## 本轮试验范围
+
+### D14 单条工具输出复制与截断提示
+
+展开过程后，每条有输出的命令或文件变更都有独立的复制按钮。无需先展开日志，复制不改变展开状态。单条输出仍最多保留末尾 20,000 个 UTF‑16 单元；截断时避开代理对中间的位置，在输出按钮上方提示，朗读名称改为「复制输出末尾」。提示不写入剪贴板。
+
+**真机复核（仅限获准的模拟环境）：**
+
+1. 连续生成两条命令，一条包含缩进和空行，另一条超长。展开过程，不展开输出，依次复制两条内容。确认第一条保留空白，第二条有截断提示且只复制末尾，不混入命令、路径、提示或回复。
+2. 展开第一条输出，让模拟服务追加内容、发回正文，再次复制。核对输出仍展开、复制的是最新内容，回复下的「复制原文」仍为 Markdown。在只读预览中重复，确认不切换会话。
+3. 明暗模式和窄屏大字下，把全局和「工具输出」同时调到 80% 和 130%，分别点击查看、复制、收起，不应误触。复核中断或失败后收起过程仍能看到状态。
 
 ### D20 聊天界面轻量化
 
@@ -50,7 +60,7 @@
 | D8 同机 Termux 直连 | [~] | 待明确授权，用 `fd4ce72` 核对连接、一次消息往返、前后台与断线恢复。 |
 | D9 明暗主题 | [~] | 用 `b1ae0fd` 的预览包和模拟数据检查真机明暗模式、系统栏、长回复、工具输出、输入框与按钮。 |
 | D10 列表与会话配置 | [~] | 待 D8 和真机复核。用 `fdee4b6` 的模拟会话检查长列表、只读预览、配置恢复、删除确认和批量失败重试。 |
-| D14 回复下方的过程条 | [~] | 真机复核明暗模式下的状态和输出：先展开工具输出，再收到正文，确认仍可读、可复制；回合失败或中断时收起也能辨认。 |
+| D14 回复下方的过程条 | [~] | 用 `d405d8e` 和模拟数据按上方步骤复核单条输出复制、截断提示、流式追加和窄屏触控；回合失败或中断时收起也能辨认。 |
 | D13 全局与局部缩放 | [~] | 真机复核窄屏、横屏、分屏和系统大字，特别是全局与局部同时缩小时的触控，键盘弹出后仍能输入和还原。 |
 | D15 历史列表流畅度与长按多选 | [~] | 真机用长列表反复上下滑动，确认多选时两区标题让位、右侧操作不动，流式更新时不跳行。模拟器帧样本不代表真机体验。 |
 | D16 Codex 回复的 Markdown 渲染 | [~] | `7375d38` 已验证实时、历史、分页与只读预览。待真机复核下列项目，不用模拟器数据替代。 |
