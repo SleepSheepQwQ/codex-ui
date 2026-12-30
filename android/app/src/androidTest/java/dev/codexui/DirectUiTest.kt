@@ -1,5 +1,6 @@
 package dev.codexui
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -39,6 +40,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.SharedPreferencesPluginStore
@@ -59,12 +62,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import java.util.Collections
 
+// A new MockWebServer can reuse an earlier test's port. Keep the real stores
+// for the entire case (including reconnects), but never inherit another case's
+// lastThread, model choices, display settings or saved scripts.
+private class FreshPreviewPreferences : ExternalResource() {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val stores = listOf("codexui", "thread_choices", "display_scale", "codexui.plugins")
+        .map { context.getSharedPreferences(it, Context.MODE_PRIVATE) }
+
+    override fun before() {
+        check(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout", "dev.codexui.preview.settings"))
+        check(stores.all { it.all.isEmpty() }) {
+            "Use a fresh preview on a dedicated test device. Existing preferences were not modified."
+        }
+    }
+
+    override fun after() {
+        // ExternalResource only calls after() when before() succeeded. The
+        // inner activity rule has already closed the activity and ViewModel.
+        stores.forEach { check(it.edit().clear().commit()) }
+    }
+}
+
 @RunWith(AndroidJUnit4::class)
 class DirectUiTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(FreshPreviewPreferences()).around(ui)
     private val server = LoopbackServer()
     private lateinit var model: CodexViewModel
 
@@ -101,6 +129,7 @@ class DirectUiTest {
         awaitState { it.ready && it.models.size == 2 && it.threads.size == 1 }
         icon("发送").assertIsEnabled()
         assertNull(model.state.value.threadId)
+        assertTrue(model.state.value.threadChoices.isEmpty())
     }
 
     @After
@@ -435,7 +464,7 @@ class DirectUiTest {
 
     @Test
     fun displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting() {
-        val store = ui.activity.getSharedPreferences("display_scale", android.content.Context.MODE_PRIVATE)
+        val store = ui.activity.getSharedPreferences("display_scale", Context.MODE_PRIVATE)
         fun open() {
             icon("设置").performClick()
             category("显示与布局")
@@ -514,6 +543,39 @@ class DirectUiTest {
         val sent = startTurn(selected = true)
         assertEquals("m", sent.getValue("model").jsonPrimitive.content)
         assertEquals("high", sent.getValue("effort").jsonPrimitive.content)
+    }
+
+    @Test
+    fun settingsRechecksSavedChoiceOnSameEndpointBeforeShowingIt() {
+        icon("新建会话").performClick()
+        server.reply("thread/start", """{"thread":{"id":"t","cwd":"/example"},"model":"base"}""")
+        server.reply("thread/list", """{"data":[{"id":"t"}]}""")
+        awaitState { it.ready && it.threadId == "t" && !it.loadingThreads }
+        icon("设置").performClick()
+        text("模型：base").performClick()
+        text("m").performClick()
+        text("推理强度：low").performClick()
+        text("high").performClick()
+        text("推理强度：high").assertIsDisplayed()
+
+        server.restart()
+        server.handshake()
+        awaitState { it.connection == ConnectionStatus.RESTORING }
+        text("模型：恢复会话中").assertIsNotEnabled()
+        text("会话 ID：—").assertIsDisplayed()
+        val resume = server.reply("thread/resume", """{"thread":{"id":"t"},"model":"base"}""")
+        assertEquals("t", resume.getValue("threadId").jsonPrimitive.content)
+        server.reply("thread/turns/list", """{"data":[]}""")
+        awaitState { it.threadId == "t" && it.loadingModels && it.pendingChoice }
+        text("模型：正在加载模型").assertIsNotEnabled()
+        text("推理强度：正在加载模型").assertIsNotEnabled()
+        text("推理强度：high").assertDoesNotExist()
+        server.loadLists()
+        awaitState { it.ready && !it.loadingModels && !it.pendingChoice }
+        text("会话 ID：t").assertIsDisplayed()
+        text("模型：m").assertIsEnabled()
+        text("推理强度：high").assertIsEnabled()
+        server.assertIdle()
     }
 
     @Test

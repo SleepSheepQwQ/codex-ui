@@ -30,6 +30,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "compactComposerKeepsInputAndTurnActionsReachable",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
     "settingsKeepsDraftLiveUsageAndApprovalsAcrossPages",
+    "settingsRechecksSavedChoiceOnSameEndpointBeforeShowingIt",
     "settingsKeepsChatScrollAndTracksOnlyActivePluginJobs",
     "scriptDraftRequiresConfirmationOnSwitchAndBothBackActions",
     "rawReplyPreferenceChangesOnlyPresentation",
