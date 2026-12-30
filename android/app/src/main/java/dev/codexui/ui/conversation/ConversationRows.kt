@@ -2,6 +2,8 @@ package dev.codexui.ui.conversation
 
 import dev.codexui.domain.StreamItem
 import dev.codexui.ui.settings.Element
+import kotlinx.collections.immutable.PersistentList
+import kotlinx.collections.immutable.persistentListOf
 
 internal val StreamItem.activityElement: Element?
     get() = when (type) {
@@ -124,8 +126,11 @@ internal sealed interface ChatEntry {
     }
 }
 
-internal fun outputRanges(text: String): List<IntRange> = buildList {
-    var start = 0
+internal fun outputRanges(text: String): List<IntRange> = splitOutput(text, persistentListOf())
+
+private fun splitOutput(text: String, prefix: PersistentList<IntRange>): PersistentList<IntRange> {
+    val ranges = prefix.builder()
+    var start = (prefix.lastOrNull()?.last ?: -1) + 1
     while (start < text.length) {
         var end = start
         var lines = 0
@@ -134,30 +139,88 @@ internal fun outputRanges(text: String): List<IntRange> = buildList {
         }
         if (end < text.length && (text[end - 1].isHighSurrogate() ||
                 (text[end - 1] == '\r' && text[end] == '\n'))) end--
-        add(start until end)
+        ranges.add(start until end)
         start = end
+    }
+    return ranges.build()
+}
+
+// Local to a single chat or preview. The click and the following layout share
+// the same split. A snapshot correction or a rolling, truncated tail is not
+// necessarily an append, even when it has exactly the expected length.
+internal class OutputIndex {
+    private class Split(val text: String, val ranges: PersistentList<IntRange>)
+    private val splits = mutableMapOf<String, Split>()
+
+    fun ranges(id: String, text: String): List<IntRange> {
+        val old = splits[id]
+        if (old != null && old.text == text) return old.ranges
+        // Revisit the last block even when full: a CR or high surrogate at
+        // the end of the previous delta may now be half of a pair.
+        val prefix = if (old != null && old.ranges.isNotEmpty() && text.startsWith(old.text)) {
+            old.ranges.removeAt(old.ranges.lastIndex)
+        } else persistentListOf()
+        return splitOutput(text, prefix).also { splits[id] = Split(text, it) }
+    }
+
+    fun retain(open: Set<String>) {
+        splits.keys.retainAll(open)
     }
 }
 
-// Same reverse order as the chat's LazyColumn. Keep the strip keyed to the
-// first activity when an incoming reply takes over an activity-only row.
-internal fun chatEntries(
-    rows: List<ConversationRowKeys>,
-    expanded: Map<String, Boolean>,
-    outputs: Map<String, List<IntRange>>,
-): List<ChatEntry> = buildList {
-    for (row in rows) {
-        val first = row.activity.firstOrNull()
-        if (first != null) {
-            if (expanded[first] == true) {
-                for (id in row.activity.asReversed()) {
-                    for (range in outputs[id].orEmpty().asReversed()) add(ChatEntry.Output(id, range))
-                    add(ChatEntry.Tool(id))
+// Rebuild the message/tool skeleton only when grouping or strip expansion
+// changes. Each open output adds one run, not a key and object for every
+// offscreen block. Indices run backwards in the chat's reversed LazyColumn.
+internal class ChatLayout(rows: List<ConversationRowKeys>, expanded: Map<String, Boolean>) {
+    private val base = mutableListOf<ChatEntry>()
+    private val tools = linkedMapOf<String, Int>()
+
+    init {
+        for (row in rows) {
+            val first = row.activity.firstOrNull()
+            if (first != null) {
+                if (expanded[first] == true) {
+                    for (id in row.activity.asReversed()) {
+                        tools[id] = base.size
+                        base.add(ChatEntry.Tool(id))
+                    }
                 }
+                base.add(ChatEntry.Strip(row))
             }
-            add(ChatEntry.Strip(row))
+            if (row.message != null) base.add(ChatEntry.Body(row))
         }
-        if (row.message != null) add(ChatEntry.Body(row))
+    }
+
+    fun showsTool(id: String) = id in tools
+
+    private class Run(val id: String, val start: Int, val ranges: List<IntRange>, val cumulative: Int)
+
+    fun entries(outputs: Map<String, List<IntRange>>): List<ChatEntry> {
+        if (outputs.isEmpty()) return base
+        val runs = mutableListOf<Run>()
+        var added = 0
+        for ((id, position) in tools) {
+            val ranges = outputs[id] ?: continue
+            if (ranges.isEmpty()) continue
+            val start = position + added
+            added += ranges.size
+            runs.add(Run(id, start, ranges, added))
+        }
+        if (runs.isEmpty()) return base
+        return object : AbstractList<ChatEntry>() {
+            override val size = base.size + added
+
+            override fun get(index: Int): ChatEntry {
+                val found = runs.binarySearchBy(index) { it.start }
+                val preceding = if (found >= 0) found else -found - 2
+                if (preceding < 0) return base[index]
+                val run = runs[preceding]
+                val offset = index - run.start
+                return if (offset < run.ranges.size) {
+                    ChatEntry.Output(run.id, run.ranges[run.ranges.lastIndex - offset])
+                } else base[index - run.cumulative]
+            }
+        }
     }
 }
 

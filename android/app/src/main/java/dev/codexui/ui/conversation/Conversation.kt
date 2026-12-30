@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -92,13 +94,17 @@ internal fun Conversation(
     }
     val list = viewport.scroll
     val expanded = viewport.expanded.toMap()
+    val layout = remember(rows, expanded) { ChatLayout(rows, expanded) }
+    val outputIndex = remember { OutputIndex() }
     val ranges = buildMap<String, List<IntRange>> {
         for (id in viewport.visibleOutputs.keys) {
+            if (!layout.showsTool(id)) continue
             val output = state.items[id]?.output ?: continue
-            put(id, key(id) { remember(output) { outputRanges(output) } })
+            put(id, outputIndex.ranges(id, output))
         }
     }
-    val entries = remember(rows, expanded, ranges) { chatEntries(rows, expanded, ranges) }
+    SideEffect { outputIndex.retain(ranges.keys) }
+    val entries = remember(layout, ranges) { layout.entries(ranges) }
     fun anchorToggle(key: String, count: Int, opening: Boolean, show: Int) {
         val index = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.index ?: return
         if (opening) {
@@ -180,28 +186,31 @@ internal fun Conversation(
                     val first = row.activity.first()
                     val open = expanded[first.key] == true
                     MessageActions(row, open, first.turnId?.let { state.finishedTurns[it] }) {
-                        val count = row.activity.sumOf { 1 + ranges[it.key].orEmpty().size }
+                        // Reopening a strip restores its previously open logs.
+                        val count = row.activity.sumOf {
+                            1 + if (viewport.visibleOutputs[it.key] == true)
+                                outputIndex.ranges(it.key, it.output).size else 0
+                        }
                         anchorToggle(entry.key, count, !open, if (count > 4) 2 else 4)
                         if (open) viewport.expanded.remove(first.key) else viewport.expanded[first.key] = true
                     }
                 }
                 is ChatEntry.Tool -> {
-                    val item = state.items.getValue(entry.id)
-                    ActivityDetail(item, viewport.visibleOutputs, inlineOutput = false,
-                        onSelect = { selecting = item.key },
-                        onOutputChange = { opening ->
-                            anchorToggle(entry.key, outputRanges(item.output).size, opening, 1)
+                    val id = entry.id
+                    val item = state.items.getValue(id)
+                    val blocks = ranges[id].orEmpty().size
+                    ActivityDetail(item, viewport.visibleOutputs, outputBlocks = blocks,
+                        onSelect = remember(id) { { selecting = id } },
+                        onOutputChange = remember(id, item.output, blocks) {
+                            { opening: Boolean ->
+                                val count = if (opening) outputIndex.ranges(id, item.output).size else blocks
+                                anchorToggle(entry.key, count, opening, 1)
+                            }
                         })
                 }
-                is ChatEntry.Output -> Sized(Element.OUTPUT) {
+                is ChatEntry.Output -> {
                     val item = state.items.getValue(entry.id)
-                    Surface(Modifier.fillMaxWidth(), color = item.containerColor()) {
-                        SelectionContainer {
-                            Text(item.output.substring(entry.range), Modifier.padding(horizontal = 10.dp)
-                                .testTag(entry.key), fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    OutputBlock(entry.key, item.output.substring(entry.range), item.containerColor())
                 }
             }
         }
@@ -218,10 +227,20 @@ internal fun Conversation(
 }
 
 @Composable
+private fun OutputBlock(key: String, text: String, color: androidx.compose.ui.graphics.Color) = Sized(Element.OUTPUT) {
+    Surface(Modifier.fillMaxWidth(), color = color) {
+        SelectionContainer {
+            Text(text, Modifier.padding(horizontal = 10.dp).testTag(key),
+                fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
 internal fun MessageRow(
     row: ConversationRow,
     renderer: ReplyRenderer,
-    visibleOutputs: MutableMap<String, Boolean>,
+    visibleOutputs: SnapshotStateMap<String, Boolean>,
     open: Boolean = false,
     outcome: String? = null,
     showActions: Boolean = true,
@@ -329,8 +348,8 @@ private fun ActivityStrip(
 @Composable
 private fun ActivityDetail(
     item: StreamItem,
-    visibleOutputs: MutableMap<String, Boolean>,
-    inlineOutput: Boolean = true,
+    visibleOutputs: SnapshotStateMap<String, Boolean>,
+    outputBlocks: Int? = null, // The display settings sample renders its output inline.
     onSelect: () -> Unit = {},
     onOutputChange: (Boolean) -> Unit = {},
 ) = Sized(item.activityElement ?: Element.TOOLS) {
@@ -345,8 +364,8 @@ private fun ActivityDetail(
                     fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)
             }
             if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
-                val expanded = visibleOutputs[item.key] == true
-                ToolOutput(item, expanded, inlineOutput, onSelect) {
+                val expanded = if (outputBlocks == null) visibleOutputs[item.key] == true else outputBlocks > 0
+                ToolOutput(item, expanded, outputBlocks, onSelect) {
                     onOutputChange(!expanded)
                     if (expanded) visibleOutputs.remove(item.key) else visibleOutputs[item.key] = true
                 }
@@ -356,7 +375,7 @@ private fun ActivityDetail(
 }
 
 @Composable
-private fun ToolOutput(item: StreamItem, expanded: Boolean, inlineOutput: Boolean, onSelect: () -> Unit, onToggle: () -> Unit) {
+private fun ToolOutput(item: StreamItem, expanded: Boolean, outputBlocks: Int?, onSelect: () -> Unit, onToggle: () -> Unit) {
     if (item.outputTruncated) {
         Text("输出过长，仅保留并复制末尾部分。", style = MaterialTheme.typography.labelSmall)
     }
@@ -376,10 +395,10 @@ private fun ToolOutput(item: StreamItem, expanded: Boolean, inlineOutput: Boolea
         }
         CopyAction(if (item.outputTruncated) "复制输出末尾" else "复制输出", item.output)
     }
-    if (expanded && !inlineOutput && remember(item.output) { outputRanges(item.output).size > 1 }) {
+    if (outputBlocks != null && outputBlocks > 1) {
         TextButton(onClick = onSelect) { Text("连续选词") }
     }
-    if (expanded && inlineOutput) SelectionContainer {
+    if (expanded && outputBlocks == null) SelectionContainer {
         Text(item.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -159,6 +160,51 @@ class ChatPerformanceTest {
             }
         }
         ui.waitForIdle()
+    }
+
+    @Test fun openLogsKeepTheirAnchorAndRefreshAfterFolding() {
+        val first = StreamItem("a", "commandExecution", "first", "t", output = "a".repeat(6000))
+        val second = StreamItem("b", "fileChange", "second", "t", output = "b".repeat(3000))
+        fun update(a: StreamItem, b: StreamItem) {
+            state.value = ConversationState(threadId = "mock", items = listOf(a, b).associateBy { it.key })
+        }
+        update(first, second)
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    viewport = rememberConversationViewport(state.value)
+                    Conversation(state.value, viewport = viewport)
+                }
+            }
+        }
+        val strip = ui.onNode(hasTestTag("activityStrip"))
+        val list = ui.onNode(hasScrollToIndexAction())
+        fun toggleStrip() = strip.performSemanticsAction(SemanticsActions.OnClick) { check(it()) }
+        toggleStrip()
+        for (tool in listOf(first, second)) {
+            list.performScrollToKey("tool:${tool.key}")
+            ui.onNode(hasTestTag("toggle:${tool.key}")).performSemanticsAction(SemanticsActions.OnClick) { check(it()) }
+        }
+        val reading = "output:${384 * 6}:${first.key}"
+        list.performScrollToKey(reading)
+        fun anchor() = ui.runOnIdle {
+            val scroll = viewport.scroll
+            scroll.layoutInfo.visibleItemsInfo.first().key to scroll.firstVisibleItemScrollOffset
+        }
+        val before = anchor()
+        assertEquals(reading, before.first)
+        ui.runOnIdle { update(first, second.copy(output = second.output + "more\n".repeat(32))) }
+        assertEquals(before, anchor())
+        list.performScrollToKey("strip:${first.key}")
+        toggleStrip()
+        assertEquals(1, ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount })
+        val corrected = first.copy(output = "修正后的输出")
+        ui.runOnIdle { update(corrected, second) }
+        toggleStrip()
+        list.performScrollToKey("output:0:${first.key}")
+        ui.onNodeWithText(corrected.output).assertIsDisplayed()
+        assertEquals(4 + outputRanges(second.output).size, ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount })
+        assertEquals(setOf(first.key, second.key), ui.runOnIdle { viewport.visibleOutputs.keys.toSet() })
     }
 
     @Test fun thousandRepliesWithThirtyStreamingLogs() {

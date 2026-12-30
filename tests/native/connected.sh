@@ -63,6 +63,7 @@ required.add(("dev.codexui.MarkdownUiTest", "toolCopyTracksTheVisibleItemAndWarn
 required.add(("dev.codexui.MarkdownUiTest", "scaledOutputActionsStaySeparateInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
 required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSamples"))
+required.add(("dev.codexui.ChatPerformanceTest", "openLogsKeepTheirAnchorAndRefreshAfterFolding"))
 required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
 required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):

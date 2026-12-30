@@ -12,7 +12,8 @@ import dev.codexui.ui.conversation.activityStatus
 import dev.codexui.ui.conversation.conversationRows
 import dev.codexui.ui.conversation.ChatEntry
 import dev.codexui.ui.conversation.ConversationRowKeys
-import dev.codexui.ui.conversation.chatEntries
+import dev.codexui.ui.conversation.ChatLayout
+import dev.codexui.ui.conversation.OutputIndex
 import dev.codexui.ui.conversation.outputRanges
 import dev.codexui.domain.TokenUsage
 import dev.codexui.domain.ConnectionStatus
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,13 +52,55 @@ class ConversationRowsTest {
         val reply = StreamItem("a", "agentMessage", "body", "t")
         val rows = conversationRows(tools + reply).map(::ConversationRowKeys)
         val logs = tools.associate { it.key to ranges }
-        val folded = chatEntries(rows, emptyMap(), logs)
+        val folded = ChatLayout(rows, emptyMap()).entries(logs)
         assertEquals(listOf("strip", "agentMessage"), folded.map { it.contentType })
-        val entries = chatEntries(rows, mapOf(tools.first().key to true), logs).asReversed()
+        val entries = ChatLayout(rows, mapOf(tools.first().key to true)).entries(logs).asReversed()
         assertEquals(entries.size, entries.map { it.key }.toSet().size)
         assertEquals(tools.map { it.key }, entries.filterIsInstance<ChatEntry.Tool>().map { it.id })
         assertEquals(30 * ranges.size, entries.count { it is ChatEntry.Output })
         assertEquals(folded.first().key, entries[1].key)
+    }
+
+    @Test fun outputIndexReusesOnlyCompleteBlocksAndHandlesReplacements() {
+        val index = OutputIndex()
+        val prefix = "x".repeat(384 * 4 - 1)
+        for (pair in listOf("\r\n", "😀")) {
+            val partial = prefix + pair.first()
+            val before = index.ranges("a", partial)
+            assertSame(before, index.ranges("a", partial))
+            val full = prefix + pair + "next"
+            val after = index.ranges("a", full)
+            assertSame(before.first(), after.first())
+            assertEquals(outputRanges(full), after)
+            assertEquals(383, after[3].count())
+            val corrected = "\n".repeat(16) + full.drop(16)
+            assertEquals(outputRanges(corrected), index.ranges("a", corrected))
+            assertEquals(outputRanges(corrected.drop(10) + "0123456789"), index.ranges("a", corrected.drop(10) + "0123456789"))
+            index.retain(emptySet())
+            assertTrue(index.ranges("a", "").isEmpty())
+        }
+    }
+
+    @Test fun sparseOutputsKeepOtherToolsAndMessagesAtTheRightIndices() {
+        val items = (1..3).flatMap { turn ->
+            listOf(StreamItem("a", "agentMessage", "reply", "$turn"),
+                StreamItem("cmd", "commandExecution", "command", "$turn"),
+                StreamItem("file", "fileChange", "file", "$turn"))
+        }
+        val rows = conversationRows(items).asReversed().map(::ConversationRowKeys)
+        val layout = ChatLayout(rows, rows.associate { it.activity.first() to true })
+        val base = layout.entries(emptyMap())
+        val open = mapOf(items[1].key to outputRanges("a".repeat(900)),
+            items.last().key to outputRanges("b".repeat(400)))
+        val entries = layout.entries(open)
+        val expected = base.flatMap { entry ->
+            if (entry !is ChatEntry.Tool) listOf(entry.key)
+            else open[entry.id].orEmpty().asReversed().map { "output:${it.first}:${entry.id}" } + entry.key
+        }
+        assertEquals(expected, entries.map { it.key })
+        assertEquals(base, entries.filterNot { it is ChatEntry.Output })
+        assertEquals(base.size, layout.entries(emptyMap()).size)
+        assertEquals(expected, entries.map { it.key })
     }
 
     @Test fun toolsBeforeAndAfterMessagesAttachOnlyToTheLastReply() {
