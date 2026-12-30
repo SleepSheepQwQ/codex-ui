@@ -786,6 +786,42 @@ class CodexWebSocketClientTest {
     }
 
     @Test
+    fun rowChecksRespectCurrentMembershipLocksAndIndependentFailures() = withSession {
+        val base = ConversationState(
+            connection = ConnectionStatus.CONNECTED,
+            newThreads = listOf(ThreadSummary("new")),
+            threads = listOf(ThreadSummary("old")),
+        )
+        ui.value = base
+        checkThreads(setOf("new", "old", "missing"))
+        assertEquals(setOf("new", "old"), ui.value.checkedThreads)
+        val failed = ui.value.copy(threadFailures = mapOf("new" to "retry", "old" to "busy"))
+        for (locked in listOf(
+            failed.copy(loadingThreads = true), failed.copy(batchRunning = true),
+            failed.copy(submitting = true), failed.copy(connection = ConnectionStatus.ERROR),
+        )) {
+            ui.value = locked
+            toggleThreadCheck("old")
+            checkThreads(emptySet())
+            assertEquals(locked, ui.value)
+        }
+        ui.value = failed
+        toggleThreadCheck("old")
+        assertEquals(setOf("new"), ui.value.checkedThreads)
+        assertEquals(mapOf("new" to "retry"), ui.value.threadFailures)
+        ui.value = CodexReducer.reduce(ui.value, CodexAction.ThreadsLoaded(listOf(ThreadSummary("new"))))
+        toggleThreadCheck("old")
+        assertEquals(setOf("new"), ui.value.checkedThreads)
+        toggleThreadCheck("new")
+        assertTrue(ui.value.checkedThreads.isEmpty() && ui.value.threadFailures.isEmpty())
+        toggleThreadCheck("new")
+        assertEquals(setOf("new"), ui.value.checkedThreads)
+        assertTrue(ui.value.threadFailures.isEmpty())
+        assertEquals(setOf("new", "old"), failed.checkedThreads)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun failedDeletionKeepsCurrentThreadAndOnlyRetriesAfterNewConfirmation() = withSession {
         val socket = enqueueSocket()
         connect(endpoint, null)

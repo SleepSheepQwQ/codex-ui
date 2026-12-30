@@ -60,6 +60,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -346,6 +347,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     onMore = viewModel::moreThreads,
                     onPreview = viewModel::previewThread,
                     onCheck = viewModel::checkThreads,
+                    onToggleCheck = viewModel::toggleThreadCheck,
                     onProcessChecked = viewModel::processChecked,
                     onConfigure = viewModel::configureThread,
                     onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
@@ -389,7 +391,6 @@ internal data class HistoryState(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ThreadList(
     state: HistoryState,
@@ -397,6 +398,7 @@ internal fun ThreadList(
     onMore: () -> Unit,
     onPreview: (ThreadSummary, (ConversationState) -> Unit) -> Unit,
     onCheck: (Set<String>) -> Unit,
+    onToggleCheck: (String) -> Unit,
     onProcessChecked: (ThreadOperation, Set<String>) -> Unit,
     onConfigure: (String?, ThreadChoice) -> Unit,
     onSelect: (ThreadSummary) -> Unit,
@@ -416,6 +418,18 @@ internal fun ThreadList(
 
     val selectedCount = state.checkedThreads.size
     val actionsEnabled = state.ready && !state.loadingThreads && !state.batchRunning
+    // Keep row actions independent of the selection snapshot. Only read
+    // model choices when the user actually opens the configuration dialog.
+    val current by rememberUpdatedState(state)
+    val configure: (ThreadSummary) -> Unit = { thread ->
+        configuring = thread
+        draftChoice = with(current) {
+            threadChoices[thread.id]?.availableIn(models)
+                ?: model?.let { ThreadChoice(it, effort).availableIn(models) }
+                ?: models.firstOrNull()?.let { ThreadChoice(it.id, it.defaultEffort) }
+        }
+    }
+    val showPreview: (ThreadSummary) -> Unit = { thread -> onPreview(thread) { preview = it } }
 
     Sized(Element.DIALOG) {
         preview?.let { snapshot ->
@@ -542,7 +556,10 @@ internal fun ThreadList(
                                 enabled = (state.newThreads.isNotEmpty() || state.threads.isNotEmpty()) && actionsEnabled,
                                 onClick = {
                                     actionsExpanded = false
-                                    onCheck((state.newThreads + state.threads).mapTo(mutableSetOf()) { it.id })
+                                    onCheck(buildSet {
+                                        state.newThreads.mapTo(this) { it.id }
+                                        state.threads.mapTo(this) { it.id }
+                                    })
                                 },
                             )
                             DropdownMenuItem(
@@ -574,94 +591,13 @@ internal fun ThreadList(
                 }
             }
             val row: @Composable (ThreadSummary, Boolean) -> Unit = { thread, isNew ->
-                val selected = thread.id == state.threadId
-                val checked = thread.id in state.checkedThreads
-                val toggle = {
-                    onCheck(if (checked) state.checkedThreads - thread.id else state.checkedThreads + thread.id)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (selectedCount > 0) Sized(Element.CHECK) {
-                        // Give the entire cell one toggle action, including
-                        // the space around the scaled checkbox glyph.
-                        val target = touchTarget()
-                        Box(
-                            modifier = Modifier.testTag("threadCheck:${thread.id}")
-                                .size(if (compact) target else maxOf(target, 48.dp))
-                                .toggleable(checked, enabled = actionsEnabled, role = Role.Checkbox) { toggle() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = null, enabled = actionsEnabled)
-                        }
-                    }
-                    Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurface,
-                        shape = RectangleShape,
-                        modifier = Modifier.weight(1f).testTag("threadTitle:${thread.id}")
-                            .combinedClickable(
-                                enabled = if (selectedCount > 0) actionsEnabled else state.ready,
-                                role = Role.Button,
-                                onLongClickLabel = "多选会话",
-                                onLongClick = if (actionsEnabled) toggle else null,
-                                onClick = { if (selectedCount > 0) toggle() else onSelect(thread) },
-                            ).touchHeight(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 10.dp, vertical = 7.dp),
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Sized(Element.THREAD) {
-                                Text(
-                                    thread.name ?: thread.preview ?: if (isNew) "新对话 · ${thread.id.takeLast(8)}" else thread.id,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                            thread.cwd?.let {
-                                Sized(Element.DIRECTORY) {
-                                    Text(
-                                        it,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Box {
-                        var menuExpanded by remember(thread.id) { mutableStateOf(false) }
-                        AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled, compact) { menuExpanded = true }
-                        if (menuExpanded) ScaledMenu(
-                            expanded = true,
-                            onDismissRequest = { menuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("配置") },
-                                enabled = state.models.isNotEmpty(),
-                                onClick = {
-                                    menuExpanded = false
-                                    configuring = thread
-                                    draftChoice = state.threadChoices[thread.id]?.availableIn(state.models)
-                                        ?: state.model?.let { ThreadChoice(it, state.effort).availableIn(state.models) }
-                                        ?: state.models.firstOrNull()?.let { ThreadChoice(it.id, it.defaultEffort) }
-                                },
-                            )
-                        }
-                    }
-                    val showPreview = { onPreview(thread) { preview = it } }
-                    if (compact) {
-                        AppIcon(Element.PREVIEW, Icons.Default.Visibility, "预览", actionsEnabled, compact = true, onClick = showPreview)
-                    } else Sized(Element.PREVIEW) {
-                        TextButton(
-                            enabled = actionsEnabled,
-                            onClick = showPreview,
-                        ) { Text("预览") }
-                    }
-                }
+                ThreadRow(
+                    thread = thread, isNew = isNew, compact = compact,
+                    selected = thread.id == state.threadId, checked = thread.id in state.checkedThreads,
+                    selecting = selectedCount > 0, ready = state.ready, actionsEnabled = actionsEnabled,
+                    hasModels = state.models.isNotEmpty(), onToggleCheck = onToggleCheck,
+                    onSelect = onSelect, onConfigure = configure, onPreview = showPreview,
+                )
                 state.threadFailures[thread.id]?.let { reason ->
                     Notice(reason, NoticeTone.ERROR, Modifier.testTag("threadFailure:${thread.id}"))
                 }
@@ -689,6 +625,95 @@ internal fun ThreadList(
                     ) { Text("加载更多会话") }
                 }
             }
+        }
+    }
+}
+
+// Passing booleans instead of the entire HistoryState lets unchanged rows
+// skip composition when another row is checked in multi-select mode.
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ThreadRow(
+    thread: ThreadSummary,
+    isNew: Boolean,
+    compact: Boolean,
+    selected: Boolean,
+    checked: Boolean,
+    selecting: Boolean,
+    ready: Boolean,
+    actionsEnabled: Boolean,
+    hasModels: Boolean,
+    onToggleCheck: (String) -> Unit,
+    onSelect: (ThreadSummary) -> Unit,
+    onConfigure: (ThreadSummary) -> Unit,
+    onPreview: (ThreadSummary) -> Unit,
+) {
+    countCommit("historyRow")
+    val toggle = { onToggleCheck(thread.id) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (selecting) Sized(Element.CHECK) {
+            // The entire cell is clickable, including the scaled glyph's margins.
+            val target = touchTarget()
+            Box(
+                modifier = Modifier.testTag("threadCheck:${thread.id}")
+                    .size(if (compact) target else maxOf(target, 48.dp))
+                    .toggleable(checked, enabled = actionsEnabled, role = Role.Checkbox) { toggle() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Checkbox(checked = checked, onCheckedChange = null, enabled = actionsEnabled)
+            }
+        }
+        Surface(
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            shape = RectangleShape,
+            modifier = Modifier.weight(1f).testTag("threadTitle:${thread.id}")
+                .combinedClickable(
+                    enabled = if (selecting) actionsEnabled else ready,
+                    role = Role.Button,
+                    onLongClickLabel = "多选会话",
+                    onLongClick = if (actionsEnabled) toggle else null,
+                    onClick = { if (selecting) toggle() else onSelect(thread) },
+                ).touchHeight(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = if (compact) 4.dp else 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Sized(Element.THREAD) {
+                    Text(
+                        thread.name ?: thread.preview ?: if (isNew) "新对话 · ${thread.id.takeLast(8)}" else thread.id,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                thread.cwd?.let {
+                    Sized(Element.DIRECTORY) {
+                        Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+        Box {
+            var menuExpanded by remember(thread.id) { mutableStateOf(false) }
+            AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled, compact) { menuExpanded = true }
+            if (menuExpanded) ScaledMenu(expanded = true, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(
+                    text = { Text("配置") },
+                    enabled = hasModels,
+                    onClick = {
+                        menuExpanded = false
+                        onConfigure(thread)
+                    },
+                )
+            }
+        }
+        val showPreview = { onPreview(thread) }
+        if (compact) {
+            AppIcon(Element.PREVIEW, Icons.Default.Visibility, "预览", actionsEnabled, compact = true, onClick = showPreview)
+        } else Sized(Element.PREVIEW) {
+            TextButton(enabled = actionsEnabled, onClick = showPreview) { Text("预览") }
         }
     }
 }

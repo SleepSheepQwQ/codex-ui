@@ -20,6 +20,7 @@ import dev.codexui.domain.withToolOutput
 import dev.codexui.domain.TokenUsage
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
+import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -90,7 +91,7 @@ object CodexReducer {
                     newThreads = state.newThreads.filterNot { it.id == id },
                     threads = state.threads.filterNot { it.id == id },
                     retainedThreadIds = state.retainedThreadIds - id,
-                    checkedThreads = state.checkedThreads - id,
+                    checkedThreads = state.checkedThreads.toPersistentSet().remove(id),
                     threadFailures = state.threadFailures - id,
                     threadChoices = if (action.operation == ThreadOperation.DELETE) state.threadChoices - id
                         else state.threadChoices,

@@ -364,6 +364,54 @@ class DirectUiTest {
     }
 
     @Test
+    fun sameFrameHistoryActionsPreserveEveryToggle() {
+        var rowCommits = 0
+        val probe: (String, android.view.View) -> Unit = { area, _ ->
+            if (area == "historyRow") rowCommits++
+        }
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CompositionLocalProvider(LocalCommitProbe provides probe) {
+                    CodexUiTheme { DisplayLayout(DisplayScale()) { AppContent(model, openDisplay = {}) } }
+                }
+            }
+        }
+        icon("历史会话").performClick()
+        icon("会话操作").performClick()
+        text("刷新").performClick()
+        server.reply("thread/list", """{"data":[{"id":"A"},{"id":"B"},{"id":"C"}]}""")
+        awaitState { !it.loadingThreads && it.threads.size == 3 }
+        ui.onNodeWithTag("threadTitle:A").performTouchInput { longClick() }
+        ui.onNodeWithTag("threadCheck:A").assertIsOn()
+        fun clickAction(tag: String) =
+            requireNotNull(ui.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        // Dispatch both callbacks from the same composition without letting
+        // an intervening idle wait hide a stale replacement of the selection.
+        val titleB = clickAction("threadTitle:B")
+        val checkC = clickAction("threadCheck:C")
+        ui.runOnIdle {
+            rowCommits = 0
+            assertTrue(titleB())
+            assertTrue(checkC())
+            assertEquals(setOf("A", "B", "C"), model.state.value.checkedThreads)
+        }
+        for (id in listOf("A", "B", "C")) ui.onNodeWithTag("threadCheck:$id").assertIsOn()
+        ui.runOnIdle { assertEquals(2, rowCommits) }
+        val checkB = clickAction("threadCheck:B")
+        ui.runOnIdle {
+            assertTrue(checkB())
+            assertEquals(setOf("A", "C"), model.state.value.checkedThreads)
+            assertTrue(checkB())
+            assertEquals(setOf("A", "B", "C"), model.state.value.checkedThreads)
+        }
+        back()
+        ui.onNodeWithTag("threadCheck:A").assertDoesNotExist()
+        ui.onNodeWithTag("threadTitle:A").assertIsDisplayed()
+        assertNull(model.state.value.threadId)
+        server.assertIdle()
+    }
+
+    @Test
     fun crossSectionSelectionStaysPutDuringChatDeltas() {
         icon("新建会话").performClick()
         server.reply("thread/start", """{"thread":{"id":"fresh","name":"Pending"}}""")

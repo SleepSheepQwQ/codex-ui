@@ -16,8 +16,8 @@ android {
         applicationId = "dev.codexui"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.1.13"
+        versionCode = 15
+        versionName = "1.1.14"
         manifestPlaceholders["appLabel"] = "Codex UI"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

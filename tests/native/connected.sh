@@ -53,6 +53,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows",
     "newThreadsRemainVisibleBeforeIndexing",
     "longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds",
+    "sameFrameHistoryActionsPreserveEveryToggle",
     "crossSectionSelectionStaysPutDuringChatDeltas",
     "streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput",
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
@@ -86,6 +87,7 @@ required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSa
 required.add(("dev.codexui.ChatPerformanceTest", "openLogsKeepTheirAnchorAndRefreshAfterFolding"))
 required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
 required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
+required.add(("dev.codexui.StreamStorageTest", "compareHistorySelection"))
 required.add(("dev.codexui.StreamStorageTest", "compareStreamText"))
 required.add(("dev.codexui.StreamStorageTest", "queuedBurstLetsMainRunBeforeDrain"))
 required.add(("dev.codexui.ListRendererTest", "plainTextScroll"))
@@ -137,6 +139,17 @@ for line in measurements:
         raise SystemExit(f"Invalid storage sample: {line}")
 if expected:
     raise SystemExit(f"Missing storage samples: {sorted(expected)}")
+selection, = Path("app/build/outputs/connected_android_test_additional_output").rglob("history-selection.txt")
+toggles = selection.read_text().splitlines()
+expected = {(mode, r) for mode in ("true", "false") for r in range(1, 5)}
+for line in toggles:
+    fields = dict(pair.split("=") for pair in line.split())
+    expected.remove((fields["incremental"], int(fields["round"])))
+    if (int(fields["rows"]) != 1000 or int(fields["taps"]) != 600 or int(fields["elapsedUs"]) <= 0
+            or int(fields["allocatedBytes"]) <= 0 or int(fields["gc"]) < 0):
+        raise SystemExit(f"Invalid selection sample: {line}")
+if expected:
+    raise SystemExit(f"Missing selection samples: {sorted(expected)}")
 dispatch, = Path("app/build/outputs/connected_android_test_additional_output").rglob("stream-dispatch.txt")
 bursts = dispatch.read_text().splitlines()
 expected = {(sliced, r) for sliced in ("true", "false") for r in range(1, 5)}
@@ -164,7 +177,7 @@ for line in edits:
 if expected:
     raise SystemExit(f"Missing text samples: {sorted(expected)}")
 with Path("stream-metrics.txt").open("a") as metrics:
-    for line in (header, *lines, *measurements, *bursts, *edits):
+    for line in (header, *lines, *measurements, *toggles, *bursts, *edits):
         print(line)
         print(line, file=metrics)
 PY

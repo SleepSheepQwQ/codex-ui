@@ -152,6 +152,7 @@ class CodexViewModel(
     }
 
     fun checkThreads(ids: Set<String>) = connection.checkThreads(ids)
+    fun toggleThreadCheck(id: String) = connection.toggleThreadCheck(id)
 
     fun processChecked(operation: ThreadOperation, ids: Set<String>) =
         connection.processChecked(operation, ids, ::refreshThreads)

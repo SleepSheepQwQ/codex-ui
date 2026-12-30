@@ -13,6 +13,7 @@ import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.RpcException
 import dev.codexui.transport.SocketClosedException
 import dev.codexui.transport.SocketState
+import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +32,21 @@ import kotlin.random.Random
 internal fun retryDelayMs(attempt: Int): Long {
     val ceiling = minOf(30_000L, 1_000L shl attempt.coerceIn(0, 5))
     return Random.nextLong(ceiling / 2, ceiling + 1)
+}
+
+// Two taps can arrive before Compose has rendered the first one. Apply the
+// row ID to the latest selection, never a replacement set captured by a row.
+internal fun ConversationState.toggleThreadCheck(id: String): ConversationState {
+    if (!ready || loadingThreads) return this
+    if (id in checkedThreads) {
+        return copy(
+            checkedThreads = checkedThreads.toPersistentSet().remove(id),
+            threadFailures = if (id in threadFailures) threadFailures - id else threadFailures,
+        )
+    }
+    // A page may have moved this row to the other section or removed it.
+    if (newThreads.none { it.id == id } && threads.none { it.id == id }) return this
+    return copy(checkedThreads = checkedThreads.toPersistentSet().add(id))
 }
 
 /** Single dispatcher (Main in the app). Only the collector and retry timer outlive a socket. */
@@ -301,11 +317,14 @@ internal class ConnectionSession(
         }
     }
 
-    fun checkThreads(ids: Set<String>) {
-        val current = state.value
-        if (!current.ready || current.loadingThreads) return
-        val checked = ids.intersect(current.allThreads.map { it.id }.toSet())
-        state.value = current.copy(
+    fun toggleThreadCheck(id: String) = state.update { it.toggleThreadCheck(id) }
+
+    fun checkThreads(ids: Set<String>) = state.update { current ->
+        if (!current.ready || current.loadingThreads) return@update current
+        val checked = if (ids.isEmpty()) emptySet() else
+            (current.newThreads.asSequence() + current.threads.asSequence())
+                .map { it.id }.filter { it in ids }.toPersistentSet()
+        current.copy(
             checkedThreads = checked,
             threadFailures = current.threadFailures.filterKeys { it in checked },
         )

@@ -56,6 +56,7 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.state.toggleThreadCheck
 import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.CodexApp
 import dev.codexui.ui.HistoryState
@@ -234,6 +235,7 @@ class ThemeUiTest {
                                         onRefresh = {}, onMore = {},
                                         onPreview = { row, _ -> previewed = row.id },
                                         onCheck = { state.value = state.value.copy(checkedThreads = it) },
+                                        onToggleCheck = { state.value = state.value.toggleThreadCheck(it) },
                                         onProcessChecked = { _, _ -> }, onConfigure = { _, _ -> },
                                         onSelect = { error("Selection and preview must not resume a thread") },
                                     )

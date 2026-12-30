@@ -5,13 +5,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.io.PlatformTestStorageRegistry
 import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
+import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.StreamText
+import dev.codexui.domain.ThreadSummary
 import dev.codexui.domain.withEvent
 import dev.codexui.domain.withItem
 import dev.codexui.state.CodexReducer
+import dev.codexui.state.toggleThreadCheck
 import dev.codexui.transport.CodexMessage
 import dev.codexui.transport.SocketMailbox
 import kotlinx.collections.immutable.toPersistentMap
@@ -34,6 +37,46 @@ import org.junit.runner.RunWith
 // activity. Prebuild all three indexes; this compares replacements, not inserts.
 @RunWith(AndroidJUnit4::class)
 class StreamStorageTest {
+    // Measure just the state transition, not touch latency or frame time.
+    @Test fun compareHistorySelection() {
+        val rows = List(1000) { ThreadSummary("id-$it") }
+        val initial = ConversationState(connection = ConnectionStatus.CONNECTED,
+            newThreads = rows.take(10), threads = rows.drop(10))
+        val ids = List(300) { rows[(it * 97) % rows.size].id }
+        val taps = ids + ids.asReversed()
+        val expected = ids.toSet()
+        val samples = mutableListOf<String>()
+        for (round in 0..4) for (offset in 0..1) {
+            val incremental = (round + offset) % 2 == 0
+            var state = initial
+            var halfway = emptySet<String>()
+            val before = Debug.getRuntimeStats()
+            val start = System.nanoTime()
+            for ((i, id) in taps.withIndex()) {
+                state = if (incremental) state.toggleThreadCheck(id) else {
+                    // Original row callback and ConnectionSession.checkThreads.
+                    val old = state.checkedThreads
+                    val requested = if (id in old) old - id else old + id
+                    val checked = requested.intersect(state.allThreads.map { it.id }.toSet())
+                    state.copy(checkedThreads = checked, threadFailures = state.threadFailures.filterKeys { it in checked })
+                }
+                check(state.checkedThreads.size == minOf(i + 1, taps.size - i - 1))
+                check((id in state.checkedThreads) == (i < ids.size))
+                if (i + 1 == ids.size) halfway = state.checkedThreads
+            }
+            val elapsedUs = (System.nanoTime() - start) / 1000
+            val after = Debug.getRuntimeStats()
+            fun change(key: String) = after.getValue(key).toLong() - before.getValue(key).toLong()
+            assertEquals(expected, halfway)
+            assertEquals(initial, state)
+            if (round > 0) samples += "incremental=$incremental round=$round rows=${rows.size} taps=${taps.size} " +
+                "elapsedUs=$elapsedUs allocatedBytes=${change("art.gc.bytes-allocated")} gc=${change("art.gc.gc-count")}"
+        }
+        PlatformTestStorageRegistry.getInstance().openOutputFile("history-selection.txt").bufferedWriter().use {
+            for (line in samples) it.appendLine(line)
+        }
+    }
+
     // Same process, same input, alternating order. Include the cost of reading
     // the result, both on every delta and once per full mailbox slice.
     @Test fun compareStreamText() {
