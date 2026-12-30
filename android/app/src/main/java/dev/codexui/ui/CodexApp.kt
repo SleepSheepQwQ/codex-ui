@@ -55,6 +55,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -97,6 +100,17 @@ import dev.codexui.ui.settings.label
 import dev.codexui.ui.settings.touchHeight
 import dev.codexui.ui.settings.touchTarget
 
+// Instrumentation counts committed compositions, never messages or user data.
+internal val LocalCommitProbe = staticCompositionLocalOf<((String, android.view.View) -> Unit)?> { null }
+
+@Composable
+internal inline fun countCommit(area: String) {
+    LocalCommitProbe.current?.let { probe ->
+        val view = LocalView.current
+        SideEffect { probe(area, view) }
+    }
+}
+
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     AppDisplay { openDisplay -> AppContent(viewModel, openDisplay) }
@@ -124,6 +138,7 @@ private fun AppIcon(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
+    countCommit("root")
     val state by viewModel.state.collectAsStateWithLifecycle()
     var endpoint by remember(state.endpoint) { mutableStateOf(state.endpoint) }
     // Deliberately not saveable or persisted: the capability token only lives
@@ -378,6 +393,7 @@ internal fun ThreadList(
     onConfigure: (String?, ThreadChoice) -> Unit,
     onSelect: (ThreadSummary) -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    countCommit("history")
     // Decide once for both sections, including the space needed *after* a
     // long press. Toggling selection must not move the trailing actions.
     val em = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.fontSize.toDp() }
@@ -399,6 +415,7 @@ internal fun ThreadList(
                 onDismissRequest = { preview = null },
                 title = { Text("只读预览 · 最近 3 个回合") },
                 text = {
+                    countCommit("preview")
                     if (snapshot.items.isEmpty()) Text("暂无消息")
                     else Sized(null) { Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) } }
                 },
@@ -832,6 +849,7 @@ private fun ConnectionBar(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(header: ChatHeader, actions: @Composable (Boolean) -> Unit) {
+    countCommit("top")
     Surface {
         BoxWithConstraints(
             Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)

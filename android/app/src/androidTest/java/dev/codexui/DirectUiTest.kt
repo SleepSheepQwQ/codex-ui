@@ -11,6 +11,7 @@ import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -62,6 +65,7 @@ import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.state.CodexViewModel
 import dev.codexui.ui.AppContent
 import dev.codexui.ui.CodexUiTheme
+import dev.codexui.ui.LocalCommitProbe
 import dev.codexui.ui.settings.DisplayLayout
 import dev.codexui.ui.settings.DisplayScale
 import dev.codexui.ui.settings.Element
@@ -952,6 +956,110 @@ class DirectUiTest {
         assertEquals("**原文**", model.state.value.items.values.single().text)
         assertEquals("**原文**", model.state.value.lastAgentText)
         server.assertIdle()
+    }
+
+    @Test
+    fun streamAcrossSurfaces() {
+        startTurn()
+        val counts = mutableMapOf<String, Int>()
+        var dialog: Window? = null
+        val probe: (String, android.view.View) -> Unit = { area, view ->
+            counts[area] = counts.getOrDefault(area, 0) + 1
+            if (area == "preview") dialog = (view.parent as DialogWindowProvider).window
+        }
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CompositionLocalProvider(LocalCommitProbe provides probe) {
+                    CodexUiTheme {
+                        Box(Modifier.height(480.dp)) {
+                            DisplayLayout(DisplayScale()) { AppContent(model, openDisplay = {}) }
+                        }
+                    }
+                }
+            }
+        }
+        fun append(n: Int, part: String) = server.send("""{"method":"item/agentMessage/delta",
+            "params":{"threadId":"t","turnId":"r","itemId":"i$n","delta":"$part"}}""")
+        for (n in 1..200) append(n, "row-$n")
+        awaitState { it.items.size == 200 }
+        val results = mutableListOf<String>()
+        var suffix = ""
+        fun sample(area: String, tag: String, reverse: Boolean) {
+            val node = ui.onNodeWithTag(tag)
+            node.assertIsDisplayed()
+            check(ui.runOnIdle { counts.getOrDefault(area, 0) > 0 })
+            val window = if (area == "preview") requireNotNull(dialog) else ui.activity.window
+            for (round in 1..3) for (deltas in listOf(0, 600)) {
+                val frames = mutableListOf<Long>()
+                var dropped = 0
+                val listener = Window.OnFrameMetricsAvailableListener { _, frame, lost ->
+                    dropped += lost
+                    val ns = frame.getMetric(FrameMetrics.TOTAL_DURATION)
+                    if (ns > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) frames += ns
+                }
+                ui.runOnIdle {
+                    counts.clear()
+                    window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
+                }
+                try {
+                    for (batch in 0 until 6) {
+                        if (deltas != 0) {
+                            val start = batch % 2 * 100
+                            for (n in start + 1..start + 100) append(n, ".")
+                            val expected = "row-${start + 100}$suffix."
+                            awaitState { it.lastAgentText == expected }
+                            if (start > 0) suffix += "."
+                        }
+                        node.performTouchInput {
+                            if ((batch % 2 == 0) == reverse) swipeDown(startY = bottom * .2f, endY = bottom * .8f)
+                            else swipeUp(startY = bottom * .8f, endY = bottom * .2f)
+                        }
+                    }
+                    ui.waitUntil(5_000) { ui.runOnUiThread { frames.size >= 3 } }
+                } finally {
+                    ui.runOnIdle { window.removeOnFrameMetricsAvailableListener(listener) }
+                }
+                val sorted = ui.runOnIdle { frames.sorted() }
+                fun p(q: Int) = sorted[(sorted.size * q - 1) / 100] / 1000
+                val commits = ui.runOnIdle { counts.toMap() }
+                val live = model.state.value.items.values
+                assertEquals((1..200).map { "row-$it$suffix" }, live.map { it.text })
+                results += "surface=$area round=$round deltas=$deltas root=${commits["root"] ?: 0} " +
+                    "commits=${commits[area] ?: 0} frames=${sorted.size} p95Us=${p(95)} p99Us=${p(99)} " +
+                    "over100ms=${sorted.count { it > 100_000_000L }} droppedReports=$dropped"
+            }
+        }
+        sample("top", "conversation", true)
+        icon("历史会话").performClick()
+        icon("会话操作").performClick()
+        text("刷新").performClick()
+        val rows = (1..200).joinToString(",") {
+            val id = if (it == 1) "t" else "row-$it"
+            """{"id":"$id","name":"Thread $it"}"""
+        }
+        server.reply("thread/list", """{"data":[$rows]}""")
+        awaitState { !it.loadingThreads && it.threads.size == 200 }
+        sample("history", "threadList", false)
+        ui.onNodeWithTag("threadList").performScrollToIndex(0)
+        ui.onAllNodesWithText("预览")[0].performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        val replies = (1..200).joinToString(",") { """{"type":"agentMessage","id":"p$it","text":"Preview $it"}""" }
+        server.reply("thread/turns/list", """{"data":[{"id":"p","status":"completed","items":[$replies]}]}""")
+        awaitState { it.ready }
+        sample("preview", "conversation", true)
+        text("关闭").performClick()
+        icon("返回对话").performClick()
+        icon("设置").performClick()
+        sample("settings", "settingsHome", false)
+        category("连接管理")
+        back()
+        back()
+        ui.onNodeWithTag("conversation").performScrollToIndex(0)
+        rendered("row-200$suffix")
+        server.assertIdle()
+        PlatformTestStorageRegistry.getInstance().openOutputFile("surfaces.txt").bufferedWriter().use {
+            for (line in results) it.appendLine(line)
+        }
     }
 
     @Test

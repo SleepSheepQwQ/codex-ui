@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.ui.countCommit
+import androidx.compose.ui.platform.testTag
 import dev.codexui.domain.ModelOption
 import dev.codexui.ui.ScaledMenu
 import dev.codexui.ui.conversation.CopyAction
@@ -95,8 +97,9 @@ internal fun SettingsHome(
     selectModel: (String) -> Unit,
     selectEffort: (String) -> Unit,
 ) = Sized(Element.SETTINGS) {
+    countCommit("settings")
     Column(
-        Modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp),
+        Modifier.fillMaxWidth().testTag("settingsHome").verticalScroll(scroll).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val selection = state.modelSelection()

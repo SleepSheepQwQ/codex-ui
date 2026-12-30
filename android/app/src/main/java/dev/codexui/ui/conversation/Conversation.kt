@@ -104,7 +104,7 @@ internal fun Conversation(
     }
     LazyColumn(
         state = list,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("conversation"),
         contentPadding = PaddingValues(12.dp),
         reverseLayout = true,
         verticalArrangement = Arrangement.spacedBy(8.dp),
