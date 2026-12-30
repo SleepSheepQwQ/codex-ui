@@ -120,12 +120,7 @@ internal fun Conversation(
             AlertDialog(
                 onDismissRequest = { selecting = null },
                 title = { Text(if (item.outputTruncated) "选择输出末尾" else "选择输出") },
-                text = {
-                    SelectionContainer {
-                        Text(item.output, Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
-                            .testTag("continuousOutput"), fontFamily = FontFamily.Monospace)
-                    }
-                },
+                text = { ContinuousOutput(item.output) },
                 confirmButton = { TextButton(onClick = { selecting = null }) { Text("关闭") } },
             )
         }
@@ -223,6 +218,16 @@ internal fun Conversation(
                 ) { Text(if (state.loadingHistory) "正在加载…" else "加载更早回合") }
             }
         }
+    }
+}
+
+// Keep a single selectable string across lazy block boundaries. Apply the
+// output override inside the dialog, independently of the surrounding tool.
+@Composable
+internal fun ContinuousOutput(text: String) = Sized(Element.OUTPUT) {
+    SelectionContainer {
+        Text(text, Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+            .testTag("continuousOutput"), fontFamily = FontFamily.Monospace)
     }
 }
 

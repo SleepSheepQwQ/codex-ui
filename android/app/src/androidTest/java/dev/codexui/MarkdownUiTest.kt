@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -32,10 +33,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,8 +47,10 @@ import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.withToolOutput
 import dev.codexui.ui.CodexUiTheme
+import dev.codexui.ui.conversation.ContinuousOutput
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.conversation.ReplyBlock
+import dev.codexui.ui.conversation.outputRanges
 import dev.codexui.ui.conversation.parseReply
 import dev.codexui.ui.settings.DisplayLayout
 import dev.codexui.ui.settings.DisplayScale
@@ -64,6 +69,20 @@ private class TestClipboard : ClipboardManager {
     override fun setText(annotatedString: AnnotatedString) { value = annotatedString }
 }
 
+// Exercise real long presses without opening the device's system text menu.
+private class SelectionToolbar : TextToolbar {
+    var copySelection: (() -> Unit)? = null
+    override val status get() = if (copySelection == null) TextToolbarStatus.Hidden else TextToolbarStatus.Shown
+    override fun hide() { copySelection = null }
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) { copySelection = onCopyRequested }
+}
+
 @RunWith(AndroidJUnit4::class)
 class MarkdownUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
@@ -74,20 +93,7 @@ class MarkdownUiTest {
 
     @Test fun longPressCopiesSelectedWordWithoutReplacingTheWholeReplyAction() {
         val clipboard = TestClipboard()
-        // Exercise the real selection gesture and copy callback without relying
-        // on the device's system menu language or reading its clipboard.
-        val toolbar = object : TextToolbar {
-            var copySelection: (() -> Unit)? = null
-            override val status get() = if (copySelection == null) TextToolbarStatus.Hidden else TextToolbarStatus.Shown
-            override fun hide() { copySelection = null }
-            override fun showMenu(
-                rect: Rect,
-                onCopyRequested: (() -> Unit)?,
-                onPasteRequested: (() -> Unit)?,
-                onCutRequested: (() -> Unit)?,
-                onSelectAllRequested: (() -> Unit)?,
-            ) { copySelection = onCopyRequested }
-        }
+        val toolbar = SelectionToolbar()
         val source = "left **selected** right"
         val items = listOf(
             StreamItem("u", "userMessage", "question"),
@@ -112,6 +118,45 @@ class MarkdownUiTest {
         }
         ui.onNodeWithContentDescription("复制原文").performClick()
         assertEquals(source, ui.runOnIdle { clipboard.value?.text })
+    }
+
+    @Test fun continuousOutputScalesAndCopiesOneWordAcrossTwoBlocks() {
+        val clipboard = TestClipboard()
+        val toolbar = SelectionToolbar()
+        val prefix = "x".repeat(379) + "\n"
+        val word = "crossblock"
+        val output = "$prefix$word suffix\n"
+        val boundary = outputRanges(output).first().last + 1
+        assertTrue(boundary in (prefix.length + 1) until (prefix.length + word.length))
+        val local = mutableStateOf(130)
+        val system = ui.activity.resources.displayMetrics.density
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    CompositionLocalProvider(LocalClipboardManager provides clipboard, LocalTextToolbar provides toolbar) {
+                        DisplayLayout(DisplayScale().withControls(90).withLocal(Element.OUTPUT, local.value)) {
+                            ContinuousOutput(output)
+                        }
+                    }
+                }
+            }
+        }
+        val text = ui.onNodeWithTag("continuousOutput")
+        fun layout(percent: Int): TextLayoutResult {
+            ui.runOnIdle { local.value = percent }
+            val results = mutableListOf<TextLayoutResult>()
+            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val result = results.single()
+            assertEquals(system * 0.9f * percent / 100f, result.layoutInput.density.density, 0.001f)
+            return result
+        }
+        layout(130)
+        val point = layout(80).getBoundingBox(boundary).center
+        text.performTouchInput { longClick(point) }
+        ui.runOnIdle {
+            checkNotNull(toolbar.copySelection) { "Missing selection across output blocks" }.invoke()
+            assertEquals(word, clipboard.value?.text)
+        }
     }
 
     @Test fun narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes() {
@@ -196,11 +241,14 @@ class MarkdownUiTest {
         val second = StreamItem("two", "commandExecution", "second", "r").withToolOutput("omitted$tail")
         val reply = StreamItem("reply", "agentMessage", "**reply**", "r", completed = true)
         val items = mutableStateOf(listOf(command, second))
+        val scale = DisplayScale().withLocal(Element.COMMAND, 90).withLocal(Element.OUTPUT, 80)
         ui.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 CodexUiTheme {
                     CompositionLocalProvider(LocalClipboardManager provides clipboard) {
-                        Conversation(ConversationState(items = items.value.associateBy { it.key }))
+                        DisplayLayout(scale) {
+                            Conversation(ConversationState(items = items.value.associateBy { it.key }))
+                        }
                     }
                 }
             }
@@ -218,9 +266,16 @@ class MarkdownUiTest {
         ui.onNodeWithTag("toggle:${second.key}").performClick()
         ui.onNodeWithTag("output:0:${second.key}").assertIsDisplayed()
         ui.onNodeWithText("连续选词").performClick()
+        ui.onNodeWithText("选择输出末尾").assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
         ui.onNodeWithText(tail).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(ui.activity.resources.displayMetrics.density * 0.8f,
+            layouts.single().layoutInput.density.density, 0.001f)
         ui.onNodeWithText("关闭").performClick()
         ui.onNodeWithTag("toggle:${second.key}").performClick()
+        copyTail.performClick()
+        assertEquals(tail, ui.runOnIdle { clipboard.value?.text })
         copy.performClick()
         assertEquals(command.output, ui.runOnIdle { clipboard.value?.text })
         val updated = command.withToolOutput("\t后续 😀\n\n", append = true)
