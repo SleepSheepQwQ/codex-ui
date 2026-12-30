@@ -187,7 +187,7 @@ internal fun Conversation(
                         // Reopening a strip restores its previously open logs.
                         val count = row.activity.sumOf {
                             1 + if (viewport.visibleOutputs[it.key] == true)
-                                outputIndex.ranges(it.key, it.output).size else 0
+                                outputIndex.ranges(it.key, it.log).size else 0
                         }
                         anchorToggle(entry.key, count, !open, if (count > 4) 2 else 4)
                         if (open) viewport.expanded.remove(first.key) else viewport.expanded[first.key] = true
@@ -201,14 +201,14 @@ internal fun Conversation(
                         onSelect = remember(id) { { selecting = id } },
                         onOutputChange = remember(id, item.log, blocks) {
                             { opening: Boolean ->
-                                val count = if (opening) outputIndex.ranges(id, item.output).size else blocks
+                                val count = if (opening) outputIndex.ranges(id, item.log).size else blocks
                                 anchorToggle(entry.key, count, opening, 1)
                             }
                         })
                 }
                 is ChatEntry.Output -> {
                     val item = state.items.getValue(entry.id)
-                    val text = remember(item.output, entry.range) { item.output.substring(entry.range) }
+                    val text = remember(item.log, entry.range) { item.log.substring(entry.range) }
                     OutputBlock(entry.key, text, item.containerColor())
                 }
             }

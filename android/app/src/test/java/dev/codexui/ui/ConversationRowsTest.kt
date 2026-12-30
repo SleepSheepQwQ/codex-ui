@@ -72,7 +72,9 @@ class ConversationRowsTest {
         val ranges = index.visibleRanges(expanded, setOf(second.key), items)
         assertEquals(setOf(second.key), ranges.keys)
         assertFalse(first.log.isMaterialized)
-        assertTrue(second.log.isMaterialized)
+        assertFalse(second.log.isMaterialized)
+        assertEquals("😀\n", second.log.substring(19_997..19_999))
+        assertFalse(second.log.isMaterialized)
         assertEquals(original.drop(2) + "😀\n", second.output)
         // Copying a collapsed tool reads its own retained tail, not its sibling's.
         assertEquals(original.drop(1) + "😀", first.output)
@@ -141,18 +143,20 @@ class ConversationRowsTest {
         val prefix = "x".repeat(384 * 4 - 1)
         for (pair in listOf("\r\n", "😀")) {
             val partial = prefix + pair.first()
-            val before = index.ranges("a", partial)
-            assertSame(before, index.ranges("a", partial))
+            val initial = StreamText.of(partial)
+            val before = index.ranges("a", initial)
+            assertSame(before, index.ranges("a", initial))
             val full = prefix + pair + "next"
-            val after = index.ranges("a", full)
+            val after = index.ranges("a", initial.append(pair.last() + "next"))
             assertSame(before.first(), after.first())
             assertEquals(outputRanges(full), after)
             assertEquals(383, after[3].count())
             val corrected = "\n".repeat(16) + full.drop(16)
-            assertEquals(outputRanges(corrected), index.ranges("a", corrected))
-            assertEquals(outputRanges(corrected.drop(10) + "0123456789"), index.ranges("a", corrected.drop(10) + "0123456789"))
+            assertEquals(outputRanges(corrected), index.ranges("a", StreamText.of(corrected)))
+            val shifted = corrected.drop(10) + "0123456789"
+            assertEquals(outputRanges(shifted), index.ranges("a", StreamText.of(shifted)))
             index.retain(emptySet())
-            assertTrue(index.ranges("a", "").isEmpty())
+            assertTrue(index.ranges("a", StreamText.of("")).isEmpty())
         }
     }
 

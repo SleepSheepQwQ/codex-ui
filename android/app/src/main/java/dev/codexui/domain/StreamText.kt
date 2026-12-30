@@ -21,6 +21,31 @@ class StreamText private constructor(
     // Inspect snapshot costs without requesting the string being measured.
     internal val isMaterialized: Boolean get() = cached != null
 
+    // Offsets are relative to the retained text, not the start of the first
+    // storage block. A rolling log can start partway through that block.
+    internal fun forEachChunk(from: Int, until: Int, visit: (String, Int, Int) -> Unit) {
+        require(from in 0..until && until <= length)
+        if (from == until) return
+        cached?.let { visit(it, from, until); return }
+        var offset = -start
+        for (i in blocks.indices) {
+            val block = blocks[i]
+            val end = offset + block.length
+            if (from < end) visit(block, maxOf(0, from - offset), minOf(block.length, until - offset))
+            if (until <= end) return
+            offset = end
+        }
+    }
+
+    internal fun substring(range: IntRange): String {
+        if (range.isEmpty()) return ""
+        cached?.let { return it.substring(range) }
+        val size = range.last - range.first + 1
+        val text = StringBuilder(size)
+        forEachChunk(range.first, range.last + 1) { block, from, until -> text.append(block, from, until) }
+        return text.toString()
+    }
+
     override fun toString(): String {
         cached?.let { return it }
         // Copy directly into a single exact-size buffer, including when the
@@ -79,24 +104,25 @@ class StreamText private constructor(
         return StreamText(retained, skip, if (split) limit - 1 else limit, null)
     }
 
-    // Equal-length rolling logs change frequently. Compare slices without
-    // forcing their String views, including when the block boundaries differ.
-    override fun equals(other: Any?): Boolean {
+    // Shared full blocks need no character comparison. Verify offsets as
+    // well as identities: a rolling tail can share a block but start later.
+    internal fun startsWith(other: StreamText): Boolean {
         if (this === other) return true
-        if (other !is StreamText || length != other.length) return false
+        if (length < other.length) return false
+        if (other.length == 0) return true
         val a = cached
         val b = other.cached
-        if (a != null && b != null) return a == b
-        if (blocks.last().last() != other.blocks.last().last()) return false
+        if (a != null && b != null) return if (length == other.length) a == b else a.startsWith(b)
+        if (length == other.length && blocks.last().last() != other.blocks.last().last()) return false
         var i = 0
         var j = 0
         var left = start
         var right = other.start
-        while (i < blocks.size) {
+        while (j < other.blocks.size) {
             val x = blocks[i]
             val y = other.blocks[j]
             val n = minOf(x.length - left, y.length - right)
-            if (!x.regionMatches(left, y, right, n)) return false
+            if ((x !== y || left != right) && !x.regionMatches(left, y, right, n)) return false
             left += n
             right += n
             if (left == x.length) { i++; left = 0 }
@@ -104,6 +130,9 @@ class StreamText private constructor(
         }
         return true
     }
+
+    override fun equals(other: Any?): Boolean =
+        other is StreamText && length == other.length && startsWith(other)
 
     override fun hashCode(): Int = toString().hashCode()
 
