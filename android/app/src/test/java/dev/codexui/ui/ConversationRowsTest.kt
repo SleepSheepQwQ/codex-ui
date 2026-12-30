@@ -6,6 +6,7 @@ import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.StreamText
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.domain.withToolOutput
 import dev.codexui.state.CodexReducer
 import dev.codexui.ui.conversation.ActivityStatus
 import dev.codexui.ui.conversation.ActivitySummary
@@ -23,6 +24,7 @@ import dev.codexui.domain.ConnectionStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -30,6 +32,58 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationRowsTest {
+    @Test fun previewGroupingKeepsChunkedRepliesLazyAndReusesTheMessageKey() {
+        val whitespace = StreamText.of(" ".repeat(300)).append("\t\n")
+        val blank = StreamItem("a", "agentMessage", turnId = "t").copy(body = whitespace)
+        val tool = StreamItem("c", "commandExecution", turnId = "t")
+        val pending = conversationRows(listOf(tool, blank)).single()
+        assertEquals("activity:${tool.key}", ConversationRowKeys(pending).key)
+        assertFalse(whitespace.isMaterialized)
+
+        val reply = blank.copy(body = whitespace.append("正文"))
+        val history = (1..200).map { reply.copy(turnId = "old$it") }
+        val keys = conversationRows(history + tool + reply).map(::ConversationRowKeys)
+        assertEquals(201, keys.size)
+        assertEquals(201, keys.map { it.key }.toSet().size)
+        assertTrue(keys.all { it.message === it.key })
+        assertTrue(keys.dropLast(1).all { it.activity.isEmpty() })
+        assertEquals(listOf(tool.key), keys.last().activity)
+        assertFalse(reply.body.isMaterialized)
+        assertEquals(" ".repeat(300) + "\t\n正文", reply.text)
+    }
+
+    @Test fun collapsedOutputsStayLazyUntilSelectedAndUseTheLatestSnapshot() {
+        val original = "x".repeat(19_999)
+        val first = StreamItem("cmd", "commandExecution", turnId = "t", output = original)
+            .withToolOutput("😀", append = true)
+        val second = first.copy(id = "other").withToolOutput("\n", append = true)
+        val items = listOf(first, second).associateBy { it.key }
+        val rows = conversationRows(items.values).map(::ConversationRowKeys)
+        val folded = ChatLayout(rows, emptyMap())
+        val expanded = ChatLayout(rows, mapOf(first.key to true))
+        val index = OutputIndex()
+        assertTrue(index.visibleRanges(folded, items.keys, items).isEmpty())
+        assertTrue(index.visibleRanges(expanded, emptySet(), items).isEmpty())
+        assertTrue(first.outputTruncated)
+        assertEquals(20_000, first.log.length)
+        assertFalse(first.log.isMaterialized)
+        assertFalse(second.log.isMaterialized)
+
+        val ranges = index.visibleRanges(expanded, setOf(second.key), items)
+        assertEquals(setOf(second.key), ranges.keys)
+        assertFalse(first.log.isMaterialized)
+        assertTrue(second.log.isMaterialized)
+        assertEquals(original.drop(2) + "😀\n", second.output)
+        // Copying a collapsed tool reads its own retained tail, not its sibling's.
+        assertEquals(original.drop(1) + "😀", first.output)
+        val correction = second.withToolOutput("\n".repeat(20_000))
+        val updated = items + (second.key to correction)
+        val latest = index.visibleRanges(expanded, setOf(second.key), updated)
+        assertFalse(correction.outputTruncated)
+        assertEquals(2500, latest.getValue(second.key).size)
+        assertEquals("\n".repeat(20_000), correction.output)
+    }
+
     @Test fun visibleStripReusesOnlyUnchangedToolsAndReply() {
         val log = StreamItem("log", "commandExecution", "test", "t1", output = "old")
         val body = StreamItem("a", "agentMessage", "first", "t1")

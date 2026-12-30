@@ -49,11 +49,15 @@ import dev.codexui.domain.StreamItem
 import dev.codexui.ui.settings.touchTarget
 
 @Composable
-internal fun CopyAction(label: String, text: String) {
+internal fun CopyAction(label: String, text: String) = CopyAction(label) { text }
+
+// A visible copy button doesn't need a flat string until the user taps it.
+@Composable
+internal fun CopyAction(label: String, text: () -> String) {
     val clipboard = LocalClipboardManager.current
     val target = touchTarget()
     IconButton(
-        onClick = { clipboard.setText(AnnotatedString(text)) },
+        onClick = { clipboard.setText(AnnotatedString(text())) },
         modifier = Modifier.sizeIn(minWidth = target, minHeight = target),
     ) { Icon(Icons.Outlined.ContentCopy, contentDescription = label) }
 }

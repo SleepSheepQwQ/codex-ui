@@ -88,10 +88,10 @@ internal data class ConversationRow(
 // Cache only membership and list metadata. Resolve current text, output and
 // statuses inside the lazy item, even if several updates skipped a UI frame.
 internal class ConversationRowKeys(row: ConversationRow) {
-    val key = row.key
-    val contentType = row.message?.type ?: "activity"
     val message = row.message?.key
-    val activity = row.activity.map { it.key }
+    val activity = if (row.activity.isEmpty()) emptyList() else row.activity.map { it.key }
+    val key = message ?: row.key
+    val contentType = row.message?.type ?: "activity"
 
     fun resolve(items: Map<String, StreamItem>) = ConversationRow(
         message?.let { items.getValue(it) },
@@ -176,6 +176,23 @@ private fun splitOutput(text: String, prefix: PersistentList<IntRange>): Persist
 internal class OutputIndex {
     private class Split(val text: String, val ranges: PersistentList<IntRange>)
     private val splits = mutableMapOf<String, Split>()
+
+    // A folded strip remembers the user's open logs. Do not read their
+    // strings while the strip hides them, even during background deltas.
+    fun visibleRanges(
+        layout: ChatLayout,
+        open: Set<String>,
+        items: Map<String, StreamItem>,
+    ): Map<String, List<IntRange>> {
+        if (open.isEmpty()) return emptyMap()
+        return buildMap {
+            for (id in open) {
+                if (!layout.showsTool(id)) continue
+                val output = items[id]?.output ?: continue
+                put(id, ranges(id, output))
+            }
+        }
+    }
 
     fun ranges(id: String, text: String): List<IntRange> {
         val old = splits[id]
@@ -268,7 +285,7 @@ internal fun conversationRows(items: Collection<StreamItem>): List<ConversationR
         turn = item.turnId
         when {
             item.activityElement != null -> pending.add(item)
-            item.type == "agentMessage" -> if (item.text.isNotBlank()) {
+            item.type == "agentMessage" -> if (!item.body.isBlank()) {
                 reply = size
                 add(ConversationRow(item))
             }

@@ -18,6 +18,9 @@ class StreamText private constructor(
     @Volatile private var cached = flat
     @Volatile private var blankCache = blank
 
+    // Inspect snapshot costs without requesting the string being measured.
+    internal val isMaterialized: Boolean get() = cached != null
+
     override fun toString(): String {
         cached?.let { return it }
         // Copy directly into a single exact-size buffer, including when the

@@ -96,13 +96,7 @@ internal fun Conversation(
     val expanded = viewport.expanded.toMap()
     val layout = remember(rows, expanded) { ChatLayout(rows, expanded) }
     val outputIndex = remember { OutputIndex() }
-    val ranges = if (viewport.visibleOutputs.isEmpty()) emptyMap() else buildMap<String, List<IntRange>> {
-        for (id in viewport.visibleOutputs.keys) {
-            if (!layout.showsTool(id)) continue
-            val output = state.items[id]?.output ?: continue
-            put(id, outputIndex.ranges(id, output))
-        }
-    }
+    val ranges = outputIndex.visibleRanges(layout, viewport.visibleOutputs.keys, state.items)
     val entries = remember(layout, ranges) { layout.entries(ranges) }
     val pendingAnchor = remember { mutableStateOf<ToggleAnchor?>(null) }
     SideEffect {
@@ -205,7 +199,7 @@ internal fun Conversation(
                     val blocks = ranges[id].orEmpty().size
                     ActivityDetail(item, viewport.visibleOutputs, outputBlocks = blocks,
                         onSelect = remember(id) { { selecting = id } },
-                        onOutputChange = remember(id, item.output, blocks) {
+                        onOutputChange = remember(id, item.log, blocks) {
                             { opening: Boolean ->
                                 val count = if (opening) outputIndex.ranges(id, item.output).size else blocks
                                 anchorToggle(entry.key, count, opening, 1)
@@ -303,7 +297,7 @@ private fun MessageActions(row: ConversationRow, open: Boolean, outcome: String?
             Text("Codex", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall)
         }
-        row.message?.let { item -> Sized(Element.REPLY) { CopyAction("复制原文", item.text) } }
+        row.message?.let { item -> Sized(Element.REPLY) { CopyAction("复制原文") { item.text } } }
     }
 }
 
@@ -378,7 +372,7 @@ private fun ActivityDetail(
                 Text(item.text, style = MaterialTheme.typography.bodySmall,
                     fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)
             }
-            if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
+            if (item.log.length > 0) Sized(Element.OUTPUT) {
                 val expanded = if (outputBlocks == null) visibleOutputs[item.key] == true else outputBlocks > 0
                 ToolOutput(item, expanded, outputBlocks, onSelect) {
                     onOutputChange(!expanded)
@@ -408,7 +402,7 @@ private fun ToolOutput(item: StreamItem, expanded: Boolean, outputBlocks: Int?, 
             Text(if (expanded) "收起输出" else "查看输出", color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge)
         }
-        CopyAction(if (item.outputTruncated) "复制输出末尾" else "复制输出", item.output)
+        CopyAction(if (item.outputTruncated) "复制输出末尾" else "复制输出") { item.output }
     }
     if (outputBlocks != null && outputBlocks > 1) {
         TextButton(onClick = onSelect) { Text("连续选词") }
