@@ -248,15 +248,36 @@ private fun ActivityDetail(
             }
             if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
                 val expanded = visibleOutputs[item.key] == true
-                TextButton(onClick = {
+                ToolOutput(item, expanded) {
                     if (expanded) visibleOutputs.remove(item.key) else visibleOutputs[item.key] = true
-                }) {
-                    Text(if (expanded) "收起输出" else "查看输出")
-                }
-                if (expanded) SelectionContainer {
-                    Text(item.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ToolOutput(item: StreamItem, expanded: Boolean, onToggle: () -> Unit) {
+    if (item.outputTruncated) {
+        Text("输出过长，仅保留并复制末尾部分。", style = MaterialTheme.typography.labelSmall)
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Reserve the copy target even when the label wraps. Long logs can be
+        // copied without expanding them or moving the conversation viewport.
+        Box(
+            Modifier.weight(1f)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .clickable(role = Role.Button, onClick = onToggle)
+                .touchHeight()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(if (expanded) "收起输出" else "查看输出", color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge)
+        }
+        CopyAction(if (item.outputTruncated) "复制输出末尾" else "复制输出", item.output)
+    }
+    if (expanded) SelectionContainer {
+        Text(item.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }

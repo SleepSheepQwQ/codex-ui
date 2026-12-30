@@ -121,7 +121,9 @@ with data you need if an update is rejected.
 Select the model and reasoning effort or check usage on the Settings home screen.
 Use Display & layout to switch between rendered Markdown and raw replies or adjust sizing. Tap the strip
 under a reply to see reasoning and tool details. The button on the right copies the original
-Markdown; the one inside a code block copies only the code. Long-press a history title to select
+Markdown; the one inside a code block copies only the code. The copy button next to each
+tool's output works even when the log is collapsed. A warning indicates when only the
+end of the output is available to view or copy. Long-press a history title to select
 multiple conversations; Back leaves selection mode.
 
 **Check your build first.** The APK built from `109d9c5` still needs the web

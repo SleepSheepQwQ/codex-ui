@@ -4,7 +4,6 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
-import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
@@ -14,6 +13,7 @@ import dev.codexui.domain.streamItem
 import dev.codexui.domain.string
 import dev.codexui.domain.text
 import dev.codexui.domain.threadCwd
+import dev.codexui.domain.withToolOutput
 import dev.codexui.domain.TokenUsage
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -337,7 +337,7 @@ object CodexReducer {
                 val old = state.items[StreamItem.keyFor(turnId, id)] ?: StreamItem(id, type, turnId = turnId)
                 if (old.completed) return next
                 val item = if (type == "commandExecution" || type == "fileChange") {
-                    old.copy(output = (old.output + delta).takeLast(MAX_TOOL_OUTPUT))
+                    old.withToolOutput(delta, append = true)
                 } else {
                     old.copy(text = old.text + delta)
                 }

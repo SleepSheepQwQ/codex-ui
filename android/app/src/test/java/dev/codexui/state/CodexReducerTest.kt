@@ -4,6 +4,7 @@ import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.ModelOption
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadChoice
@@ -155,6 +156,47 @@ class CodexReducerTest {
         assertEquals(42L, context.output)
         assertEquals(10L, context.cached)
         assertEquals(30.0, checkNotNull(context.usedPercent), 0.001)
+    }
+
+    @Test
+    fun outputLimitKeepsWholeCodePointsAndAnOmittedSnapshotKeepsTheWarning() {
+        val tail = "x".repeat(MAX_TOOL_OUTPUT - 2)
+        for (type in listOf("commandExecution", "fileChange")) {
+            val method = "item/$type/outputDelta"
+            val exact = ConversationState(threadId = "t", turnId = "r")
+                .note(method, """{"itemId":"i","delta":"😀$tail"}""")
+            assertEquals("😀$tail", exact.items.values.single().output)
+            assertFalse(exact.items.values.single().outputTruncated)
+
+            val cut = exact.note(method, """{"itemId":"i","delta":"A"}""")
+            assertEquals("${tail}A", cut.items.values.single().output)
+            assertTrue(cut.items.values.single().outputTruncated)
+            // Dropping a whole pair left one free unit. Filling it must not clear the warning.
+            val done = cut.note(method, """{"itemId":"i","delta":"B"}""")
+                .note("item/completed", """{"item":{"id":"i","type":"$type","aggregatedOutput":null}}""")
+            assertEquals("${tail}AB", done.items.values.single().output)
+            assertTrue(done.items.values.single().outputTruncated)
+        }
+    }
+
+    @Test
+    fun outputSnapshotsReplaceStreamAndApplyTheSameLimitInHistory() {
+        val tail = "a".repeat(MAX_TOOL_OUTPUT - 1)
+        val snapshot = """{"id":"i","type":"commandExecution","aggregatedOutput":"before😀$tail"}"""
+        val turn = Json.parseToJsonElement("""{"id":"r","status":"completed","items":[$snapshot]}""").jsonObject
+        val history = CodexReducer.reduce(ConversationState(),
+            CodexAction.ThreadSelected("t", turns = listOf(turn)))
+        val live = ConversationState(threadId = "t", turnId = "r")
+            .note("item/commandExecution/outputDelta", """{"itemId":"i","delta":"earlier"}""")
+            .note("item/completed", """{"item":$snapshot}""")
+        assertEquals(history.items, live.items)
+        assertEquals(tail, live.items.values.single().output)
+        assertTrue(live.items.values.single().outputTruncated)
+
+        val final = live.note("turn/completed", """{"turn":{"id":"r","status":"completed","items":[
+            {"id":"i","type":"commandExecution","aggregatedOutput":"  corrected\n"}]}}""")
+        assertEquals("  corrected\n", final.items.values.single().output)
+        assertFalse(final.items.values.single().outputTruncated)
     }
 
     @Test

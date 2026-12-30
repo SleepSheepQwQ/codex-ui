@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.codexui.domain.ConversationState
+import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.withToolOutput
 import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.conversation.ReplyBlock
@@ -185,6 +187,93 @@ class MarkdownUiTest {
         val pane = ui.onNodeWithTag("replyCode")
         pane.performTouchInput { swipeLeft() }
         assertTrue(pane.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value() > 0)
+    }
+
+    @Test fun toolCopyTracksTheVisibleItemAndWarnsBeforeCopyingATruncatedTail() {
+        val clipboard = TestClipboard()
+        val command = StreamItem("one", "commandExecution", "first", "r", output = "  a\n")
+        val tail = "x".repeat(MAX_TOOL_OUTPUT - 1) + "\n"
+        val second = StreamItem("two", "commandExecution", "second", "r").withToolOutput("omitted$tail")
+        val reply = StreamItem("reply", "agentMessage", "**reply**", "r", completed = true)
+        val items = mutableStateOf(listOf(command, second))
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                        Conversation(ConversationState(items = items.value.associateBy { it.key }))
+                    }
+                }
+            }
+        }
+        val strip = ui.onNodeWithTag("activityStrip")
+        val copy = ui.onNodeWithContentDescription("复制输出")
+        val copyTail = ui.onNodeWithContentDescription("复制输出末尾")
+        copy.assertDoesNotExist()
+        copyTail.assertDoesNotExist()
+        strip.performClick()
+        ui.onNodeWithText("输出过长，仅保留并复制末尾部分。").assertIsDisplayed()
+        copyTail.performClick()
+        assertEquals(tail, ui.runOnIdle { clipboard.value?.text })
+        ui.onNodeWithText(tail).assertDoesNotExist()
+        copy.performClick()
+        assertEquals(command.output, ui.runOnIdle { clipboard.value?.text })
+        val updated = command.withToolOutput("\t后续 😀\n\n", append = true)
+        ui.runOnIdle { items.value = listOf(updated, second, reply) }
+        waitFor("reply")
+        copy.performClick()
+        assertEquals(updated.output, ui.runOnIdle { clipboard.value?.text })
+        ui.onNodeWithContentDescription("复制原文").performClick()
+        assertEquals(reply.text, ui.runOnIdle { clipboard.value?.text })
+        strip.performClick()
+        copy.assertDoesNotExist()
+        copyTail.assertDoesNotExist()
+    }
+
+    @Test fun scaledOutputActionsStaySeparateInBothThemes() {
+        val clipboard = TestClipboard()
+        val night = mutableStateOf(false)
+        val scale = mutableStateOf(DisplayScale())
+        val item = StreamItem("c", "fileChange", "diff", "r", output = "  +ok\n")
+        val state = ConversationState(items = mapOf(item.key to item))
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.DarkMode(night.value)) {
+                    CodexUiTheme {
+                        Box(Modifier.width(280.dp)) {
+                            CompositionLocalProvider(
+                                LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.6f),
+                                LocalClipboardManager provides clipboard,
+                            ) {
+                                DisplayLayout(scale.value) { Conversation(state) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val min = 48 * ui.activity.resources.displayMetrics.density - 1
+        for (dark in listOf(false, true)) for (percent in listOf(80, 130)) {
+            ui.runOnIdle {
+                clipboard.value = null
+                night.value = dark
+                scale.value = DisplayScale().withControls(percent).withLocal(Element.OUTPUT, percent)
+            }
+            val strip = ui.onNodeWithTag("activityStrip")
+            strip.performClick()
+            val toggle = ui.onNodeWithText("查看输出")
+            val copy = ui.onNodeWithContentDescription("复制输出")
+            val left = toggle.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val right = copy.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(left.width >= min && left.height >= min && left.right <= right.left)
+            assertTrue(right.width >= min && right.height >= min)
+            toggle.performTouchInput { click() }
+            ui.onNodeWithText(item.output).assertIsDisplayed()
+            copy.performTouchInput { click() }
+            assertEquals(item.output, ui.runOnIdle { clipboard.value?.text })
+            ui.onNodeWithText("收起输出").performClick()
+            ui.onNodeWithText(item.output).assertDoesNotExist()
+            strip.performClick()
+        }
     }
 
     @Test fun longCodeStreamCoalescesWhileReadingEarlierLines() {
