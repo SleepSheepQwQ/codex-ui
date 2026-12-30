@@ -86,6 +86,7 @@ required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSa
 required.add(("dev.codexui.ChatPerformanceTest", "openLogsKeepTheirAnchorAndRefreshAfterFolding"))
 required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
 required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
+required.add(("dev.codexui.StreamStorageTest", "queuedBurstLetsMainRunBeforeDrain"))
 required.add(("dev.codexui.ListRendererTest", "plainTextScroll"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
@@ -130,13 +131,26 @@ expected = {(mode, r) for mode in ("copy", "chunks", "ordered") for r in range(1
 for line in measurements:
     fields = dict(pair.split("=") for pair in line.split())
     expected.remove((fields.pop("storage"), int(fields.pop("round"))))
-    if ([int(fields[k]) for k in ("rows", "tools", "updates")] != [1000, 30, 600]
+    if ([int(fields[k]) for k in ("rows", "tools", "updates")] != [1000, 30, 2400]
             or int(fields["elapsedUs"]) <= 0 or int(fields["allocatedBytes"]) <= 0 or int(fields["gc"]) < 0):
         raise SystemExit(f"Invalid storage sample: {line}")
 if expected:
     raise SystemExit(f"Missing storage samples: {sorted(expected)}")
+dispatch, = Path("app/build/outputs/connected_android_test_additional_output").rglob("stream-dispatch.txt")
+bursts = dispatch.read_text().splitlines()
+expected = {(sliced, r) for sliced in ("true", "false") for r in range(1, 5)}
+for line in bursts:
+    fields = dict(pair.split("=") for pair in line.split())
+    sliced = fields["sliced"]
+    expected.remove((sliced, int(fields["round"])))
+    position = int(fields["atProbe"])
+    if (int(fields["processed"]) != 600 or int(fields["totalUs"]) <= 0 or int(fields["waitUs"]) <= 0
+            or not (1 <= position <= 32 if sliced == "true" else position == 600)):
+        raise SystemExit(f"Invalid dispatch sample: {line}")
+if expected:
+    raise SystemExit(f"Missing dispatch samples: {sorted(expected)}")
 with Path("stream-metrics.txt").open("a") as metrics:
-    for line in (header, *lines, *measurements):
+    for line in (header, *lines, *measurements, *bursts):
         print(line)
         print(line, file=metrics)
 PY

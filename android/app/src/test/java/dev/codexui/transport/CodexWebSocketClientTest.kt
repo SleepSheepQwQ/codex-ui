@@ -24,6 +24,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -242,6 +244,66 @@ class CodexWebSocketClientTest {
 
     private suspend fun nextRequest(): ServerRequest = withTimeout(5_000) {
         client.messages.firstOfType<CodexMessage.Request>().value
+    }
+
+    @Test
+    fun mailboxReleasesTextBudgetOnReceiveAndReplacement() = runBlocking {
+        val mailbox = SocketMailbox(maxEntries = 3, maxChars = 10)
+        val entry = SocketMailbox.Entry(1, CodexMessage.Opened("a"), 5)
+        assertTrue(mailbox.offer(entry))
+        assertTrue(mailbox.offer(entry))
+        assertFalse(mailbox.offer(entry.copy(chars = 1)))
+        assertEquals(entry, mailbox.entries.first())
+        assertTrue(mailbox.offer(entry))
+        mailbox.reset()
+        val fresh = entry.copy(source = 2, chars = 10)
+        assertTrue(mailbox.offer(fresh))
+        mailbox.close()
+        assertEquals(listOf(fresh), mailbox.entries.toList())
+    }
+
+    @Test
+    fun stalledCollectorDoesNotBlockRpcOrLoseNotificationsAndApprovals() = runBlocking {
+        readyForManualReplies()
+        val rpc = async { client.call("model/list", timeoutMs = 5_000) }
+        val id = listener.frame(2).getValue("id")
+        val peer = listener.peer
+        repeat(600) { n ->
+            if (n == 250) peer.send(sample("approval").toString())
+            peer.send(sample("delta").withParams("""{"delta":"$n"}""").toString())
+        }
+        peer.send("""{"id":$id,"result":"ok"}""")
+        // Intentionally do not start collecting until the RPC returns. A
+        // blocking send to the old buffered channel times out here.
+        assertEquals(JsonPrimitive("ok"), rpc.await())
+        val burst = withTimeout(5_000) { client.messages.take(601).toList() }
+        val request = (burst[250] as CodexMessage.Request).value
+        assertEquals((0 until 600).map { JsonPrimitive(it.toString()) },
+            burst.filterIsInstance<CodexMessage.Notification>().map { it.params["delta"] })
+        assertTrue(client.decide(request, false))
+        assertEquals(request.id, listener.frame(3)["id"])
+    }
+
+    @Test
+    fun overflowFailsPendingCallAndNextConnectionStartsWithAnEmptyQueue() = runBlocking {
+        readyForManualReplies()
+        val rpc = async { runCatching { client.call("model/list", timeoutMs = 5_000) } }
+        listener.frame(2)
+        val delta = sample("delta").toString()
+        repeat(2049) { listener.peer.send(delta) }
+        assertTrue(rpc.await().exceptionOrNull() is SocketClosedException)
+        val closed = withTimeout(5_000) { client.messages.first() } as CodexMessage.Closed
+        assertTrue(closed.retryable)
+        assertTrue(closed.reason.contains("积压"))
+        assertEquals(SocketState.ERROR, client.state.value)
+
+        val next = enqueueSocket(initializeId = 3)
+        client.connect(endpoint)
+        assertTrue(withTimeout(5_000) { client.messages.first() } is CodexMessage.Opened)
+        client.call("initialize", timeoutMs = 5_000)
+        next.frame(1)
+        next.peer.send(sample("approval").toString())
+        assertTrue(withTimeout(5_000) { client.messages.first() } is CodexMessage.Request)
     }
 
     @Test
@@ -588,6 +650,27 @@ class CodexWebSocketClientTest {
     }
 
     private suspend fun awaitStatus(expected: ConnectionStatus) = ui.first { it.connection == expected }
+
+    @Test
+    fun threadSnapshotCannotOvertakeABurstOrRestoreAnArchivedRow() = withSession {
+        val socket = enqueueSocket()
+        connect(endpoint, null)
+        awaitStatus(ConnectionStatus.CONNECTED)
+        select(CodexAction.ThreadSelected("other"))
+        ui.value = ui.value.copy(threads = listOf(ThreadSummary("t")))
+        val loading = scope.async { loadThreads(null) }
+        val id = socket.frame(2).getValue("id")
+        repeat(600) { n ->
+            socket.peer.send(sample("delta").withParams("""{"threadId":"other","delta":"$n,"}""").toString())
+        }
+        socket.peer.send(sample("archived").toString())
+        socket.peer.send("""{"id":$id,"result":{"data":[{"id":"t"},{"id":"other"}]}}""")
+        loading.await()
+        assertEquals(listOf("other"), ui.value.threads.map { it.id })
+        assertEquals((0 until 600).map { JsonPrimitive("$it,") }, events.map { it.params["delta"] })
+        assertEquals(events.takeLast(500), ui.value.events)
+        assertEquals((0 until 600).joinToString(",", postfix = ","), ui.value.lastAgentText)
+    }
 
     @Test
     fun pendingStartsAreScopedToTheNormalizedEndpoint() = withSession {

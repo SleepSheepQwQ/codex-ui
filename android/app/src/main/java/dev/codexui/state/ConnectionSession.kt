@@ -48,7 +48,7 @@ internal class ConnectionSession(
 ) {
     private val backend = SupervisorJob(owner.coroutineContext[Job])
     val scope = CoroutineScope(owner.coroutineContext + backend)
-    val chat = ChatApi(client::call)
+    val chat = ChatApi(client::sessionCall)
     private var timer: Job? = null
     private var handshake: Job? = null
     private var opening: ThreadSync? = null

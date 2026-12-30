@@ -5,14 +5,11 @@ import dev.codexui.domain.answerResult
 import dev.codexui.domain.decision
 import dev.codexui.domain.invalidRequestCode
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -62,21 +59,35 @@ class CodexWebSocketClient(
         .followRedirects(false)
         .build()
 
+    private class Pending(val ordered: Boolean) {
+        val reply = CompletableDeferred<CodexMessage.Result>()
+        var received = false
+    }
+
     private val sequence = AtomicLong(1)
-    private val pending = mutableMapOf<String, CompletableDeferred<CodexMessage.Result>>()
+    private val pending = mutableMapOf<String, Pending>()
     private var inbox = ServerRequestInbox()
     private val _state = MutableStateFlow(SocketState.DISCONNECTED)
-    private val incoming = Channel<Pair<Long, CodexMessage>>(Channel.BUFFERED)
+    private val incoming = SocketMailbox()
     private val generation = AtomicLong()
 
     private var socket: WebSocket? = null
     private var closed = false
 
     val state: StateFlow<SocketState> = _state.asStateFlow()
-    val messages: Flow<CodexMessage> = incoming.receiveAsFlow().mapNotNull { (source, message) ->
-        message.takeIf {
-            source == generation.get() &&
-                (message is CodexMessage.Closed || state.value !in terminalStates)
+    val messages: Flow<CodexMessage> = incoming.entries.mapNotNull { (source, message) ->
+        when {
+            source != generation.get() -> null
+            message is CodexMessage.Closed -> message
+            state.value in terminalStates -> null
+            message is CodexMessage.Result -> {
+                // The session has now handled every notification preceding
+                // this snapshot, even if the collector yielded mid-burst.
+                val call = synchronized(this) { pending.remove(message.id.requestKey()) }
+                call?.reply?.complete(message)
+                null
+            }
+            else -> message
         }
     }
 
@@ -91,9 +102,16 @@ class CodexWebSocketClient(
         failPending("连接已替换")
 
         socket = directClient.newWebSocket(request, object : WebSocketListener() {
-            private fun emit(message: CodexMessage) {
-                if (generation.get() == source) {
-                    incoming.trySendBlocking(source to message)
+            private fun emit(ws: WebSocket, message: CodexMessage, chars: Int = 0) {
+                val accepted = synchronized(this@CodexWebSocketClient) {
+                    if (generation.get() != source || closed) return
+                    if (message !is CodexMessage.Closed && socket !== ws) return
+                    incoming.offer(SocketMailbox.Entry(source, message, chars))
+                }
+                if (!accepted) {
+                    // Never continue on a stream with a gap. terminate clears
+                    // this generation's queue before posting its Closed event.
+                    fail(ws, "接收消息积压，连接已中断", retryable = true)
                 }
             }
 
@@ -102,7 +120,7 @@ class CodexWebSocketClient(
                     if (socket !== webSocket) return
                     _state.value = SocketState.OPEN
                 }
-                emit(CodexMessage.Opened(url))
+                emit(webSocket, CodexMessage.Opened(url))
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -110,12 +128,19 @@ class CodexWebSocketClient(
                 when (val message = json.decodeFrame(text)) {
                     is CodexMessage.ProtocolError -> fail(webSocket, message.reason)
                     is CodexMessage.Result -> {
-                        val reply = synchronized(this@CodexWebSocketClient) {
+                        val call = synchronized(this@CodexWebSocketClient) {
                             if (socket !== webSocket) return
-                            pending.remove(message.id.requestKey())
+                            val key = message.id.requestKey()
+                            val call = pending[key] ?: return
+                            if (call.received) return
+                            call.received = true
+                            if (!call.ordered) pending.remove(key)
+                            call
                         }
-                        // Late, duplicate and wrong-type responses must not reach the event queue.
-                        reply?.complete(message)
+                        // A requested history page can be larger than the
+                        // unsolicited event budget. At most one per pending call.
+                        if (call.ordered) emit(webSocket, message)
+                        else call.reply.complete(message)
                     }
                     is CodexMessage.Request -> {
                         val request = try {
@@ -128,7 +153,7 @@ class CodexWebSocketClient(
                         }
                         val code = request.invalidRequestCode()
                         if (code == null) {
-                            emit(CodexMessage.Request(request))
+                            emit(webSocket, CodexMessage.Request(request), text.length)
                         } else if (!reply(request, error = buildJsonObject {
                             put("code", code)
                             put("message", if (code == -32601) "Unsupported server request" else "Invalid request parameters")
@@ -141,8 +166,8 @@ class CodexWebSocketClient(
                             if (socket !== webSocket || state.value != SocketState.READY) return
                             inbox.observe(message)
                         }
-                        updates.forEach { emit(it) }
-                        emit(message)
+                        updates.forEach { emit(webSocket, it) }
+                        emit(webSocket, message, text.length)
                     }
                     else -> Unit
                 }
@@ -155,7 +180,7 @@ class CodexWebSocketClient(
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
                 if (terminate(webSocket, SocketState.DISCONNECTED, "后端已关闭连接 ($code)")) {
-                    emit(CodexMessage.Closed(
+                    emit(webSocket, CodexMessage.Closed(
                         "后端已关闭连接 ($code)，请检查 app-server 后重连",
                         retryable = code in setOf(1000, 1001, 1011, 1012, 1013, 1014),
                     ))
@@ -165,7 +190,7 @@ class CodexWebSocketClient(
             private fun fail(ws: WebSocket, reason: String, retryable: Boolean = false) {
                 if (!terminate(ws, SocketState.ERROR, reason)) return
                 ws.cancel()
-                emit(CodexMessage.Closed(reason, retryable))
+                emit(ws, CodexMessage.Closed(reason, retryable))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -196,11 +221,23 @@ class CodexWebSocketClient(
         method: String,
         params: JsonObject = JsonObject(emptyMap()),
         timeoutMs: Long = 60_000,
+    ): JsonElement? = request(method, params, timeoutMs, ordered = false)
+
+    // Only for the session owning the messages collector. A thread response
+    // must not undo an earlier archive/delete or bypass resume's event buffer.
+    internal suspend fun sessionCall(method: String, params: JsonObject, timeoutMs: Long): JsonElement? =
+        request(method, params, timeoutMs, ordered = method.startsWith("thread/"))
+
+    private suspend fun request(
+        method: String,
+        params: JsonObject,
+        timeoutMs: Long,
+        ordered: Boolean,
     ): JsonElement? {
         val handshake = method == "initialize"
         val id = JsonPrimitive(sequence.getAndIncrement())
         val key = id.requestKey()
-        val reply = CompletableDeferred<CodexMessage.Result>()
+        val call = Pending(ordered)
         val frame = buildJsonObject {
             put("id", id)
             put("method", method)
@@ -215,13 +252,13 @@ class CodexWebSocketClient(
             } else {
                 check(state.value == SocketState.READY) { "app-server 尚未初始化" }
             }
-            pending[key] = reply
+            pending[key] = call
             active
         }
 
         return try {
             check(ws.send(frame.toString())) { "发送 $method 失败" }
-            val message = withTimeout(timeoutMs.coerceAtLeast(1)) { reply.await() }
+            val message = withTimeout(timeoutMs.coerceAtLeast(1)) { call.reply.await() }
             message.error?.let { throw RpcException(it) }
             synchronized(this) {
                 check(socket === ws) { "连接已变更" }
@@ -293,10 +330,11 @@ class CodexWebSocketClient(
     }
 
     private fun failPending(reason: String) {
+        incoming.reset()
         inbox = ServerRequestInbox()
         val waiting = pending.values.toList()
         pending.clear()
-        waiting.forEach { it.completeExceptionally(SocketClosedException(reason)) }
+        waiting.forEach { it.reply.completeExceptionally(SocketClosedException(reason)) }
     }
 
     private companion object {
