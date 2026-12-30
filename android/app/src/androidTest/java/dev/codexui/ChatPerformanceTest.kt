@@ -3,12 +3,15 @@ package dev.codexui
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.FrameMetrics
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -189,7 +192,8 @@ class ChatPerformanceTest {
         list.performScrollToKey(reading)
         fun anchor() = ui.runOnIdle {
             val scroll = viewport.scroll
-            scroll.layoutInfo.visibleItemsInfo.first().key to scroll.firstVisibleItemScrollOffset
+            scroll.layoutInfo.visibleItemsInfo.first { it.index == scroll.firstVisibleItemIndex }.key to
+                scroll.firstVisibleItemScrollOffset
         }
         val before = anchor()
         assertEquals(reading, before.first)
@@ -260,8 +264,23 @@ class ChatPerformanceTest {
     }
 
     private fun scroll(round: Int, expanded: Boolean, streaming: Boolean) {
-        val list = ui.onNode(hasScrollToIndexAction())
         val window = ui.activity.window
+        // The fixture is a single full-size list. Dispatch on the owner thread:
+        // looking up the semantics tree on every move can race a streaming layout.
+        val content = ui.runOnIdle { requireNotNull(window.decorView.findViewById<View>(android.R.id.content)) }
+        var downTime = 0L
+        fun touch(action: Int, step: Int) = ui.runOnIdle {
+            val now = SystemClock.uptimeMillis()
+            if (action == MotionEvent.ACTION_DOWN) downTime = now
+            val event = MotionEvent.obtain(downTime, now, action, content.width * 0.5f,
+                content.height * (0.2f + step * 0.12f), 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                check(content.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
         val frames = mutableListOf<Long>()
         var dropped = 0
         val listener = Window.OnFrameMetricsAvailableListener { _, frame, missed ->
@@ -280,15 +299,15 @@ class ChatPerformanceTest {
             // Reverse direction without lifting. Split the gesture so real
             // reducer updates happen while a pointer is still down.
             repeat(2) {
-                list.performTouchInput { down(Offset(center.x, bottom * 0.2f)) }
+                touch(MotionEvent.ACTION_DOWN, 0)
                 for (step in (1..5) + (4 downTo 0)) {
                     if (streaming) ui.runOnUiThread {
                         repeat(30) { state.value = CodexReducer.reduce(state.value, delta) }
                     }
-                    list.performTouchInput { moveTo(Offset(center.x, bottom * (0.2f + step * 0.12f)), 24L) }
+                    touch(MotionEvent.ACTION_MOVE, step)
                     if (step == 5) assertTrue(ui.runOnIdle { viewport.scroll.canScrollBackward })
                 }
-                list.performTouchInput { up() }
+                touch(MotionEvent.ACTION_UP, 0)
             }
             ui.waitForIdle()
             ui.waitUntil(5_000) { ui.runOnUiThread { frames.size >= 3 } }

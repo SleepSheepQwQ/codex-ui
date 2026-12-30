@@ -2,11 +2,14 @@
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
 if [[ -d perf-baseline/android ]]; then
+    # Only share the instrumented driver; the baseline app stays at its pinned SHA.
+    driver=android/app/src/androidTest/java/dev/codexui/ChatPerformanceTest.kt
+    cp "$driver" "perf-baseline/$driver"
     (
         cd perf-baseline/android
         adb logcat -c
         gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
-          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines'
+          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines'
         adb logcat -d -v raw CodexUiMarkdown:I "*:S" | tee markdown-metrics.txt
     )
 fi
