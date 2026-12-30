@@ -73,6 +73,7 @@ class MarkdownUiTest {
         val source = "[文档]($url)\n\n```kt\n$code```"
         val items = listOf(
             StreamItem("u", "userMessage", "**用户原文**"),
+            StreamItem("c", "commandExecution", "demo", completed = true),
             StreamItem("a", "agentMessage", source, completed = true),
         )
         val state = ConversationState(items = items.associateBy { it.key })
@@ -86,7 +87,8 @@ class MarkdownUiTest {
                                 LocalClipboardManager provides copied,
                                 LocalUriHandler provides handler,
                             ) {
-                                DisplayLayout(DisplayScale().withControls(80).withLocal(Element.REPLY, 80)) {
+                                DisplayLayout(DisplayScale().withControls(80).withLocal(Element.REPLY, 80)
+                                    .withLocal(Element.ACTIVITY, 80)) {
                                     Conversation(state)
                                 }
                             }
@@ -100,14 +102,25 @@ class MarkdownUiTest {
             ui.runOnIdle { night.value = dark }
             ui.onNodeWithText("**用户原文**").assertIsDisplayed()
             ui.onNodeWithText("kt").assertIsDisplayed()
+            val strip = ui.onNodeWithTag("activityStrip")
+            val toggle = strip.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val min = 48 * ui.activity.resources.displayMetrics.density - 1
+            assertTrue(toggle.width >= min && toggle.height >= min)
             for ((label, expected) in listOf("复制原文" to source, "复制代码" to code)) {
                 val button = ui.onNodeWithContentDescription(label)
                 val bounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                val min = 48 * ui.activity.resources.displayMetrics.density - 1
                 assertTrue("$label too small: $bounds", bounds.width >= min && bounds.height >= min)
+                if (label == "复制原文") {
+                    assertTrue(toggle.right <= bounds.left)
+                    assertEquals(toggle.center.y, bounds.center.y, 1f)
+                }
                 button.performClick()
                 assertEquals(expected, ui.runOnIdle { copied.value?.text })
+                ui.onNodeWithText("demo").assertDoesNotExist()
             }
+            strip.performClick()
+            ui.onNodeWithText("demo").assertIsDisplayed()
+            strip.performClick()
             val link = ui.onNodeWithText("文档")
             link.performTouchInput { click() }
             ui.onNodeWithText(url).assertIsDisplayed()

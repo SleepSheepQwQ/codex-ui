@@ -85,7 +85,8 @@ private class FreshPreviewPreferences : ExternalResource() {
         .map { context.getSharedPreferences(it, Context.MODE_PRIVATE) }
 
     override fun before() {
-        check(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout", "dev.codexui.preview.settings"))
+        check(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout",
+            "dev.codexui.preview.settings", "dev.codexui.preview.chat"))
         check(stores.all { it.all.isEmpty() }) {
             "Use a fresh preview on a dedicated test device. Existing preferences were not modified."
         }
@@ -387,6 +388,7 @@ class DirectUiTest {
         awaitState { it.items.size == 1 }
         val strip = ui.onNodeWithTag("activityStrip")
         strip.assertIsDisplayed()
+        icon("复制原文").assertDoesNotExist()
         text("Short summary").assertDoesNotExist()
         server.send("""{"method":"item/completed","params":{"threadId":"t","turnId":"r",
             "item":{"id":"cmd","type":"commandExecution","command":"echo demo",
@@ -648,6 +650,9 @@ class DirectUiTest {
             "tokenUsage":{"modelContextWindow":5000,"total":{"totalTokens":420,"outputTokens":36},
             "last":{"inputTokens":120,"cachedInputTokens":12}}}}""")
         awaitState { it.usage?.totalTokens == 420L }
+        text("base · — · 上下文 2%").assertIsDisplayed()
+        text("进行中").assertIsDisplayed()
+        text("累计 Token：420").assertDoesNotExist()
         icon("设置").performClick()
         text("模型：base").assertIsDisplayed()
         text("推理强度：无可选档位").assertIsDisplayed().assertIsNotEnabled()
@@ -754,6 +759,9 @@ class DirectUiTest {
             "threadId":"t","turnId":"r","itemId":"i","delta":"**原文**"}}""")
         awaitState { it.lastAgentText == "**原文**" }
         rendered("原文")
+        ui.onNodeWithTag("activityStrip").assertDoesNotExist()
+        assertTrue(icon("复制原文").fetchSemanticsNode().boundsInRoot.top >=
+            text("原文").fetchSemanticsNode().boundsInRoot.bottom)
         icon("设置").performClick()
         category("显示与布局")
         ui.onNodeWithTag("markdownToggle").assertIsOn().performClick().assertIsOff()
@@ -870,7 +878,7 @@ class DirectUiTest {
         server.send("""{"method":"turn/completed","params":{"threadId":"t",
             "turn":{"id":"r","status":"interrupted","items":[]}}}""")
         awaitState { it.ready && !it.busy }
-        text("回合 1 · 已中断").assertIsDisplayed()
+        ui.onNodeWithTag("chatExecution").assertTextContains("已中断").assertIsDisplayed()
         icon("发送").assertIsNotEnabled()
         server.assertIdle()
     }

@@ -16,8 +16,8 @@ android {
         applicationId = "dev.codexui"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.1"
+        versionCode = 3
+        versionName = "1.1.2"
         manifestPlaceholders["appLabel"] = "Codex UI"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,10 +27,11 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (previewDebug in listOf("true", "layout", "settings")) {
+            if (previewDebug in listOf("true", "layout", "settings", "chat")) {
                 applicationIdSuffix = if (previewDebug == "true") ".preview" else ".preview.$previewDebug"
                 versionNameSuffix = "-preview"
                 manifestPlaceholders["appLabel"] = when (previewDebug) {
+                    "chat" -> "Codex UI Chat"
                     "settings" -> "Codex UI Settings"
                     "layout" -> "Codex UI Layout"
                     else -> "Codex UI Preview"

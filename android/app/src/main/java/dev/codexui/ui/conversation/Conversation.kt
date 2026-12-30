@@ -2,6 +2,7 @@ package dev.codexui.ui.conversation
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -32,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,19 +108,13 @@ internal fun Conversation(
             }
         }
         items(rows, key = { it.key }, contentType = { it.message?.type ?: "activity" }) { row ->
-            Column {
-                row.message?.let { Message(it, visibleOutputs, renderer) }
-                if (row.activity.isNotEmpty()) {
-                    // The first activity keeps its key when a streaming reply appears.
-                    val id = row.activity.first().key
-                    val open = expanded[id] == true
-                    val outcome = row.activity.first().turnId?.let { state.finishedTurns[it] }
-                    ActivityStrip(row, open, outcome) {
-                        if (open) expanded.remove(id) else expanded[id] = true
-                    }
-                    if (open) row.activity.forEach { item ->
-                        key(item.key) { ActivityDetail(item, visibleOutputs) }
-                    }
+            // Keep expansion keyed to the first tool even when a reply takes over its row.
+            val first = row.activity.firstOrNull()
+            val open = first != null && expanded[first.key] == true
+            val outcome = first?.turnId?.let { state.finishedTurns[it] }
+            MessageRow(row, renderer, visibleOutputs, open, outcome) {
+                if (first != null) {
+                    if (open) expanded.remove(first.key) else expanded[first.key] = true
                 }
             }
         }
@@ -133,33 +131,57 @@ internal fun Conversation(
 }
 
 @Composable
-private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean>, renderer: ReplyRenderer) {
+internal fun MessageRow(
+    row: ConversationRow,
+    renderer: ReplyRenderer,
+    visibleOutputs: MutableMap<String, Boolean>,
+    open: Boolean = false,
+    outcome: String? = null,
+    onToggle: () -> Unit = {},
+) {
+    val item = row.message
     val colors = MaterialTheme.colorScheme
-    val (label, element, container) = when (item.type) {
-        "userMessage" -> Triple("你", Element.USER, colors.secondaryContainer)
-        "agentMessage" -> Triple("Codex", Element.REPLY, colors.primaryContainer)
-        else -> return ActivityDetail(item, visibleOutputs)
-    }
-    Sized(element) {
-        Surface(Modifier.fillMaxWidth(), color = container) {
-            Column(Modifier.padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Sized(Element.SPEAKER) {
-                        val status = item.status ?: if (item.completed) null else "…"
-                        Text(listOfNotNull(label, status).joinToString(" · "), Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelLarge)
+    Column(Modifier.fillMaxWidth()) {
+        if (item != null) when (item.type) {
+            "userMessage" -> Sized(Element.USER) {
+                Surface(
+                    Modifier.align(Alignment.End).fillMaxWidth(0.86f).wrapContentWidth(Alignment.End)
+                        .semantics { contentDescription = "你" },
+                    color = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                ) {
+                    SelectionContainer {
+                        Text(item.text, Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                     }
-                    if (element == Element.REPLY) CopyAction("复制原文", item.text)
                 }
-                if (element == Element.REPLY && currentDisplay().renderMarkdown) MarkdownReply(item, renderer)
-                else SelectionContainer { Text(item.text) }
             }
+            "agentMessage" -> Sized(Element.REPLY) {
+                Box(Modifier.semantics { contentDescription = "Codex" }) {
+                    if (currentDisplay().renderMarkdown) MarkdownReply(item, renderer)
+                    else SelectionContainer { Text(item.text) }
+                }
+            }
+            else -> ActivityDetail(item, visibleOutputs)
+        }
+        if (row.activity.isNotEmpty() || item?.type == "agentMessage") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (row.activity.isNotEmpty()) {
+                    Box(Modifier.weight(1f)) { ActivityStrip(row, open, outcome, onToggle) }
+                } else Sized(Element.SPEAKER) {
+                    Text("Codex", Modifier.weight(1f), color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                if (item != null) Sized(Element.REPLY) { CopyAction("复制原文", item.text) }
+            }
+        }
+        if (open) row.activity.forEach { activity ->
+            key(activity.key) { ActivityDetail(activity, visibleOutputs) }
         }
     }
 }
 
 @Composable
-internal fun ActivityStrip(
+private fun ActivityStrip(
     row: ConversationRow,
     open: Boolean,
     outcome: String? = null,

@@ -165,6 +165,8 @@ data class ConversationState(
     val requests: List<ServerRequest> = emptyList(),
     val lastError: JsonObject? = null,
     val lastAgentText: String? = null,
+    // The selected thread need not be in the currently loaded history page.
+    val threadTitle: String? = null,
 ) {
     val finishedTurnIds: Set<String> get() = finishedTurns.keys
     val allThreads: List<ThreadSummary> get() = newThreads + threads
@@ -221,6 +223,7 @@ sealed interface CodexAction {
         val historyCursor: String? = null,
         // Set only for a confirmed thread/start response, never for resume or a notification.
         val createdThread: ThreadSummary? = null,
+        val threadTitle: String? = null,
     ) : CodexAction
 
     data class OlderTurns(

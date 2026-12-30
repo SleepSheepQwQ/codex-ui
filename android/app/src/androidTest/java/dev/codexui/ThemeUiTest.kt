@@ -123,6 +123,7 @@ class ThemeUiTest {
         val context = instrumentation.targetContext
         // Never override the regular app's mode or the device-wide preference.
         val label = when (context.packageName) {
+            "dev.codexui.preview.chat" -> "Codex UI Chat"
             "dev.codexui.preview.settings" -> "Codex UI Settings"
             "dev.codexui.preview.layout" -> "Codex UI Layout"
             "dev.codexui.preview" -> "Codex UI Preview"
@@ -314,11 +315,18 @@ class ThemeUiTest {
             checkText("Check delivery", colors.tertiaryContainer)
             checkText("Request failed", colors.errorContainer)
             checkText("User question", colors.secondaryContainer)
-            checkText(reply, colors.primaryContainer)
+            checkText(reply, colors.background)
+            val question = ui.onNodeWithContentDescription("你").fetchSemanticsNode().boundsInRoot
+            val answer = ui.onNodeWithContentDescription("Codex").fetchSemanticsNode().boundsInRoot
+            assertTrue(question.left > answer.left && question.width < answer.width)
             val layouts = mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(reply).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertTrue(layouts.single().let { it.lineCount > 1 && !it.hasVisualOverflow })
             val strip = ui.onNodeWithTag("activityStrip")
+            val toggle = strip.fetchSemanticsNode().boundsInRoot
+            val copy = ui.onNodeWithContentDescription("复制原文").fetchSemanticsNode().boundsInRoot
+            assertTrue(toggle.top >= answer.bottom && toggle.right <= copy.left)
+            assertEquals(toggle.center.y, copy.center.y, 1f)
             ui.onNodeWithText("Tool command").assertDoesNotExist()
             strip.performClick()
             ui.onNodeWithText("查看输出").performClick()

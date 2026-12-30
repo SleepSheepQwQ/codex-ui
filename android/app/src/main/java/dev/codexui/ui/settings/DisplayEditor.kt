@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,8 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.codexui.domain.StreamItem
-import dev.codexui.ui.conversation.ActivityStrip
 import dev.codexui.ui.conversation.ConversationRow
+import dev.codexui.ui.conversation.MessageRow
+import dev.codexui.ui.conversation.ReplyRenderer
 import kotlin.math.roundToInt
 
 @Composable
@@ -138,28 +140,25 @@ private fun ScaleSlider(label: String, tag: String, value: Int, onChange: (Int) 
 
 @Composable
 private fun Preview(selected: Element) {
-    val colors = MaterialTheme.colorScheme
     Sized(selected) {
         Text("预览 · ${selected.label}", style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.padding(vertical = 6.dp))
     }
-    Sized(Element.USER) {
-        Surface(Modifier.fillMaxWidth(), color = colors.secondaryContainer) {
-            Text("检查改动", Modifier.padding(8.dp))
-        }
-    }
-    Sized(Element.REPLY) {
-        Surface(Modifier.fillMaxWidth(), color = colors.primaryContainer) {
-            Text(if (currentDisplay().renderMarkdown) "Codex · 已更新布局。" else "Codex · **已更新布局**。",
-                Modifier.padding(8.dp).testTag("replySample"))
-        }
-    }
+    val renderer = remember { ReplyRenderer() }
+    val outputs = remember { mutableStateMapOf<String, Boolean>() }
+    var open by remember { mutableStateOf(false) }
+    val question = remember { ConversationRow(StreamItem("u", "userMessage", "检查改动", completed = true)) }
     val sample = remember {
-        ConversationRow(null, listOf("reasoning", "commandExecution", "fileChange").map {
-            StreamItem(it, it, completed = true)
-        })
+        ConversationRow(StreamItem("a", "agentMessage", "**已更新布局**。", completed = true), listOf(
+            StreamItem("r", "reasoning", "检查边距", completed = true),
+            StreamItem("c", "commandExecution", "demo", completed = true, output = "OK"),
+            StreamItem("f", "fileChange", "Layout.kt", completed = true),
+        ))
     }
-    ActivityStrip(sample, false, onToggle = {})
+    MessageRow(question, renderer, outputs)
+    Column(Modifier.padding(top = 8.dp).testTag("replySample")) {
+        MessageRow(sample, renderer, outputs, open) { open = !open }
+    }
     Sized(Element.THREAD) { Text("历史会话 · 示例", Modifier.padding(8.dp)) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Sized(Element.INPUT) { Text("输入消息", Modifier.weight(1f).padding(8.dp)) }

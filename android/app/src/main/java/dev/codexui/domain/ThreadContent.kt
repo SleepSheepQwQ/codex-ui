@@ -27,6 +27,7 @@ fun JsonObject.threadSelection(expectedId: String? = null): CodexAction.ThreadSe
     check(expectedId == null || id == expectedId) { "返回的会话 ID 不匹配" }
     return CodexAction.ThreadSelected(
         threadId = id,
+        threadTitle = thread.text("name") ?: thread.text("preview"),
         cwd = thread.threadCwd() ?: string("cwd"),
         turns = thread.objects("turns"),
         model = string("model") ?: thread.string("model"),

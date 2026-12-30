@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,6 +53,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -67,6 +69,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +94,7 @@ import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.SettingsHome
 import dev.codexui.ui.settings.SettingsPage
 import dev.codexui.ui.settings.Sized
+import dev.codexui.ui.settings.label
 import dev.codexui.ui.settings.touchHeight
 import dev.codexui.ui.settings.touchTarget
 
@@ -148,10 +153,19 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
 
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(
+            if (!settings && !history) {
+                ChatTopBar(state.chatHeader()) { compact ->
+                    AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready, compact) { history = true }
+                    AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice,
+                        compact, viewModel::newThread)
+                    AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置", compact = compact) {
+                        page = SettingsPage.HOME
+                    }
+                }
+            } else CenterAlignedTopAppBar(
                 title = {
                     Sized(Element.TITLE) {
-                        Text(page?.title ?: if (history) "历史会话" else "Codex UI",
+                        Text(page?.title ?: "历史会话",
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
@@ -160,13 +174,9 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     if (settings) {
                         AppIcon(Element.BACK, Icons.AutoMirrored.Filled.ArrowBack,
                             if (page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = goBack)
-                    } else if (history) {
-                        val selecting = history && state.checkedThreads.isNotEmpty() && !state.batchRunning
-                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = goBack)
                     } else {
-                        AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready) { history = true }
-                        AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, onClick = viewModel::newThread)
-                        AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置") { page = SettingsPage.HOME }
+                        val selecting = state.checkedThreads.isNotEmpty() && !state.batchRunning
+                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = goBack)
                     }
                 },
             )
@@ -323,10 +333,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     onConfigure = viewModel::configureThread,
                     onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
                 )
-                else -> {
-                    Sized(Element.USAGE) { UsageSummary(state) }
-                    Conversation(state, onOlder = viewModel::olderTurns, scroll = chatScroll)
-                }
+                else -> Conversation(state, onOlder = viewModel::olderTurns, scroll = chatScroll)
             }
         }
     }
@@ -823,8 +830,49 @@ private fun ConnectionBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StatusDot(status: ConnectionStatus) {
+private fun ChatTopBar(header: ChatHeader, actions: @Composable (Boolean) -> Unit) {
+    Surface {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        ) {
+            // In a small window reserve three physical touch targets. Put the
+            // metadata below them so the execution state is never ellipsized away.
+            val em = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() }
+            val compact = maxWidth < maxOf(touchTarget(), 48.dp) * 3 + em * 17
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Sized(Element.STATUS) {
+                                StatusDot(header.connection, Modifier.padding(end = 8.dp).semantics {
+                                    if (compact) contentDescription = header.connection.label
+                                })
+                            }
+                            Sized(Element.TITLE) {
+                                Text(header.title, Modifier.weight(1f, fill = false).testTag("chatTitle"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (!compact) Sized(Element.STATUS) {
+                                Text(header.connection.label, Modifier.padding(start = 8.dp),
+                                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                        if (!compact) ChatDetails(header)
+                    }
+                    actions(compact)
+                }
+                if (compact) ChatDetails(header)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusDot(status: ConnectionStatus, modifier: Modifier = Modifier.padding(start = 16.dp)) {
     val color = when (status) {
         ConnectionStatus.CONNECTED -> MaterialTheme.colorScheme.secondary
         ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
@@ -835,42 +883,19 @@ private fun StatusDot(status: ConnectionStatus) {
     Surface(
         color = color,
         shape = RectangleShape,
-        modifier = Modifier
-            .padding(start = 16.dp)
+        modifier = modifier
             .width(10.dp)
             .height(10.dp),
     ) {}
 }
 
 @Composable
-private fun UsageSummary(state: ConversationState) {
-    if (state.threadId == null) return
-    val usage = state.usage
-    val percent = usage?.usedPercent
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(
-            text = buildString {
-                append(if (state.knownTurnCount == null) "已加载 ${state.turnCount} 回合" else "回合 ${state.turnCount}")
-                when {
-                    state.busy -> append(" · 进行中")
-                    state.lastTurnStatus == "interrupted" -> append(" · 已中断")
-                    state.lastTurnStatus == "failed" -> append(" · 失败")
-                    state.lastTurnStatus == "completed" -> append(" · 已完成")
-                }
-                usage?.lastInputTokens?.let { append(" · 输入 $it") }
-                usage?.outputTokens?.let { append(" · 输出 $it") }
-                usage?.freeTokens?.let { append(" · 剩余 $it") }
-            },
-            style = MaterialTheme.typography.labelSmall,
-        )
-        if (percent != null) {
-            LinearProgressIndicator(
-                progress = { (percent / 100.0).coerceIn(0.0, 1.0).toFloat() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-            )
-        }
+private fun ChatDetails(header: ChatHeader) = Sized(Element.USAGE) {
+    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val style = MaterialTheme.typography.labelMedium
+        Text(header.details, Modifier.weight(1f).testTag("chatDetails"), style = style,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(header.execution, Modifier.padding(start = 6.dp).testTag("chatExecution"), style = style)
     }
 }
 

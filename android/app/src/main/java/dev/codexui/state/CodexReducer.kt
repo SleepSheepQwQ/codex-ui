@@ -96,7 +96,7 @@ object CodexReducer {
                 if (id != state.threadId) return remaining
                 val fallback = state.models.firstOrNull { it.isDefault } ?: state.models.firstOrNull()
                 remaining.copy(
-                    threadId = null, cwd = null, turnId = null, busy = false, awaitingTurn = false,
+                    threadId = null, threadTitle = null, cwd = null, turnId = null, busy = false, awaitingTurn = false,
                     model = fallback?.id, effort = fallback?.defaultEffort,
                     turnCount = 0, finishedTurns = emptyMap(), lastFinishedTurnId = null,
                     lastTurnStatus = null, historyCursor = null, loadingHistory = false,
@@ -158,6 +158,7 @@ object CodexReducer {
         // until their actual place in the server ordering becomes known.
         val retained = state.threads.filter { it.id in state.checkedThreads && it.id !in listed }
         return state.copy(
+            threadTitle = listed[state.threadId]?.let { it.name ?: it.preview } ?: state.threadTitle,
             newThreads = state.newThreads.filterNot { it.id in listed },
             threads = listed.values + retained,
             retainedThreadIds = retained.mapTo(mutableSetOf()) { it.id },
@@ -185,10 +186,13 @@ object CodexReducer {
         }
         val active = action.turns.lastOrNull()?.takeIf { it.string("status") == "inProgress" }
         val choice = state.threadChoices[action.threadId]?.availableIn(state.models)
+        val summary = action.createdThread ?: state.newThreads.firstOrNull { it.id == action.threadId }
+            ?: state.threads.firstOrNull { it.id == action.threadId }
         val model = choice?.model ?: action.model ?: state.models.firstOrNull { it.isDefault }?.id
             ?: state.models.firstOrNull()?.id
         return state.copy(
             threadId = action.threadId,
+            threadTitle = summary?.name ?: action.threadTitle ?: summary?.preview,
             resumeFailed = false,
             cwd = action.cwd,
             model = model,

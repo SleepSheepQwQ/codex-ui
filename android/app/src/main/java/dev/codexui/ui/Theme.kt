@@ -10,9 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-// Keep the speaker hierarchy independent of the action color: secondaryContainer
-// is always light (user), primaryContainer always dark (assistant). Controls,
-// field labels and outlines still need to invert with the system theme.
+// User bubbles stay light in both modes. Replies inherit the page or dialog
+// colors; the dark primary container marks the selected history row.
 private val LightColors = lightColorScheme(
     primary = Color(0xFF425362),
     onPrimary = Color(0xFFF5F7F8),

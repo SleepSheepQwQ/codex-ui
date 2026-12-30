@@ -8,7 +8,7 @@ import sys
 from xml.etree import ElementTree as ET
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-PREVIEW = "dev.codexui.preview.settings"
+PREVIEW = "dev.codexui.preview.chat"
 BEGIN = "-----BEGIN CERTIFICATE-----"
 END = "-----END CERTIFICATE-----"
 
@@ -44,7 +44,7 @@ def signer(apksigner, path):
 
 def verify(analyzer, apksigner, app, tests):
     application = manifest(analyzer, app, PREVIEW).find("application")
-    if application is None or application.get(ANDROID + "label") != "Codex UI Settings":
+    if application is None or application.get(ANDROID + "label") != "Codex UI Chat":
         raise SystemExit("Wrong preview application label")
     activity = application.find(f"activity[@{ANDROID}name='dev.codexui.MainActivity']")
     if activity is None or activity.get(ANDROID + "exported") != "true" or not any(
