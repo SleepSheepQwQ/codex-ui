@@ -17,15 +17,15 @@
 
 ## 当前进度
 
-> **当前阶段：[D15 分页与阅读位置](NATIVE_REWRITE_ARCHIVE.md#d15-分页与阅读位置2026-12-30-utc)。** 在 [1.1.14 快速连选](NATIVE_REWRITE_ARCHIVE.md#d15-分页对照基线2026-12-30-utc) 的基础上减少加载下一页时的临时分配。同进程对照中，合并 30 页的耗时中位数下降 56.2%，分配量中位数下降 92.2%。模拟器已验证流式分页时末行位置、勾选和正文，真机滑动仍待复核。
+> **当前阶段：D21 / D25 聊天分组与折叠日志。** `f4e9ff7`（源码版本 1.1.16，17）减少预览和聊天列表分组时的重复分配，折叠日志不为显示复制按钮而提前拼接全文。[本轮只跑 JVM 单测，结果待核对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52798367283)，没有新 APK 或帧耗时结论。
 >
-> **下一步：** 在获准的真机环境复核下方 D15 场景。D21 已分开记录首次与预热后的样本，继续跟踪只读预览、设置页、工具展开及全部收起时的流式慢帧。D12 抽屉仍待确认。
+> **下一步：** 优先用单测检查多条长日志同时追加时的分块和索引成本。只读预览、工具展开及全部收起时的流式慢帧待同机对照；[D15 分页与阅读位置](NATIVE_REWRITE_ARCHIVE.md#d15-分页与阅读位置2026-12-30-utc)仍待授权真机复核。D12 抽屉仍待确认。
 >
 > [明暗截图对照](NATIVE_REWRITE_ARCHIVE.md#d20-明暗截图对照)：同一组模拟对话中，首屏完整问答从 2 轮增至 4 轮，单行回复正文仍为 66 px。
 >
 > [实现基线、已验收任务、CI 证据与变更日志](NATIVE_REWRITE_ARCHIVE.md) · [安装与连接说明](../README.zh-CN.md)
 
-**本轮构建：** [下载 Codex UI Perf `8b871ec`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18247064695)，`1.1.15-preview`（16）。[CI #52766789779](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779) 四项通过，JVM 127/127、Android 14 模拟器 49/49。预览应用 APK 的 SHA-256：`4a5dd0ed071fd0ddf36192e6307d093eea01676eff6d40a54aaaee84b944a925`。
+**上次完整验证的试用包：** [下载 Codex UI Perf `8b871ec`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779/artifacts/18247064695)，`1.1.15-preview`（16）。[CI #52766789779](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52766789779) 四项通过，JVM 127/127、Android 14 模拟器 49/49。预览应用 APK 的 SHA-256：`4a5dd0ed071fd0ddf36192e6307d093eea01676eff6d40a54aaaee84b944a925`。
 
 **试用包：** `codex-ui-1.1.15-preview-8b871ec.apk`。Perf（`dev.codexui.preview.perf`）与普通版、D11 预览版、Layout、Settings 和 Chat 数据独立。与 1.1.14 Perf 同包名异签，不覆盖安装，不卸载有数据的版本。
 
@@ -89,6 +89,8 @@
 ### D25 工具详情与长输出按需渲染
 
 正文、过程条、工具和日志块共用一个 `LazyColumn`，各自按键定位。`d81eea5` 按需生成日志行，`3a1c246` 等列表更新后再定位展开按钮。长输出可用「连续选词」跨块选取，普通复制仍取该条保留的完整原文。待真机复核滑回后的展开状态、选区和阅读位置。
+
+`f4e9ff7` 让已展开过程里的折叠输出只按长度判断是否显示按钮，点击复制或展开时才读取文本。复核时先不展开就复制，再追加内容并复制，最后用同长度、不同换行的终态替换，确认剪贴板及展开内容都更新，且没有混入相邻工具的日志。
 
 ### D26 Markdown 增量解析与缓存
 
@@ -252,6 +254,6 @@
 ### 开发与验收流程
 
 1. 先读本页，按需查看归档中的协议、插件契约和回归要求。用 `git status --short --branch`、`git log -3 --oneline` 核对基线和工作区。以用户确认的方向为准；不要求固定开发轮数，推荐独立分支或 worktree。
-2. 原生改动随附回归测试。本地不执行 Android/Node 重任务。提交并推送当前分支 → `gh workflow run ci.yml --ref <branch>` → 等待同提交的 `app-server-contract`、`test-and-package`、`android-native-apk`、`android-compose-device` 四项通过。
-3. 在归档记录提交、命令、run 链接、各项结果、JVM 与模拟器测试数、流式指标、APK 文件名和校验值，并追加变更日志。失败时在本页保留 `[~]` 或 `[!]`，写明失败项和解除条件。CI 不替代设备验收。
+2. 原生改动随附回归测试。本地不执行 Android/Node 重任务。**日常开发最多跑 JVM 单测。** 从 `f4e9ff7` 起，核对远端 `native/*` 工作分支含本版 `ci.yml`，再按需运行 `gh workflow run ci.yml --ref <native/分支>`。默认只执行 `android-jvm-unit`；旧分支、`main`、PR 和标签不适用，不能拿来快验。
+3. 归档记录提交、命令、run、实际验证范围和未测项。单测通过不表示已有可交付 APK。仅在另获确认后启用完整验证或性能对照（`full_validation` 或 `compare_performance`）。交付前同一代码提交仍须通过 `app-server-contract`、`test-and-package`、`android-native-apk`、`android-compose-device`，补记模拟器结果、流式指标和 APK 校验值。CI 不替代设备验收。
 4. 安装、真实模型请求、后端重启和真实插件动作须另获授权。合并、打标签和发布也须单独确认。
