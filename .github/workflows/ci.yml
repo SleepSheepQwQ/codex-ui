@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      compare_performance:
+        description: "Run the instrumented 1.1.6 baseline on the same emulator first"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -128,6 +133,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_performance
+        with:
+          ref: 2ec35648574858b45a66b9ba8b07a2afcf740049
+          path: perf-baseline
+          persist-credentials: false
       - name: Test preview manifest and signing checks
         run: python3 -B tests/native/test_verify_preview.py
       - uses: actions/setup-java@v4
@@ -176,6 +187,10 @@ jobs:
             android/app/build/outputs/androidTest-results/connected/
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/connected_android_test_additional_output/**/chat-*.png
+            android/app/build/outputs/connected_android_test_additional_output/**/*.txt
+            perf-baseline/android/app/build/outputs/androidTest-results/connected/
+            perf-baseline/android/app/build/outputs/connected_android_test_additional_output/**/*.txt
+            perf-baseline/android/markdown-metrics.txt
             android/stream-metrics.txt
           if-no-files-found: error
 

@@ -113,4 +113,41 @@ class ReplyMarkdownTest {
         assertNull(first.cached(key, "edited"))
         assertEquals(parseReply(source), first.cached(key, source))
     }
+
+    @Test fun appendReusesStableBlocksAndChecksEvenAnUnchangedTerminalSource() = runBlocking {
+        var parses = 0
+        val renderer = ReplyRenderer { parses++; parseReply(it) }
+        for ((id, initial, suffix) in listOf(
+            Triple("code", "# title\n\n```kt\n" + "println(0)\n".repeat(500), "println(1)\n"),
+            Triple("plain", "# title\n\n正文", "追加"),
+        )) {
+            val before = parses
+            renderer.render(id, flowOf(initial), false, { initial }) {}
+            val first = renderer.cached(id, initial)!!.first()
+            val next = initial + suffix
+            renderer.render(id, flowOf(next), false, { next }) { blocks ->
+                assertSame(first, blocks.first())
+                assertEquals(parseReply(next), blocks)
+            }
+            assertEquals(before + 1, parses)
+            renderer.render(id, flowOf(next), true, { next }) { assertEquals(parseReply(next), it) }
+            assertEquals(before + 2, parses)
+        }
+    }
+
+    @Test fun splitTerminatorsReferencesAndLimitAlwaysMatchFullDocument() = runBlocking {
+        val renderer = ReplyRenderer()
+        for (parts in listOf(
+            listOf("```kt\nabc", "\n``", "`\n", "after"),
+            listOf("[name][id]\n\nplain", "text", "\n\n[id]: https://example.org"),
+            listOf("  ~~~\n  indented\n", "  next\n", "  ~~~"),
+            listOf("```kt\n", "x".repeat(65_536)),
+        )) {
+            var text = ""
+            for (part in parts) {
+                text += part
+                renderer.render("a", flowOf(text), false, { text }) { assertEquals(parseReply(text), it) }
+            }
+        }
+    }
 }

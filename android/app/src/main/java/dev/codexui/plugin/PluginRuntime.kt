@@ -2,6 +2,14 @@ package dev.codexui.plugin
 
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.PluginContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -50,16 +58,40 @@ data class PluginCheck(
 )
 
 class PluginRuntime {
-    suspend fun run(source: String, host: PluginHost): Any? {
+    // Only syntax belongs in this cache. Closures, variables, budgets and
+    // context are created afresh even for two plugins with identical source.
+    private val programs = LinkedHashMap<Pair<Int, String>, Statement.Block>(16, 0.75f, true)
+    internal var parseCount = 0
+        private set
+
+    @Synchronized
+    private fun compile(source: String): Statement.Block {
         require(source.length <= MAX_SOURCE) { "脚本太长（超过 100 KB）" }
+        val key = GRAMMAR_VERSION to source
+        programs[key]?.let { return it }
+        parseCount++
         val program = Parser(Lexer(source).tokens()).parseProgram()
-        val interpreter = Interpreter(host)
-        return interpreter.run(program)
+        programs[key] = program
+        while (programs.size > 16 || programs.keys.sumOf { it.second.length } > 200_000) {
+            programs.remove(programs.keys.first())
+        }
+        return program
+    }
+
+    suspend fun run(source: String, host: PluginHost): Any? {
+        // Carry the caller's dispatcher, never its Job: cancellation must also
+        // reach actions queued for Main and suspended api.wait calls.
+        val owner = currentCoroutineContext()[ContinuationInterceptor] ?: EmptyCoroutineContext
+        val event = host.event
+        return withContext(workers) {
+            val program = compile(source)
+            ensureActive()
+            Interpreter(host, owner, event).run(program)
+        }
     }
 
     fun check(source: String): PluginCheck = runCatching {
-        require(source.length <= MAX_SOURCE) { "脚本太长（超过 100 KB）" }
-        Parser(Lexer(source).tokens()).parseProgram()
+        compile(source)
     }.fold(
         onSuccess = { PluginCheck(true) },
         onFailure = { PluginCheck(false, it.message ?: "脚本语法错误") },
@@ -67,6 +99,9 @@ class PluginRuntime {
 
     private companion object {
         const val MAX_SOURCE = 100_000
+        const val GRAMMAR_VERSION = 1
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val workers = Dispatchers.Default.limitedParallelism(2)
     }
 }
 
@@ -518,12 +553,29 @@ private sealed interface Control {
     data object Continue : Control
 }
 
-private class Interpreter(private val host: PluginHost) {
+private class Interpreter(
+    private val host: PluginHost,
+    private val owner: CoroutineContext,
+    private val trigger: CodexEvent?,
+) {
     private var steps = 0
     private val root = Environment()
+    private val context = HostMap(mutableMapOf())
+    private lateinit var workerContext: CoroutineContext
+
+    private suspend fun <T> onOwner(block: suspend () -> T): T = withContext(owner) {
+        ensureActive()
+        check(!host.isStopped()) { "脚本已被停止" }
+        block()
+    }
 
     suspend fun run(program: Statement.Block): Any? {
-        root.declare("ctx", contextObject())
+        workerContext = currentCoroutineContext()
+        refreshContext()
+        context.values["event"] = trigger?.let {
+            HostMap(mutableMapOf("method" to it.method, "params" to jsonValue(it.params)))
+        }
+        root.declare("ctx", context)
         root.declare("api", apiObject())
         val result = execute(program, root)
         return (result as? Control.Returned)?.value
@@ -650,7 +702,7 @@ private class Interpreter(private val host: PluginHost) {
                     }
                 }
             }
-            is Expression.Await -> evaluate(expression.value, env)
+            is Expression.Await -> evaluate(expression.value, env).also { refreshContext() }
         }
     }
 
@@ -702,10 +754,12 @@ private class Interpreter(private val host: PluginHost) {
         (result as? Control.Returned)?.value
     }
 
-    private fun contextObject(): HostMap {
-        val c = host.context
-        return HostMap(
-            mutableMapOf(
+    private suspend fun refreshContext() {
+        val c = onOwner { host.context }
+        // Mutate this invocation's read-only view in place so a local alias of
+        // ctx sees fresh fields too. The original event is installed only once.
+        context.values.putAll(
+            mapOf(
                 "threadId" to c.threadId,
                 "turnId" to c.turnId,
                 "model" to c.model,
@@ -723,15 +777,13 @@ private class Interpreter(private val host: PluginHost) {
                 "lastError" to jsonValue(c.lastError),
                 "lastAgentText" to c.lastAgentText,
                 "models" to java.util.Collections.unmodifiableList(c.models.toList()),
-                "event" to host.event?.let { event ->
-                    HostMap(mutableMapOf("method" to event.method, "params" to jsonValue(event.params)))
-                },
             ),
         )
     }
 
     private fun apiObject(): HostMap {
-        fun fn(block: suspend (List<Any?>) -> Any?) = ScriptCallable { args -> block(args) }
+        fun fn(block: suspend (List<Any?>) -> Any?) = ScriptCallable { args -> onOwner { block(args) } }
+        fun local(block: (List<Any?>) -> Any?) = ScriptCallable { args -> block(args) }
         return HostMap(
             mutableMapOf(
                 "log" to fn { args -> host.log(string(args.getOrNull(0))); true },
@@ -752,18 +804,18 @@ private class Interpreter(private val host: PluginHost) {
                 "call" to fn { args -> host.call(string(args.getOrNull(0)), map(args.getOrNull(1))) },
                 "get" to fn { args -> host.get(string(args.getOrNull(0))) },
                 "set" to fn { args -> host.set(string(args.getOrNull(0)), args.getOrNull(1)); true },
-                "stop" to fn { host.stop(); true },
-                "now" to fn { System.currentTimeMillis() },
-                "round" to fn { args ->
+                "stop" to fn { host.stop(); error("脚本已被停止") },
+                "now" to local { System.currentTimeMillis() },
+                "round" to local { args ->
                     val digits = long(args.getOrNull(1)).toInt()
                     val scale = 10.0.pow(digits)
                     round(number(args.getOrNull(0)).toDouble() * scale) / scale
                 },
-                "min" to fn { args -> args.minOfOrNull { number(it).toDouble() } ?: Double.NaN },
-                "max" to fn { args -> args.maxOfOrNull { number(it).toDouble() } ?: Double.NaN },
-                "abs" to fn { args -> abs(number(args.getOrNull(0)).toDouble()) },
-                "floor" to fn { args -> floor(number(args.getOrNull(0)).toDouble()) },
-                "json" to fn { args -> stringify(args.getOrNull(0)) },
+                "min" to local { args -> args.minOfOrNull { number(it).toDouble() } ?: Double.NaN },
+                "max" to local { args -> args.maxOfOrNull { number(it).toDouble() } ?: Double.NaN },
+                "abs" to local { args -> abs(number(args.getOrNull(0)).toDouble()) },
+                "floor" to local { args -> floor(number(args.getOrNull(0)).toDouble()) },
+                "json" to local { args -> stringify(args.getOrNull(0)) },
             ),
         )
     }
@@ -878,7 +930,7 @@ private class Interpreter(private val host: PluginHost) {
         if (left is Long && right is Long && value % 1.0 == 0.0) value.toLong() else value
 
     private fun tick() {
-        if (host.isStopped()) error("脚本已被停止")
+        workerContext.ensureActive()
         if (++steps > MAX_STEPS) error("脚本跑太久（超过 50 万步），已停止")
     }
 

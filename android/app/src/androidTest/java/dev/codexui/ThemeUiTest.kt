@@ -41,6 +41,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -320,11 +321,14 @@ class ThemeUiTest {
             assertTrue(strip.fetchSemanticsNode().boundsInRoot.right <=
                 ui.onNodeWithContentDescription("复制原文").fetchSemanticsNode().boundsInRoot.left)
             strip.performClick()
-            checkText("命令 · 已完成", colors.surfaceVariant)
-            checkText("命令 · 失败", colors.errorContainer)
-            checkText("命令 · 已拒绝", colors.tertiaryContainer)
-            checkText("命令 · 已中断", colors.tertiaryContainer)
-            checkText("命令 · 进行中", colors.surfaceVariant)
+            val chat = ui.onNodeWithTag("conversation")
+            listOf("已完成" to colors.surfaceVariant, "失败" to colors.errorContainer,
+                "已拒绝" to colors.tertiaryContainer, "已中断" to colors.tertiaryContainer,
+                "进行中" to colors.surfaceVariant).forEachIndexed { i, (status, color) ->
+                chat.performScrollToKey("tool:${items[i].key}")
+                checkText("命令 · $status", color)
+            }
+            chat.performScrollToKey("strip:${items.first().key}")
             strip.performClick()
             ui.runOnIdle {
                 state.value = state.value.copy(finishedTurns = mapOf("t" to "failed"),

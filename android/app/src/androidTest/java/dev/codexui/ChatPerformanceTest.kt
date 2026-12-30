@@ -16,6 +16,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -29,6 +32,7 @@ import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.conversation.ConversationViewport
 import dev.codexui.ui.conversation.rememberConversationViewport
+import dev.codexui.ui.conversation.outputRanges
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -65,8 +69,6 @@ class ChatPerformanceTest {
         return ConversationState(threadId = "mock", turnId = "t200", items = items.associateBy { it.key })
     }
 
-    private fun height() = viewport.scroll.layoutInfo.visibleItemsInfo.first { it.index == 0 }.size
-
     private fun toggle(name: String, round: Int) {
         val node = when (name) {
             "output" -> ui.onNodeWithText("查看输出")
@@ -77,11 +79,18 @@ class ChatPerformanceTest {
         // modifier. Observe the window, and ignore frames with old geometry.
         val decor = ui.activity.window.decorView
         val committedUs = AtomicLong()
-        val oldHeight = ui.runOnIdle { height() }
+        val before = ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount }
         var started = 0L
         val listener = object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (height() != oldHeight) {
+                val layout = viewport.scroll.layoutInfo
+                val target = when (name) {
+                    "output" -> "output:0:${StreamItem.keyFor("t200", "log")}"
+                    "hide" -> "tool:${StreamItem.keyFor("t200", "log")}"
+                    "close" -> "strip:${StreamItem.keyFor("t200", "cmd")}"
+                    else -> "tool:${StreamItem.keyFor("t200", "cmd")}"
+                }
+                if (layout.totalItemsCount != before && layout.visibleItemsInfo.any { it.key == target }) {
                     decor.viewTreeObserver.removeOnPreDrawListener(this)
                     decor.viewTreeObserver.registerFrameCommitCallback {
                         committedUs.set((System.nanoTime() - started) / 1000)
@@ -101,7 +110,9 @@ class ChatPerformanceTest {
         } finally {
             ui.runOnUiThread { decor.viewTreeObserver.removeOnPreDrawListener(listener) }
         }
-        results += "case=$name round=$round actionToCommitUs=${committedUs.get()}"
+        val visible = ui.runOnIdle { viewport.scroll.layoutInfo.visibleItemsInfo }
+        results += "case=$name round=$round actionToCommitUs=${committedUs.get()} " +
+            "tools=${visible.count { it.contentType == "tool" }} blocks=${visible.count { it.contentType == "output" }}"
     }
 
     @Test fun expandedLogsAndLongChatFrameSamples() {
@@ -148,6 +159,58 @@ class ChatPerformanceTest {
             }
         }
         ui.waitForIdle()
+    }
+
+    @Test fun thousandRepliesWithThirtyStreamingLogs() {
+        val log = "0123456789abcdef ".repeat(1100)
+        val items = buildList {
+            for (n in 1..1000) add(StreamItem("a", "agentMessage", "Reply $n", "t$n", completed = true))
+            for (n in 1..30) add(StreamItem("log$n", "commandExecution", "test $n", "t1000", output = log))
+        }
+        state.value = ConversationState(threadId = "mock", turnId = "t1000", items = items.associateBy { it.key })
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    viewport = rememberConversationViewport(state.value)
+                    Conversation(state.value, viewport = viewport)
+                }
+            }
+        }
+        val list = ui.onNode(hasScrollToIndexAction())
+        ui.onNode(hasTestTag("activityStrip")).performSemanticsAction(SemanticsActions.OnClick) { check(it()) }
+        val logs = items.takeLast(30)
+        for (tool in logs) {
+            list.performScrollToKey("tool:${tool.key}")
+            val node = ui.onNode(hasTestTag("toggle:${tool.key}"))
+            node.performSemanticsAction(SemanticsActions.OnClick) { check(it()) }
+            ui.waitForIdle()
+        }
+        val expanded = ui.runOnIdle { viewport.visibleOutputs.keys.toSet() }
+        assertEquals(logs.map { it.key }.toSet(), expanded)
+        val batches = logs.map { tool ->
+            CodexAction.Notification(CodexEvent("item/commandExecution/outputDelta", buildJsonObject {
+                put("threadId", "mock"); put("turnId", "t1000"); put("itemId", tool.id); put("delta", ".")
+            }))
+        }
+        val first = "output:0:${logs.first().key}"
+        list.performScrollToKey(first)
+        val anchor = ui.runOnIdle { viewport.scroll.layoutInfo.visibleItemsInfo.first().key }
+        for (tick in 1..20) {
+            ui.runOnIdle { for (delta in batches) state.value = CodexReducer.reduce(state.value, delta) }
+            if (tick == 1) assertEquals(anchor, ui.runOnIdle { viewport.scroll.layoutInfo.visibleItemsInfo.first().key })
+            if (tick % 5 == 0) list.performTouchInput {
+                if (tick % 10 == 0) swipeDown() else swipeUp()
+            }
+        }
+        list.performScrollToKey(first)
+        val layout = ui.runOnIdle { viewport.scroll.layoutInfo }
+        val totalBlocks = outputRanges(log + ".".repeat(20)).size * 30
+        assertEquals(1000 + 1 + 30 + totalBlocks, layout.totalItemsCount)
+        assertTrue(layout.visibleItemsInfo.any { it.key == first })
+        assertTrue(layout.visibleItemsInfo.size < 30)
+        for (tool in logs) assertEquals(log + ".".repeat(20), state.value.items.getValue(tool.key).output)
+        assertEquals(expanded, ui.runOnIdle { viewport.visibleOutputs.keys.toSet() })
+        android.util.Log.i("CodexUiChat", "stressRows=1000 open=30 deltas=600 blocks=$totalBlocks visible=${layout.visibleItemsInfo.size}")
     }
 
     private fun scroll(round: Int, expanded: Boolean, streaming: Boolean) {

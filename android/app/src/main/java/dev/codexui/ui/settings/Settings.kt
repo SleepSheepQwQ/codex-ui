@@ -29,14 +29,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
-import dev.codexui.ui.countCommit
-import androidx.compose.ui.platform.testTag
 import dev.codexui.domain.ModelOption
 import dev.codexui.ui.ScaledMenu
+import dev.codexui.ui.SettingsState
+import dev.codexui.ui.countCommit
 import dev.codexui.ui.conversation.CopyAction
 
 internal enum class SettingsPage(val title: String) {
@@ -91,7 +92,7 @@ internal fun SettingsHome(
     toggleDetails: () -> Unit,
     navigate: (SettingsPage) -> Unit,
     openDisplay: () -> Unit,
-    state: ConversationState,
+    state: SettingsState,
     enabledPlugins: Int,
     runningPlugins: Int,
     selectModel: (String) -> Unit,
@@ -102,7 +103,7 @@ internal fun SettingsHome(
         Modifier.fillMaxWidth().testTag("settingsHome").verticalScroll(scroll).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val selection = state.modelSelection()
+        val selection = state.selection
         key(state.endpoint, state.threadId, selection) {
             Sized(Element.MODEL) {
                 Picker("模型", selection.model, selection.models.associate { it.id to it.displayName }, selectModel)
@@ -131,9 +132,8 @@ internal fun SettingsHome(
 }
 
 @Composable
-private fun SessionDetails(state: ConversationState) {
-    val active = state.connection == ConnectionStatus.CONNECTED && !state.resumeFailed &&
-        !state.creatingThread && state.threadId != null
+private fun SessionDetails(state: SettingsState) {
+    val active = state.active
     val usage = state.usage.takeIf { active }
     val cwd = state.cwd?.takeIf { active && it.isNotBlank() }
     Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

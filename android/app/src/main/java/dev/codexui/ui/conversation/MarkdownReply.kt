@@ -66,22 +66,28 @@ internal fun MarkdownReply(item: StreamItem, renderer: ReplyRenderer) {
         renderer.render(item.key, snapshotFlow { latest }, item.completed, { latest }) { blocks = it }
     }
     var link by remember(item.key) { mutableStateOf<String?>(null) }
+    val onLink = remember(item.key) { { url: String -> link = url } }
     val content = blocks
     if (content == null) {
         SelectionContainer { Text(item.text) }
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             content.forEach { block ->
-                Row(Modifier.padding(start = (block.indent.coerceAtMost(4) * 6).dp)) {
-                    if (block.quote) Text("▏", color = LocalContentColor.current.copy(alpha = 0.75f))
-                    if (block.marker.isNotEmpty()) Text(block.marker, Modifier.padding(end = 6.dp))
-                    if (block.language != null) CodeBlock(block.language, block.body.text)
-                    else Prose(block) { link = it }
-                }
+                RenderBlock(block, onLink)
             }
         }
     }
     link?.let { url -> ConfirmLink(url) { link = null } }
+}
+
+@Composable
+private fun RenderBlock(block: ReplyBlock, onLink: (String) -> Unit) {
+    Row(Modifier.padding(start = (block.indent.coerceAtMost(4) * 6).dp)) {
+        if (block.quote) Text("▏", color = LocalContentColor.current.copy(alpha = 0.75f))
+        if (block.marker.isNotEmpty()) Text(block.marker, Modifier.padding(end = 6.dp))
+        if (block.language != null) CodeBlock(block.language, block.body.text)
+        else Prose(block, onLink)
+    }
 }
 
 @Composable

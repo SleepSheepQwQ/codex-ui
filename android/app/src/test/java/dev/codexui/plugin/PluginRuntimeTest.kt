@@ -3,6 +3,11 @@ package dev.codexui.plugin
 import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.PluginContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -10,8 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginRuntimeTest {
-    private class FakeHost : PluginHost {
-        override val context = PluginContext(
+    private open class FakeHost : PluginHost {
+        override var context = PluginContext(
             threadId = "thread-1",
             turnId = "turn-1",
             model = "model",
@@ -31,7 +36,7 @@ class PluginRuntimeTest {
             models = listOf("model"),
             event = null,
         )
-        override val event = CodexEvent("turn/completed", buildJsonObject {})
+        override var event = CodexEvent("turn/completed", buildJsonObject {})
         val logs = mutableListOf<String>()
         val values = mutableMapOf<String, Any?>()
         var stopped = false
@@ -52,6 +57,55 @@ class PluginRuntimeTest {
         override fun set(key: String, value: Any?) { values[key] = value }
         override fun stop() { stopped = true }
         override fun isStopped() = stopped
+    }
+
+    @Test fun cacheIsBoundedAndNeverReusesHostOrVariables() = runBlocking {
+        val runtime = PluginRuntime()
+        val program = "var n = 0; n += ctx.used; api.set('n', n); return n;"
+        val a = FakeHost()
+        val b = FakeHost().apply { context = context.copy(used = 80L) }
+        assertTrue(runtime.check(program).ok)
+        assertEquals(25L, runtime.run(program, a))
+        assertEquals(80L, runtime.run(program, b))
+        assertEquals(25L, a.values["n"])
+        assertEquals(80L, b.values["n"])
+        assertEquals(1, runtime.parseCount)
+        assertEquals(5L, runtime.run(program.replace("ctx.used", "5"), a))
+        repeat(16) { assertTrue(runtime.check("return $it;").ok) }
+        assertEquals(25L, runtime.run(program, a))
+        assertEquals(19, runtime.parseCount)
+    }
+
+    @Test fun awaitRefreshesAliasesButNotTriggerAndCallsStayOnOwner() = runBlocking {
+        val owner = Thread.currentThread()
+        val host = object : FakeHost() {
+            override suspend fun sleep(milliseconds: Long) {
+                assertTrue(owner === Thread.currentThread())
+                context = context.copy(used = 88L)
+                event = CodexEvent("later", buildJsonObject {})
+            }
+        }
+        val result = PluginRuntime().run("""
+            var alias = ctx; api.log(ctx.used); await api.sleep(1);
+            api.log(alias.used); return ctx.event.method;
+        """.trimIndent(), host)
+        assertEquals("turn/completed", result)
+        assertEquals(listOf("25", "88"), host.logs)
+    }
+
+    @Test fun cancelledHostActionCannotResumeOrReplay() = runBlocking {
+        val ready = CompletableDeferred<Unit>()
+        val host = object : FakeHost() {
+            override suspend fun sleep(milliseconds: Long) {
+                ready.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val runtime = PluginRuntime()
+        val job = launch { runtime.run("api.log('start'); await api.sleep(1); api.log('late');", host) }
+        withTimeout(3000) { ready.await(); job.cancelAndJoin() }
+        assertEquals(listOf("start"), host.logs)
+        assertTrue(runCatching { runtime.run("while(true) {}", host) }.exceptionOrNull()?.message?.contains("2 万") == true)
     }
 
     @Test

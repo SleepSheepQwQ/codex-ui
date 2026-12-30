@@ -690,14 +690,39 @@ async function drive(gen, hooks) {
 
 /* ------------------------------------------------------------------ export */
 
+// Keep the public parser independent: callers may mutate the returned AST.
+// Cached programs are private and walk() always creates a fresh execution scope.
 export function parseScript(src) { return parse(src); }
 
+const grammarVersion = 1;
+const programs = new Map();
+let cachedUnits = 0;
+function compile(src) {
+  if (typeof src !== 'string' || src.length > 100000) return parse(src);
+  const key = `${grammarVersion}:${src}`;
+  if (programs.has(key)) {
+    const program = programs.get(key);
+    programs.delete(key);
+    programs.set(key, program);
+    return program;
+  }
+  const program = parse(src);
+  programs.set(key, program);
+  cachedUnits += key.length;
+  while (programs.size > 16 || cachedUnits > 200000) {
+    const oldest = programs.keys().next().value;
+    programs.delete(oldest);
+    cachedUnits -= oldest.length;
+  }
+  return program;
+}
+
 export function checkScript(src) {
-  try { parse(src); return { ok: true }; }
+  try { compile(src); return { ok: true }; }
   catch (e) { return { ok: false, error: e.message }; }
 }
 
 export async function runScript(src, globals, hooks = {}) {
-  const ast = parse(src);
+  const ast = compile(src);
   return drive(walk(ast, globals, hooks), hooks);
 }

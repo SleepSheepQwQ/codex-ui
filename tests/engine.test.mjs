@@ -1,4 +1,4 @@
-import { runScript, checkScript } from '../public/engine.js';
+import { runScript, checkScript, parseScript } from '../public/engine.js';
 
 let pass = 0, fail = 0;
 async function t(name, src, expect, g = {}) {
@@ -30,6 +30,15 @@ const logs = [];
 const ctx = { __host: {}, get used() { return 120000; }, get window() { return 258400; } };
 
 await t('arith', 'return 1+2*3;', 7);
+{
+  const src = 'var a=[]; a.push(ctx.used); return a;';
+  if (!checkScript(src).ok) throw new Error('cache fixture failed to compile');
+  parseScript(src).body.length = 0;
+  await t('cached AST is private', src, [1], { ctx: { used: 1 } });
+  await t('cached execution state is fresh', src, [2], { ctx: { used: 2 } });
+  await t('edited script', src.replace('ctx.used', '7'), [7]);
+  if (checkScript(`${src} var broken = ;`).ok) throw new Error('stale syntax result');
+}
 await t('arrow-map', 'var a=[1,2,3]; return a.map(x => x*3).join(",");', '3,6,9');
 await t('paren-arrow', 'return [1,2].map((x) => { return x+10; }).join("-");', '11-12');
 await t('reduce', 'return [1,2,3].reduce((a,b) => a+b, 0);', 6);

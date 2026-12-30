@@ -10,14 +10,55 @@ import dev.codexui.ui.conversation.ActivityStatus
 import dev.codexui.ui.conversation.ActivitySummary
 import dev.codexui.ui.conversation.activityStatus
 import dev.codexui.ui.conversation.conversationRows
+import dev.codexui.ui.conversation.ChatEntry
+import dev.codexui.ui.conversation.ConversationRowKeys
+import dev.codexui.ui.conversation.chatEntries
+import dev.codexui.ui.conversation.outputRanges
+import dev.codexui.domain.TokenUsage
+import dev.codexui.domain.ConnectionStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationRowsTest {
+    @Test fun deltasDoNotInvalidateUnrelatedSurfacesButUsageAndDisconnectDo() {
+        val active = ConversationState(threadId = "t", connection = ConnectionStatus.CONNECTED)
+        val next = active.copy(items = mapOf("a" to StreamItem("a", "agentMessage", "new")), lastAgentText = "new")
+        assertEquals(active.shellState(), next.shellState())
+        assertEquals(active.chatHeader(), next.chatHeader())
+        assertEquals(active.composerState(), next.composerState())
+        assertEquals(active.settingsState(), next.settingsState())
+        val usage = next.copy(usage = TokenUsage(modelContextWindow = 100, lastInputTokens = 90))
+        assertNotEquals(next.chatHeader(), usage.chatHeader())
+        assertNotEquals(next.settingsState(), usage.settingsState())
+        val offline = usage.copy(connection = ConnectionStatus.DISCONNECTED)
+        assertNotEquals(offline.shellState(), usage.shellState())
+        assertNotEquals(offline.composerState(), usage.composerState())
+        assertEquals(false, offline.settingsState().active)
+    }
+
+    @Test fun outputSlicesReassembleLosslesslyAndStayInExecutionOrder() {
+        val output = "a".repeat(383) + "😀" + "\r\n".repeat(500) + "b".repeat(14_000)
+        val ranges = outputRanges(output)
+        assertTrue(ranges.all { it.count() in 1..384 && !output[it.first].isLowSurrogate() })
+        assertEquals(output, ranges.joinToString("") { output.substring(it) })
+        val tools = (1..30).map { StreamItem("$it", "commandExecution", "task", "t", output = output) }
+        val reply = StreamItem("a", "agentMessage", "body", "t")
+        val rows = conversationRows(tools + reply).map(::ConversationRowKeys)
+        val logs = tools.associate { it.key to ranges }
+        val folded = chatEntries(rows, emptyMap(), logs)
+        assertEquals(listOf("strip", "agentMessage"), folded.map { it.contentType })
+        val entries = chatEntries(rows, mapOf(tools.first().key to true), logs).asReversed()
+        assertEquals(entries.size, entries.map { it.key }.toSet().size)
+        assertEquals(tools.map { it.key }, entries.filterIsInstance<ChatEntry.Tool>().map { it.id })
+        assertEquals(30 * ranges.size, entries.count { it is ChatEntry.Output })
+        assertEquals(folded.first().key, entries[1].key)
+    }
+
     @Test fun toolsBeforeAndAfterMessagesAttachOnlyToTheLastReply() {
         val reason = StreamItem("r", "reasoning", "summary", "t")
         val cmd = StreamItem("c", "commandExecution", "cmd", "t", output = "stdout")

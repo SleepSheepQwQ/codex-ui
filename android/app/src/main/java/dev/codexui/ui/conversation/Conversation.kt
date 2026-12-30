@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -15,17 +16,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -63,7 +70,11 @@ internal class ConversationViewport(val scroll: LazyListState) {
 }
 
 @Composable
-internal fun rememberConversationViewport(state: ConversationState) = key(state.endpoint, state.threadId) {
+internal fun rememberConversationViewport(state: ConversationState) =
+    rememberConversationViewport(state.endpoint, state.threadId)
+
+@Composable
+internal fun rememberConversationViewport(endpoint: String, threadId: String?) = key(endpoint, threadId) {
     val scroll = rememberLazyListState()
     remember(scroll) { ConversationViewport(scroll) }
 }
@@ -80,6 +91,39 @@ internal fun Conversation(
         conversationRows(state.items.values).asReversed().map(::ConversationRowKeys)
     }
     val list = viewport.scroll
+    val expanded = viewport.expanded.toMap()
+    val ranges = buildMap<String, List<IntRange>> {
+        for (id in viewport.visibleOutputs.keys) {
+            val output = state.items[id]?.output ?: continue
+            put(id, key(id) { remember(output) { outputRanges(output) } })
+        }
+    }
+    val entries = remember(rows, expanded, ranges) { chatEntries(rows, expanded, ranges) }
+    fun anchorToggle(key: String, count: Int, opening: Boolean, show: Int) {
+        val index = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.index ?: return
+        if (opening) {
+            if (index == 0 || count > show) list.requestScrollToItem(index + (count - show).coerceAtLeast(0))
+        } else if (list.firstVisibleItemIndex in (index - count) until index) {
+            // The anchor is about to disappear. Use the surviving toggle.
+            list.requestScrollToItem(index - count)
+        }
+    }
+    var selecting by remember { mutableStateOf<String?>(null) }
+    selecting?.let { id ->
+        state.items[id]?.let { item ->
+            AlertDialog(
+                onDismissRequest = { selecting = null },
+                title = { Text(if (item.outputTruncated) "选择输出末尾" else "选择输出") },
+                text = {
+                    SelectionContainer {
+                        Text(item.output, Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                            .testTag("continuousOutput"), fontFamily = FontFamily.Monospace)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { selecting = null }) { Text("关闭") } },
+            )
+        }
+    }
     // In a reversed list, a tall reply grows *above* the bottom anchor. If
     // reading within it, keep its top in place as more lines arrive.
     LaunchedEffect(list) {
@@ -124,15 +168,40 @@ internal fun Conversation(
                 })
             }
         }
-        items(rows, key = { it.key }, contentType = { it.contentType }) { keys ->
-            val row = keys.resolve(state.items)
-            // Keep expansion keyed to the first tool even when a reply takes over its row.
-            val first = row.activity.firstOrNull()
-            val open = first != null && viewport.expanded[first.key] == true
-            val outcome = first?.turnId?.let { state.finishedTurns[it] }
-            MessageRow(row, renderer, viewport.visibleOutputs, open, outcome) {
-                if (first != null) {
-                    if (open) viewport.expanded.remove(first.key) else viewport.expanded[first.key] = true
+        items(entries, key = { it.key }, contentType = { it.contentType }) { entry ->
+            when (entry) {
+                is ChatEntry.Body -> {
+                    val item = state.items.getValue(entry.key)
+                    MessageRow(ConversationRow(item), renderer, viewport.visibleOutputs,
+                        showActions = entry.row.activity.isEmpty())
+                }
+                is ChatEntry.Strip -> {
+                    val row = entry.row.resolve(state.items)
+                    val first = row.activity.first()
+                    val open = expanded[first.key] == true
+                    MessageActions(row, open, first.turnId?.let { state.finishedTurns[it] }) {
+                        val count = row.activity.sumOf { 1 + ranges[it.key].orEmpty().size }
+                        anchorToggle(entry.key, count, !open, if (count > 4) 2 else 4)
+                        if (open) viewport.expanded.remove(first.key) else viewport.expanded[first.key] = true
+                    }
+                }
+                is ChatEntry.Tool -> {
+                    val item = state.items.getValue(entry.id)
+                    ActivityDetail(item, viewport.visibleOutputs, inlineOutput = false,
+                        onSelect = { selecting = item.key },
+                        onOutputChange = { opening ->
+                            anchorToggle(entry.key, outputRanges(item.output).size, opening, 1)
+                        })
+                }
+                is ChatEntry.Output -> Sized(Element.OUTPUT) {
+                    val item = state.items.getValue(entry.id)
+                    Surface(Modifier.fillMaxWidth(), color = item.containerColor()) {
+                        SelectionContainer {
+                            Text(item.output.substring(entry.range), Modifier.padding(horizontal = 10.dp)
+                                .testTag(entry.key), fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
         }
@@ -155,6 +224,7 @@ internal fun MessageRow(
     visibleOutputs: MutableMap<String, Boolean>,
     open: Boolean = false,
     outcome: String? = null,
+    showActions: Boolean = true,
     onToggle: () -> Unit = {},
 ) {
     val item = row.message
@@ -181,20 +251,25 @@ internal fun MessageRow(
             }
             else -> ActivityDetail(item, visibleOutputs)
         }
-        if (row.activity.isNotEmpty() || item?.type == "agentMessage") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (row.activity.isNotEmpty()) {
-                    Box(Modifier.weight(1f)) { ActivityStrip(row, open, outcome, onToggle) }
-                } else Sized(Element.SPEAKER) {
-                    Text("Codex", Modifier.weight(1f), color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall)
-                }
-                if (item != null) Sized(Element.REPLY) { CopyAction("复制原文", item.text) }
-            }
+        if (showActions && (row.activity.isNotEmpty() || item?.type == "agentMessage")) {
+            MessageActions(row, open, outcome, onToggle)
         }
         if (open) row.activity.forEach { activity ->
             key(activity.key) { ActivityDetail(activity, visibleOutputs) }
         }
+    }
+}
+
+@Composable
+private fun MessageActions(row: ConversationRow, open: Boolean, outcome: String?, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (row.activity.isNotEmpty()) {
+            Box(Modifier.weight(1f)) { ActivityStrip(row, open, outcome, onToggle) }
+        } else Sized(Element.SPEAKER) {
+            Text("Codex", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall)
+        }
+        row.message?.let { item -> Sized(Element.REPLY) { CopyAction("复制原文", item.text) } }
     }
 }
 
@@ -242,19 +317,25 @@ private fun ActivityStrip(
     }
 }
 
-@Composable
-private fun ActivityDetail(
-    item: StreamItem,
-    visibleOutputs: MutableMap<String, Boolean>,
-) = Sized(item.activityElement ?: Element.TOOLS) {
+@Composable private fun StreamItem.containerColor(): androidx.compose.ui.graphics.Color {
     val colors = MaterialTheme.colorScheme
-    val status = item.activityStatus
-    val container = when (status) {
+    return when (activityStatus) {
         ActivityStatus.FAILED -> colors.errorContainer
         ActivityStatus.DECLINED, ActivityStatus.INTERRUPTED -> colors.tertiaryContainer
         else -> colors.surfaceVariant
     }
-    Surface(Modifier.fillMaxWidth(), color = container) {
+}
+
+@Composable
+private fun ActivityDetail(
+    item: StreamItem,
+    visibleOutputs: MutableMap<String, Boolean>,
+    inlineOutput: Boolean = true,
+    onSelect: () -> Unit = {},
+    onOutputChange: (Boolean) -> Unit = {},
+) = Sized(item.activityElement ?: Element.TOOLS) {
+    val status = item.activityStatus
+    Surface(Modifier.fillMaxWidth(), color = item.containerColor()) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
             val label = if (item.activityElement != null) item.activityLabel else item.type
             val result = if (item.activityElement != null) status?.label ?: item.status else item.status
@@ -265,7 +346,8 @@ private fun ActivityDetail(
             }
             if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
                 val expanded = visibleOutputs[item.key] == true
-                ToolOutput(item, expanded) {
+                ToolOutput(item, expanded, inlineOutput, onSelect) {
+                    onOutputChange(!expanded)
                     if (expanded) visibleOutputs.remove(item.key) else visibleOutputs[item.key] = true
                 }
             }
@@ -274,7 +356,7 @@ private fun ActivityDetail(
 }
 
 @Composable
-private fun ToolOutput(item: StreamItem, expanded: Boolean, onToggle: () -> Unit) {
+private fun ToolOutput(item: StreamItem, expanded: Boolean, inlineOutput: Boolean, onSelect: () -> Unit, onToggle: () -> Unit) {
     if (item.outputTruncated) {
         Text("输出过长，仅保留并复制末尾部分。", style = MaterialTheme.typography.labelSmall)
     }
@@ -282,7 +364,7 @@ private fun ToolOutput(item: StreamItem, expanded: Boolean, onToggle: () -> Unit
         // Reserve the copy target even when the label wraps. Long logs can be
         // copied without expanding them or moving the conversation viewport.
         Box(
-            Modifier.weight(1f)
+            Modifier.weight(1f).testTag("toggle:${item.key}")
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 .clickable(role = Role.Button, onClick = onToggle)
                 .touchHeight()
@@ -294,7 +376,10 @@ private fun ToolOutput(item: StreamItem, expanded: Boolean, onToggle: () -> Unit
         }
         CopyAction(if (item.outputTruncated) "复制输出末尾" else "复制输出", item.output)
     }
-    if (expanded) SelectionContainer {
+    if (expanded && !inlineOutput && remember(item.output) { outputRanges(item.output).size > 1 }) {
+        TextButton(onClick = onSelect) { Text("连续选词") }
+    }
+    if (expanded && inlineOutput) SelectionContainer {
         Text(item.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }

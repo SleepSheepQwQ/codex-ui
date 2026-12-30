@@ -611,7 +611,7 @@ class DirectUiTest {
         server.reply("thread/turns/list", """{"data":[{"id":"older","status":"completed","items":[
             {"id":"reply","type":"agentMessage","text":"# Older reply"}]}]}""")
         awaitState { it.historyCursor == null && it.items.size == 3 }
-        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        ui.onNode(hasScrollToIndexAction()).performScrollToKey(dev.codexui.domain.StreamItem.keyFor("older", "reply"))
         rendered("Older reply")
         ui.onNodeWithTag("composer").assertTextContains("hello")
         server.assertIdle()
@@ -1060,6 +1060,30 @@ class DirectUiTest {
         PlatformTestStorageRegistry.getInstance().openOutputFile("surfaces.txt").bufferedWriter().use {
             for (line in results) it.appendLine(line)
         }
+    }
+
+    @Test
+    fun scriptComputationKeepsInputAndStopAvailable() {
+        val script = PluginDefinition("mock-busy", "mock-busy", code = """
+            for (var i = 0; i < 20; i += 1) {
+                var sum = 0;
+                for (var j = 0; j < 1000; j += 1) { sum += j; }
+                await api.sleep(250);
+            }
+            api.log("unexpected completion");
+        """.trimIndent())
+        ui.runOnIdle { model.runPlugin(script) }
+        compose("draft during computation")
+        ui.onNodeWithTag("composer").assertTextContains("draft during computation")
+        icon("设置").performClick()
+        text("脚本与插件").performScrollTo().assertIsDisplayed()
+        assertTrue(script.id in model.runningPlugins.value)
+        ui.runOnIdle { model.stopPlugin(script.id) }
+        back()
+        ui.onNodeWithTag("composer").assertTextContains("draft during computation")
+        assertTrue(model.runningPlugins.value.isEmpty())
+        assertTrue(model.pluginLogs.value.none { "unexpected completion" in it })
+        server.assertIdle()
     }
 
     @Test

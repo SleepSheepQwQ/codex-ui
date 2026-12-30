@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
+if [[ -d perf-baseline/android ]]; then
+    (
+        cd perf-baseline/android
+        adb logcat -c
+        gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
+          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines'
+        adb logcat -d -v raw CodexUiMarkdown:I "*:S" | tee markdown-metrics.txt
+    )
+fi
 cd android
 adb logcat -c
 metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I CodexUiChat:I "*:S" | tee stream-metrics.txt; }
@@ -12,12 +21,14 @@ grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0'
 # Require actual frame reports, not a speed threshold on a shared emulator.
 grep -Eq '^rows=200 frames=[1-9][0-9]* p95Us=[1-9][0-9]* droppedReports=[0-9]+$' stream-metrics.txt
 grep -Eq '^codeDeltas=120 parses=[1-9][0-9]* parseUs=[1-9][0-9]* elapsedMs=[0-9]+$' stream-metrics.txt
+grep -Eq '^stressRows=1000 open=30 deltas=600 blocks=[1-9][0-9]* visible=([1-9]|[12][0-9])$' stream-metrics.txt
 python3 - <<'PY'
 from pathlib import Path
 from xml.etree import ElementTree
 
 required = {("dev.codexui.DirectUiTest", name) for name in (
     "chatReadingSampleInBothThemes",
+    "streamAcrossSurfaces", "scriptComputationKeepsInputAndStopAvailable",
     "streamAndScroll", "selectModelSaveAndRunPlugin",
     "resumeAfterRestartKeepsDraft", "steerAnswerDeclineAndInterrupt",
     "historySupportsPerThreadConfigurationAndBatchArchive",
@@ -52,6 +63,7 @@ required.add(("dev.codexui.MarkdownUiTest", "toolCopyTracksTheVisibleItemAndWarn
 required.add(("dev.codexui.MarkdownUiTest", "scaledOutputActionsStaySeparateInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
 required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSamples"))
+required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
 required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
@@ -106,3 +118,4 @@ with Path("stream-metrics.txt").open("a") as metrics:
         print(line)
         print(line, file=metrics)
 PY
+python3 -B ../tests/native/performance.py | tee -a stream-metrics.txt

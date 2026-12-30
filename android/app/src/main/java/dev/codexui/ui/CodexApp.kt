@@ -139,7 +139,7 @@ private fun AppIcon(
 @Composable
 internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     countCommit("root")
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val state by viewModel.state.surface(ConversationState::shellState)
     var endpoint by remember(state.endpoint) { mutableStateOf(state.endpoint) }
     // Deliberately not saveable or persisted: the capability token only lives
     // for this connection and its automatic retries.
@@ -148,7 +148,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val settings = page != null
     val homeScroll = rememberScrollState()
-    val chatViewport = rememberConversationViewport(state)
+    val chatViewport = rememberConversationViewport(state.endpoint, state.threadId)
     var details by rememberSaveable { mutableStateOf(true) }
     val edits = remember(page) { PluginEdits() }
     var history by rememberSaveable { mutableStateOf(false) }
@@ -159,7 +159,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         when {
             page == SettingsPage.PLUGINS -> edits.change { page = SettingsPage.HOME }
             page != null -> page = if (page == SettingsPage.HOME) null else SettingsPage.HOME
-            history && state.checkedThreads.isNotEmpty() && !state.batchRunning -> viewModel.checkThreads(emptySet())
+            history && state.selecting -> viewModel.checkThreads(emptySet())
             else -> history = false
         }
     }
@@ -168,7 +168,8 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     Scaffold(
         topBar = {
             if (!settings && !history) {
-                ChatTopBar(state.chatHeader()) { compact ->
+                val header by viewModel.state.surface(ConversationState::chatHeader)
+                ChatTopBar(header) { compact ->
                     AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready, compact) { history = true }
                     AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice,
                         compact, viewModel::newThread)
@@ -189,28 +190,29 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                         AppIcon(Element.BACK, Icons.AutoMirrored.Filled.ArrowBack,
                             if (page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = goBack)
                     } else {
-                        val selecting = state.checkedThreads.isNotEmpty() && !state.batchRunning
-                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = goBack)
+                        AppIcon(Element.BACK, Icons.Default.Close, if (state.selecting) "退出多选" else "返回对话", onClick = goBack)
                     }
                 },
             )
         },
         bottomBar = {
-            if (!settings && !history) Composer(
-                draft = draft,
-                busy = state.busy,
-                enabled = state.canSend || (state.ready && state.busy && state.turnId != null &&
-                    draft.isBlank() && !state.resumeFailed),
-                onDraftChange = { draft = it },
-                onSend = {
-                    if (state.busy && draft.isBlank()) {
-                        viewModel.interrupt()
-                    } else {
-                        val sent = draft
-                        viewModel.send(sent) { if (draft == sent) draft = "" }
-                    }
-                },
-            )
+            if (!settings && !history) {
+                val controls by viewModel.state.surface(ConversationState::composerState)
+                Composer(
+                    draft = draft,
+                    busy = controls.busy,
+                    enabled = controls.canSend || (controls.canInterrupt && draft.isBlank()),
+                    onDraftChange = { draft = it },
+                    onSend = {
+                        if (controls.busy && draft.isBlank()) {
+                            viewModel.interrupt()
+                        } else {
+                            val sent = draft
+                            viewModel.send(sent) { if (draft == sent) draft = "" }
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         Column(
@@ -296,10 +298,11 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 settings -> {
                     when (page) {
                         SettingsPage.HOME -> {
+                            val home by viewModel.state.surface(ConversationState::settingsState)
                             val plugins by viewModel.plugins.collectAsStateWithLifecycle()
                             val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
                             SettingsHome(
-                                homeScroll, details, { details = !details }, { page = it }, openDisplay, state,
+                                homeScroll, details, { details = !details }, { page = it }, openDisplay, home,
                                 enabledPlugins = plugins.count { it.enabled },
                                 runningPlugins = running.size,
                                 selectModel = viewModel::selectModel,
@@ -338,7 +341,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     }
                 }
                 history && connected -> ThreadList(
-                    state = HistoryState.from(state),
+                    state = viewModel.state.surface(HistoryState.Companion::from).value,
                     onRefresh = viewModel::refreshThreads,
                     onMore = viewModel::moreThreads,
                     onPreview = viewModel::previewThread,
@@ -347,7 +350,12 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     onConfigure = viewModel::configureThread,
                     onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
                 )
-                else -> Conversation(state, onOlder = viewModel::olderTurns, viewport = chatViewport)
+                else -> {
+                    val live by viewModel.state.collectAsStateWithLifecycle()
+                    if (live.endpoint == state.endpoint && live.threadId == state.threadId) {
+                        Conversation(live, onOlder = viewModel::olderTurns, viewport = chatViewport)
+                    }
+                }
             }
         }
     }
@@ -759,7 +767,7 @@ private fun ThreadPicker(
 private fun ConnectionBar(
     endpoint: String,
     bearerToken: String,
-    state: ConversationState,
+    state: ShellState,
     onEndpointChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
     onConnect: () -> Unit,

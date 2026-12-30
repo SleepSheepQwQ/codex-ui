@@ -88,13 +88,77 @@ internal data class ConversationRow(
 internal class ConversationRowKeys(row: ConversationRow) {
     val key = row.key
     val contentType = row.message?.type ?: "activity"
-    private val message = row.message?.key
-    private val activity = row.activity.map { it.key }
+    val message = row.message?.key
+    val activity = row.activity.map { it.key }
 
     fun resolve(items: Map<String, StreamItem>) = ConversationRow(
         message?.let { items.getValue(it) },
         if (activity.isEmpty()) emptyList() else activity.map { items.getValue(it) },
     )
+}
+
+// No text in the lazy index: corrected outputs of equal length still resolve
+// from the newest snapshot. Prefixes cannot collide with numeric StreamItem keys.
+internal sealed interface ChatEntry {
+    val key: String
+    val contentType: String
+
+    class Body(val row: ConversationRowKeys) : ChatEntry {
+        override val key = row.key
+        override val contentType = row.contentType
+    }
+
+    class Strip(val row: ConversationRowKeys) : ChatEntry {
+        override val key = "strip:${row.activity.first()}"
+        override val contentType = "strip"
+    }
+
+    class Tool(val id: String) : ChatEntry {
+        override val key = "tool:$id"
+        override val contentType = "tool"
+    }
+
+    class Output(val id: String, val range: IntRange) : ChatEntry {
+        override val key = "output:${range.first}:$id"
+        override val contentType = "output"
+    }
+}
+
+internal fun outputRanges(text: String): List<IntRange> = buildList {
+    var start = 0
+    while (start < text.length) {
+        var end = start
+        var lines = 0
+        while (end < text.length && end - start < 384 && lines < 8) {
+            if (text[end++] == '\n') lines++
+        }
+        if (end < text.length && (text[end - 1].isHighSurrogate() ||
+                (text[end - 1] == '\r' && text[end] == '\n'))) end--
+        add(start until end)
+        start = end
+    }
+}
+
+// Same reverse order as the chat's LazyColumn. Keep the strip keyed to the
+// first activity when an incoming reply takes over an activity-only row.
+internal fun chatEntries(
+    rows: List<ConversationRowKeys>,
+    expanded: Map<String, Boolean>,
+    outputs: Map<String, List<IntRange>>,
+): List<ChatEntry> = buildList {
+    for (row in rows) {
+        val first = row.activity.firstOrNull()
+        if (first != null) {
+            if (expanded[first] == true) {
+                for (id in row.activity.asReversed()) {
+                    for (range in outputs[id].orEmpty().asReversed()) add(ChatEntry.Output(id, range))
+                    add(ChatEntry.Tool(id))
+                }
+            }
+            add(ChatEntry.Strip(row))
+        }
+        if (row.message != null) add(ChatEntry.Body(row))
+    }
 }
 
 // Preserve every message as an independently keyed lazy item. Only process

@@ -1,5 +1,6 @@
 package dev.codexui.ui.conversation
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -37,6 +38,7 @@ import org.commonmark.parser.Parser
 import java.net.URI
 import java.net.URISyntaxException
 
+@Immutable
 internal data class ReplyBlock(
     val body: AnnotatedString,
     val heading: Int = 0,
@@ -45,6 +47,7 @@ internal data class ReplyBlock(
     val quote: Boolean = false,
     val indent: Int = 0,
     val marker: String = "",
+    val openFence: Boolean = false,
 )
 
 internal const val WEB_LINK = "confirmed-web-link"
@@ -79,11 +82,37 @@ internal fun parseReply(source: String): List<ReplyBlock> {
     }
 }
 
+private data class Rendered(val source: String, val blocks: List<ReplyBlock>, val incremental: Boolean)
+
+// Deliberately narrow fast paths. Reference definitions, container indentation,
+// fence delimiters split across deltas and edits all need the document parser.
+private fun Rendered.appendTail(next: String): List<ReplyBlock>? {
+    if (next.length !in (source.length + 1)..65_536 || !next.startsWith(source)) return null
+    val last = blocks.lastOrNull() ?: return null
+    if (last.quote || last.indent != 0 || last.heading != 0 || last.marker.isNotEmpty()) return null
+    val suffix = next.substring(source.length)
+    val body = last.body.text
+    if (last.openFence) {
+        if (!source.endsWith(body) || suffix.any { it in "`~\r\u0000" }) return null
+        val start = source.length - body.length
+        if (start < 4 || source[start - 1] != '\n') return null
+        val opener = source.substring(source.lastIndexOf('\n', start - 2) + 1, start - 1)
+        if (!opener.startsWith("```") && !opener.startsWith("~~~")) return null
+        if (body.substringAfterLast('\n').trimStart().firstOrNull() in listOf('`', '~')) return null
+    } else {
+        if (last.language != null || body.isEmpty() || !body.first().isLetter() ||
+            !body.last().isLetterOrDigit() || source.substringAfterLast("\n\n") != body ||
+            !body.all { it.isLetterOrDigit() || it == ' ' } || !suffix.all { it.isLetterOrDigit() }
+        ) return null
+    }
+    return blocks.dropLast(1) + last.copy(body = AnnotatedString(body + suffix))
+}
+
 /** Owned by one Conversation (including previews); accessed only on its UI dispatcher. */
 internal class ReplyRenderer(private val parse: (String) -> List<ReplyBlock> = ::parseReply) {
-    private val recent = linkedMapOf<String, Pair<String, List<ReplyBlock>>>()
+    private val recent = linkedMapOf<String, Rendered>()
 
-    fun cached(key: String, text: String) = recent[key]?.takeIf { it.first == text }?.second
+    fun cached(key: String, text: String) = recent[key]?.takeIf { it.source == text }?.blocks
 
     // A terminal snapshot replaces the streaming collector: no throttle, and
     // cancellation prevents unfinished worker results from reaching the UI.
@@ -95,12 +124,20 @@ internal class ReplyRenderer(private val parse: (String) -> List<ReplyBlock> = :
         display: (List<ReplyBlock>) -> Unit,
     ) {
         sources.conflate().collect { source ->
-            val blocks = cached(key, source) ?: withContext(Dispatchers.Default) { parse(source) }
+            val previous = recent[key]
+            val result = previous?.takeIf { it.source == source && (!completed || !it.incremental) }
+                ?: withContext(Dispatchers.Default) {
+                    val tail = if (completed) null else previous?.appendTail(source)
+                    val blocks = tail ?: parse(source).mapIndexed { index, block ->
+                        previous?.blocks?.getOrNull(index)?.takeIf { it == block } ?: block
+                    }
+                    Rendered(source, blocks, tail != null)
+                }
             if (source == current()) {
                 recent.remove(key)
-                recent[key] = source to blocks
+                recent[key] = result
                 if (recent.size > 24) recent.remove(recent.keys.first())
-                display(blocks)
+                display(result.blocks)
             }
             if (!completed) delay(80)
         }
@@ -150,7 +187,8 @@ private class ReplyTree(private val source: String) {
                     val code = if (node.closingFenceLength == null && !source.endsWith('\n') &&
                         !source.endsWith('\r')
                     ) node.literal.removeSuffix("\n") else node.literal
-                    ReplyBlock(AnnotatedString(code), language = node.info.takeWhile { !it.isWhitespace() })
+                    ReplyBlock(AnnotatedString(code), language = node.info.takeWhile { !it.isWhitespace() },
+                        openFence = node.closingFenceLength == null && depth == 0)
                 }
                 is IndentedCodeBlock -> ReplyBlock(AnnotatedString(node.literal), language = "")
                 is HtmlBlock -> ReplyBlock(AnnotatedString(node.literal))

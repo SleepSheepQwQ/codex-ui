@@ -375,11 +375,6 @@ class CodexViewModel(
         // Register before starting: a short script can finish inline on Main.immediate.
         val job = session.launch(start = CoroutineStart.LAZY) {
             try {
-                val check = runtime.check(plugin.code)
-                if (!check.ok) {
-                    pluginLog("${plugin.name}：${check.error}")
-                    return@launch
-                }
                 val result = withTimeout(300_000) {
                     runtime.run(plugin.code, pluginHost(event, plugin.id, connectionId, cursor))
                 }
