@@ -105,12 +105,14 @@ npm start            # http://127.0.0.1:8787
 ## Android APK
 
 **与原版并行安装：** 解压 CI 的 `codex-ui-preview`，先运行 `sha256sum -c SHA256SUMS`，
-只安装 `codex-ui-preview.apk`（本分支为 Codex UI Settings，`dev.codexui.preview.settings`）。
-原版和之前的 Codex UI Preview、Codex UI Layout 均可保留，各版数据独立。
+只安装 `codex-ui-preview.apk`（本分支为 Codex UI Chat，`dev.codexui.preview.chat`）。
+原版和之前的 Codex UI Preview、Layout、Settings 均可保留，各版数据独立。
 `codex-ui-preview-test.apk` 仅供仪器测试，必须与应用来自同一次构建。
 不同 CI 构建可能使用不同调试签名；不能直接覆盖时不要卸载有数据的应用。
 
-**设置试用：** 首页可选模型和推理强度、查看会话用量。「显示与布局」可离线切换 Markdown 与原文、调整全局和局部比例，点保存应用。「连接管理」「脚本与插件」分别进入二级页；审批与沙箱尚不能修改。回复下的窄条可展开推理、命令和文件变更。历史中长按标题开启多选，点返回退出多选。
+**聊天试用：** 顶栏显示会话标题、连接状态、模型、推理强度、上下文占用与执行状态。点回复下方左侧摘要展开推理、命令和文件变更，右侧复制整条 Markdown 原文；代码块右上角只复制代码。历史中长按标题开启多选，点返回退出多选。
+
+**设置：** 首页可选模型和推理强度、查看会话用量。「显示与布局」可离线切换 Markdown 与原文、调整全局和局部比例，点保存应用。「连接管理」「脚本与插件」分别进入二级页；审批与沙箱尚不能修改。
 
 **先核对版本。** `109d9c5` 的桥接版 APK 仍须按上面的网页端步骤启动 `npm start`，
 使用 `http://127.0.0.1:8787`。仅更换地址不能让旧 APK 直连。

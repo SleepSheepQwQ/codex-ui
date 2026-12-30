@@ -135,6 +135,7 @@ private fun SessionDetails(state: ConversationState) {
     val cwd = state.cwd?.takeIf { active && it.isNotBlank() }
     Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("上下文：${usage?.lastInputTokens ?: "—"} / ${usage?.modelContextWindow ?: "—"}")
+        Text("剩余上下文：${usage?.freeTokens ?: "—"}")
         Text("累计 Token：${usage?.totalTokens ?: "—"}")
         Text("输出：${usage?.outputTokens ?: "—"} · 最近缓存：${usage?.lastCachedInputTokens ?: "—"}")
         Text(when {

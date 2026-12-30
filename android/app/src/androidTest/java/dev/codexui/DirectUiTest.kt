@@ -12,10 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -45,6 +47,8 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -208,6 +212,12 @@ class DirectUiTest {
         for (night in listOf(false, true)) {
             ui.runOnIdle { dark.value = night }
             rendered("可以这样写：")
+            ui.onNodeWithTag("chatTitle").assertTextContains("Device history").assertIsDisplayed()
+            ui.onNodeWithTag("chatDetails").assertTextContains("m · high · 上下文 25%").assertIsDisplayed()
+            ui.onNodeWithTag("chatExecution").assertTextContains("已完成").assertIsDisplayed()
+            // Two earlier short turns and the code example fit above the last pair.
+            text("入口在哪？").assertIsDisplayed()
+            text("函数做什么？").assertIsDisplayed()
             ui.onNodeWithTag("replyCode").assertIsDisplayed()
             val body = text("检查已通过。").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val question = text("检查通过了吗？").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -490,6 +500,54 @@ class DirectUiTest {
     }
 
     @Test
+    fun narrowChatKeepsTitleActionsAndWrappedMessagesAboveTheComposer() {
+        val question = "请检查这里的长消息能否正常换行。".repeat(2)
+        icon("历史会话").performClick()
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", """{"data":[{"id":"r","status":"interrupted","items":[
+            {"type":"userMessage","id":"u","content":[{"type":"text","text":"$question"}]},
+            {"type":"agentMessage","id":"a","text":"正文可选取。"}]}]}""")
+        awaitState { it.ready && it.threadId == "t" && it.items.size == 2 }
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    Box {
+                        Box(Modifier.width(280.dp)) {
+                            val system = Density(LocalDensity.current.density, fontScale = 1.6f)
+                            CompositionLocalProvider(LocalDensity provides system) {
+                                DisplayLayout(DisplayScale()) { AppContent(model, openDisplay = {}) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose("保留草稿")
+        val title = ui.onNodeWithTag("chatTitle").assertTextContains("Device history")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val status = ui.onNodeWithTag("chatExecution").assertTextContains("已中断")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        var end = title.right
+        val target = ui.activity.resources.displayMetrics.density * 48f
+        for (label in listOf("历史会话", "新建会话", "设置")) {
+            val bounds = icon(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.left >= end && bounds.width >= target - 1 && bounds.height >= target - 1)
+            end = bounds.right
+        }
+        val user = icon("你").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val reply = text("正文可选取。").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val copy = icon("复制原文").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val field = ui.onNodeWithTag("composer").assertTextContains("保留草稿").fetchSemanticsNode().boundsInRoot
+        val layouts = mutableListOf<TextLayoutResult>()
+        text(question).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().let { it.lineCount > 1 && !it.hasVisualOverflow })
+        assertTrue(user.left > reply.left && user.top >= status.bottom && user.bottom <= reply.top)
+        assertTrue(reply.bottom <= copy.top && copy.bottom <= field.top)
+        server.assertIdle()
+    }
+
+    @Test
     fun compactComposerKeepsInputAndTurnActionsReachable() {
         // Keep the connected mock session but don't change saved display preferences.
         val scale = DisplayScale().withControls(80).withLocal(Element.INPUT, 80).withLocal(Element.SEND, 80)
@@ -657,6 +715,7 @@ class DirectUiTest {
         text("模型：base").assertIsDisplayed()
         text("推理强度：无可选档位").assertIsDisplayed().assertIsNotEnabled()
         text("上下文：120 / 5000").assertIsDisplayed()
+        text("剩余上下文：4880").assertIsDisplayed()
         text("累计 Token：420").assertIsDisplayed()
         text("输出：36 · 最近缓存：12").assertIsDisplayed()
         text("会话 ID：t").assertIsDisplayed()

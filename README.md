@@ -112,15 +112,16 @@ should share the bridge rather than spawn their own.
 ## Android APK
 
 **Side-by-side install:** Extract `codex-ui-preview` from CI, run `sha256sum -c SHA256SUMS`
-and install only `codex-ui-preview.apk` (Codex UI Settings, `dev.codexui.preview.settings`).
-It stores data separately from the regular app, Codex UI Preview and Codex UI Layout.
+and install only `codex-ui-preview.apk` (Codex UI Chat, `dev.codexui.preview.chat`).
+It stores data separately from the regular app, Codex UI Preview, Layout and Settings.
 `codex-ui-preview-test.apk` is only for instrumentation with the
 matching build. CI debug signatures can differ across runs. Don't uninstall an app
 with data you need if an update is rejected.
 
 Select the model and reasoning effort or check usage on the Settings home screen.
 Use Display & layout to switch between rendered Markdown and raw replies or adjust sizing. Tap the strip
-under a reply to see reasoning and tool details. Long-press a history title to select
+under a reply to see reasoning and tool details. The button on the right copies the original
+Markdown; the one inside a code block copies only the code. Long-press a history title to select
 multiple conversations; Back leaves selection mode.
 
 **Check your build first.** The APK built from `109d9c5` still needs the web

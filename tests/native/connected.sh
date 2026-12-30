@@ -29,6 +29,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
     "compactComposerKeepsInputAndTurnActionsReachable",
+    "narrowChatKeepsTitleActionsAndWrappedMessagesAboveTheComposer",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
     "settingsKeepsDraftLiveUsageAndApprovalsAcrossPages",
     "settingsRechecksSavedChoiceOnSameEndpointBeforeShowingIt",
