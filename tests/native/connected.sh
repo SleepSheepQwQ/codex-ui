@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
+baseline_status=0
 if [[ -d perf-baseline/android ]]; then
     # Only share the instrumented driver; the baseline app stays at its pinned SHA.
     driver=android/app/src/androidTest/java/dev/codexui/ChatPerformanceTest.kt
     cp "$driver" "perf-baseline/$driver"
-    (
-        cd perf-baseline/android
-        adb logcat -c
-        gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
-          '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines'
-        adb logcat -d -v raw CodexUiMarkdown:I "*:S" | tee markdown-metrics.txt
-    )
+    # Keep the candidate's diagnostics even if the old build fails. A failed
+    # baseline still blocks the comparison and packaging of the preview.
+    pushd perf-baseline/android >/dev/null
+    adb logcat -c
+    gradle -PcodexPreview=chat connectedDebugAndroidTest --daemon \
+      '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines' \
+      || baseline_status=$?
+    if (( baseline_status )); then
+        echo "::error::Baseline instrumentation failed; running candidate for diagnostics only"
+    fi
+    adb logcat -d -v raw CodexUiMarkdown:I "*:S" | tee markdown-metrics.txt
+    popd >/dev/null
 fi
 cd android
 adb logcat -c
@@ -122,4 +128,8 @@ with Path("stream-metrics.txt").open("a") as metrics:
         print(line)
         print(line, file=metrics)
 PY
+if (( baseline_status )); then
+    echo "No matched samples: baseline instrumentation failed" >&2
+    exit "$baseline_status"
+fi
 python3 -B ../tests/native/performance.py | tee -a stream-metrics.txt

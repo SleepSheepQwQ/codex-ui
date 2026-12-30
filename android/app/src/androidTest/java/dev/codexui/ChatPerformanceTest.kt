@@ -4,6 +4,7 @@ import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.FrameMetrics
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -11,6 +12,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -76,8 +78,14 @@ class ChatPerformanceTest {
 
     private fun toggle(name: String, round: Int) {
         val log = StreamItem.keyFor("t200", "log")
+        val command = StreamItem.keyFor("t200", "cmd")
         val toolAction = name == "output" || name == "hide"
-        val targetKey = if (toolAction) "tool:$log" else "strip:${StreamItem.keyFor("t200", "cmd")}"
+        val targetKey = if (toolAction) "tool:$log" else "strip:$command"
+        val target = when (name) {
+            "output" -> "output:0:$log"
+            "hide", "close" -> targetKey
+            else -> "tool:$command"
+        }
         // Locate the same tool on both builds before starting the click clock.
         // An expanded strip may occupy more than the available viewport.
         if (ui.runOnIdle { viewport.scroll.layoutInfo.visibleItemsInfo.none { it.key == targetKey } }) {
@@ -93,20 +101,19 @@ class ChatPerformanceTest {
         val decor = ui.activity.window.decorView
         val committedUs = AtomicLong()
         val before = ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount }
+        val change = if (toolAction) outputRanges(state.value.items.getValue(log).output).size else 4
+        val expected = if (name == "hide" || name == "close") before - change else before + change
+        var preDraws = 0
+        var matched = 0
         var started = 0L
         val listener = object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
+                preDraws++
                 val layout = viewport.scroll.layoutInfo
-                val target = when (name) {
-                    "output" -> "output:0:${StreamItem.keyFor("t200", "log")}"
-                    "hide" -> "tool:${StreamItem.keyFor("t200", "log")}"
-                    "close" -> "strip:${StreamItem.keyFor("t200", "cmd")}"
-                    else -> "tool:${StreamItem.keyFor("t200", "cmd")}"
-                }
-                if (layout.totalItemsCount != before && layout.visibleItemsInfo.any { it.key == target }) {
-                    decor.viewTreeObserver.removeOnPreDrawListener(this)
+                if (layout.totalItemsCount == expected && layout.visibleItemsInfo.any { it.key == target }) {
+                    matched++
                     decor.viewTreeObserver.registerFrameCommitCallback {
-                        committedUs.set((System.nanoTime() - started) / 1000)
+                        committedUs.compareAndSet(0L, (System.nanoTime() - started) / 1000)
                     }
                 }
                 return true
@@ -119,9 +126,21 @@ class ChatPerformanceTest {
                 started = System.nanoTime()
                 check(click())
             }
+            // A layout can finish during the draw pass after pre-draw has
+            // already run. Request one more traversal only if still waiting;
+            // never count idleness or an unrelated frame as a commit.
+            ui.runOnIdle { if (committedUs.get() == 0L) decor.invalidate() }
             ui.waitUntil(10_000) { committedUs.get() > 0 }
         } finally {
-            ui.runOnUiThread { decor.viewTreeObserver.removeOnPreDrawListener(listener) }
+            ui.runOnUiThread {
+                decor.viewTreeObserver.removeOnPreDrawListener(listener)
+                if (committedUs.get() == 0L) {
+                    val layout = viewport.scroll.layoutInfo
+                    Log.e("CodexUiChat", "case=$name round=$round target=$target before=$before expected=$expected " +
+                        "actual=${layout.totalItemsCount} preDraws=$preDraws matched=$matched " +
+                        "visible=${layout.visibleItemsInfo.map { it.key }}")
+                }
+            }
         }
         val visible = ui.runOnIdle { viewport.scroll.layoutInfo.visibleItemsInfo }
         results += "case=$name round=$round actionToCommitUs=${committedUs.get()} " +
@@ -130,18 +149,31 @@ class ChatPerformanceTest {
 
     @Test fun expandedLogsAndLongChatFrameSamples() {
         val initial = state.value
+        val fixture = mutableStateOf(1)
         ui.activityRule.scenario.onActivity { activity ->
             val display = requireNotNull(activity.window.decorView.display)
             results += "build=debug hz=${display.refreshRate} rows=200 outputUnits=19992"
             activity.setContent {
                 CodexUiTheme {
-                    viewport = rememberConversationViewport(state.value)
-                    Conversation(state.value, viewport = viewport)
+                    key(fixture.value) {
+                        viewport = rememberConversationViewport(state.value)
+                        Conversation(state.value, viewport = viewport)
+                    }
                 }
             }
         }
         for (round in 1..3) {
-            reset(initial, 0)
+            // Don't carry fling velocity, a partially scrolled lazy item or
+            // a pending remeasure from the preceding gesture into a click.
+            ui.runOnIdle {
+                state.value = initial
+                fixture.value = round
+            }
+            ui.runOnIdle {
+                assertEquals(0, viewport.scroll.firstVisibleItemIndex)
+                assertEquals(0, viewport.scroll.firstVisibleItemScrollOffset)
+                assertTrue(viewport.expanded.isEmpty() && viewport.visibleOutputs.isEmpty())
+            }
             toggle("open", round)
             toggle("output", round)
             toggle("hide", round)
