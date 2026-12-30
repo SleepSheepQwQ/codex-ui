@@ -142,6 +142,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Start preview compilation alongside emulator provisioning
+        run: bash tests/native/preview-build.sh start
       - name: Exercise MainActivity against a device-local WebSocket
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -151,7 +153,12 @@ jobs:
           profile: pixel_5
           enable-hw-keyboard: true
           disable-spellchecker: true
-          script: bash tests/native/connected.sh
+          script: |
+            bash tests/native/preview-build.sh join
+            bash tests/native/connected.sh
+      - name: Show preview compiler output on failure
+        if: failure() && env.CODEX_PREVIEW_BUILD != ''
+        run: tail -n 100 "$CODEX_PREVIEW_BUILD/gradle.log"
       - name: Verify and package the tested preview APKs
         run: bash tests/native/package-preview.sh
       - uses: actions/upload-artifact@v4
