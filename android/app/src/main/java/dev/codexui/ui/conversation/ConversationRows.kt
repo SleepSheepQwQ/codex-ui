@@ -1,10 +1,13 @@
 package dev.codexui.ui.conversation
 
+import dev.codexui.domain.OutputRevision
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.StreamText
+import dev.codexui.domain.outputRevision
 import dev.codexui.ui.settings.Element
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 
 internal val StreamItem.activityElement: Element?
     get() = when (type) {
@@ -203,34 +206,60 @@ private fun splitOutput(
 internal class OutputIndex {
     private class Split(val text: StreamText, val ranges: PersistentList<IntRange>)
     private val splits = mutableMapOf<String, Split>()
-
-    // A folded strip remembers the user's open logs. Do not read their
-    // strings while the strip hides them, even during background deltas.
-    fun visibleRanges(
-        layout: ChatLayout,
-        open: Set<String>,
-        items: Map<String, StreamItem>,
-    ): Map<String, List<IntRange>> {
-        if (open.isEmpty()) return emptyMap()
-        return buildMap {
-            for (id in open) {
-                if (!layout.showsTool(id)) continue
-                val output = items[id]?.log ?: continue
-                put(id, ranges(id, output))
-            }
-        }
-    }
+    private var retained: Set<String>? = null
 
     fun ranges(id: String, text: StreamText): List<IntRange> {
         val old = splits[id]
-        if (old == null) return splitOutput(text).also { splits[id] = Split(text, it) }
+        if (old == null) return splitOutput(text).also {
+            retained = null // A click can prepare a split before the layout commits.
+            splits[id] = Split(text, it)
+        }
         val append = text.startsWith(old.text)
         if (append && text.length == old.text.length) return old.ranges
         return splitOutput(text, old.ranges, append).also { splits[id] = Split(text, it) }
     }
 
     fun retain(open: Set<String>) {
+        if (retained === open) return
         splits.keys.retainAll(open)
+        retained = open
+    }
+}
+
+// One instance per layout and expansion selection. A folded strip remembers
+// open logs in the viewport, but they must not participate in indexing.
+internal class VisibleOutputs(
+    layout: ChatLayout,
+    open: Set<String>,
+    private val split: (String, StreamText) -> List<IntRange>,
+) {
+    val ids: Set<String> = open.filterTo(mutableSetOf()) { layout.showsTool(it) }
+    private var previous: OutputRevision? = null
+    private var ranges = persistentMapOf<String, List<IntRange>>()
+
+    fun resolve(items: Map<String, StreamItem>): Map<String, List<IntRange>> {
+        if (ids.isEmpty()) return emptyMap()
+        val current = items.outputRevision
+        val last = previous
+        if (current != null && current === last) return ranges
+        if (current != null && last != null && current.previous === last.token) {
+            val id = current.key
+            if (id in ids) {
+                val blocks = split(id, items.getValue(id).log)
+                if (ranges[id] !== blocks) ranges = ranges.put(id, blocks)
+            }
+        } else {
+            // Initial layout, restored maps and skipped updates cannot be
+            // inferred from the last changed key. Reconcile every open ID.
+            val next = ranges.builder()
+            for (id in ids) {
+                val log = items[id]?.log
+                if (log == null) next.remove(id) else next[id] = split(id, log)
+            }
+            ranges = next.build()
+        }
+        previous = current
+        return ranges
     }
 }
 

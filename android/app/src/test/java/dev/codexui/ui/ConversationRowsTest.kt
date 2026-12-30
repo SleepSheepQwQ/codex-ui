@@ -17,6 +17,7 @@ import dev.codexui.ui.conversation.ConversationRowKeys
 import dev.codexui.ui.conversation.ChatLayout
 import dev.codexui.ui.conversation.OutputIndex
 import dev.codexui.ui.conversation.ToggleAnchor
+import dev.codexui.ui.conversation.VisibleOutputs
 import dev.codexui.ui.conversation.VisibleStrip
 import dev.codexui.ui.conversation.outputRanges
 import dev.codexui.domain.TokenUsage
@@ -62,14 +63,15 @@ class ConversationRowsTest {
         val folded = ChatLayout(rows, emptyMap())
         val expanded = ChatLayout(rows, mapOf(first.key to true))
         val index = OutputIndex()
-        assertTrue(index.visibleRanges(folded, items.keys, items).isEmpty())
-        assertTrue(index.visibleRanges(expanded, emptySet(), items).isEmpty())
+        assertTrue(VisibleOutputs(folded, items.keys, index::ranges).resolve(items).isEmpty())
+        assertTrue(VisibleOutputs(expanded, emptySet(), index::ranges).resolve(items).isEmpty())
         assertTrue(first.outputTruncated)
         assertEquals(20_000, first.log.length)
         assertFalse(first.log.isMaterialized)
         assertFalse(second.log.isMaterialized)
 
-        val ranges = index.visibleRanges(expanded, setOf(second.key), items)
+        val visible = VisibleOutputs(expanded, setOf(second.key), index::ranges)
+        val ranges = visible.resolve(items)
         assertEquals(setOf(second.key), ranges.keys)
         assertFalse(first.log.isMaterialized)
         assertFalse(second.log.isMaterialized)
@@ -80,7 +82,7 @@ class ConversationRowsTest {
         assertEquals(original.drop(1) + "😀", first.output)
         val correction = second.withToolOutput("\n".repeat(20_000))
         val updated = items + (second.key to correction)
-        val latest = index.visibleRanges(expanded, setOf(second.key), updated)
+        val latest = visible.resolve(updated)
         assertFalse(correction.outputTruncated)
         assertEquals(2500, latest.getValue(second.key).size)
         assertEquals("\n".repeat(20_000), correction.output)

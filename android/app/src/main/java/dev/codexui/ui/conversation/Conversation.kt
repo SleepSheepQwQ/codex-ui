@@ -96,11 +96,13 @@ internal fun Conversation(
     val expanded = viewport.expanded.toMap()
     val layout = remember(rows, expanded) { ChatLayout(rows, expanded) }
     val outputIndex = remember { OutputIndex() }
-    val ranges = outputIndex.visibleRanges(layout, viewport.visibleOutputs.keys, state.items)
+    val openOutputs = viewport.visibleOutputs.toMap()
+    val outputs = remember(layout, openOutputs) { VisibleOutputs(layout, openOutputs.keys, outputIndex::ranges) }
+    val ranges = outputs.resolve(state.items)
     val entries = remember(layout, ranges) { layout.entries(ranges) }
     val pendingAnchor = remember { mutableStateOf<ToggleAnchor?>(null) }
     SideEffect {
-        outputIndex.retain(ranges.keys)
+        outputIndex.retain(outputs.ids)
         // requestScrollToItem applies to the *next* measure. Calling it in
         // onClick can scroll the old list and pin an unrelated turn by key.
         pendingAnchor.value?.let { anchor ->

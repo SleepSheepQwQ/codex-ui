@@ -5,12 +5,19 @@ import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
 
+// Keep one edge, not a chain of snapshots. Readers can distinguish a single
+// changed log from several changes coalesced between two UI frames.
+internal class OutputRevision(val key: String, val previous: Any?) {
+    val token = Any()
+}
+
 // Preserve insertion order, including corrections to an earlier item. The
 // grouping token never points at an old snapshot (or any of its log text).
 private class StreamItems(
     val data: PersistentMap<String, StreamItem>,
     val grouping: Any,
     val changedKey: String,
+    val outputs: OutputRevision,
 ) : Map<String, StreamItem> by data {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -27,6 +34,9 @@ private class StreamItems(
 internal val Map<String, StreamItem>.groupingKey: Any
     get() = (this as? StreamItems)?.grouping ?: this
 
+internal val Map<String, StreamItem>.outputRevision: OutputRevision?
+    get() = (this as? StreamItems)?.outputs
+
 internal fun Map<String, StreamItem>.withItem(
     item: StreamItem,
     key: String = item.key,
@@ -39,7 +49,9 @@ internal fun Map<String, StreamItem>.withItem(
     val sameGroup = old != null && old.type == item.type &&
         (item.type != "agentMessage" || old.body.isBlank() == item.body.isBlank())
     val grouping = if (sameGroup && snapshot != null) snapshot.grouping else Any()
-    return StreamItems((snapshot?.data ?: toPersistentMap()).put(key, item), grouping, key)
+    val outputs = if (snapshot != null && old?.log === item.log) snapshot.outputs
+        else OutputRevision(key, snapshot?.outputs?.token)
+    return StreamItems((snapshot?.data ?: toPersistentMap()).put(key, item), grouping, key, outputs)
 }
 
 private const val MAX_EVENTS = 500
