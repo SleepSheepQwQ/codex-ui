@@ -1,6 +1,7 @@
 package dev.codexui.ui.conversation
 
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.StreamText
 import dev.codexui.ui.settings.Element
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
@@ -151,22 +152,48 @@ internal class ToggleAnchor(private val key: String, private val predicted: Int,
     }
 }
 
-internal fun outputRanges(text: String): List<IntRange> = splitOutput(text, persistentListOf())
+internal fun outputRanges(text: String): List<IntRange> = splitOutput(StreamText.of(text))
 
-private fun splitOutput(text: String, prefix: PersistentList<IntRange>): PersistentList<IntRange> {
-    val ranges = prefix.builder()
-    var start = (prefix.lastOrNull()?.last ?: -1) + 1
-    while (start < text.length) {
-        var end = start
-        var lines = 0
-        while (end < text.length && end - start < 384 && lines < 8) {
-            if (text[end++] == '\n') lines++
+private fun splitOutput(
+    text: StreamText,
+    previous: PersistentList<IntRange> = persistentListOf(),
+    append: Boolean = false,
+): PersistentList<IntRange> {
+    // Even a full final block can end in half a pair. On a verified append
+    // only this block and the new suffix need scanning.
+    var index = if (append && previous.isNotEmpty()) previous.lastIndex else 0
+    var start = previous.getOrNull(index)?.first ?: 0
+    val ranges = previous.builder()
+    fun emit(end: Int) {
+        if (index == ranges.size) ranges.add(start until end)
+        else if (ranges[index].first != start || ranges[index].last != end - 1) {
+            ranges[index] = start until end
         }
-        if (end < text.length && (text[end - 1].isHighSurrogate() ||
-                (text[end - 1] == '\r' && text[end] == '\n'))) end--
-        ranges.add(start until end)
+        index++
         start = end
     }
+    // Delay a boundary until the next character, including across storage
+    // blocks. Keep CRLF and surrogate pairs together at the 384-unit limit.
+    var position = start
+    var lines = 0
+    var last = '\u0000'
+    text.forEachChunk(start, text.length) { block, from, limit ->
+        for (i in from until limit) {
+            val c = block[i]
+            if (position - start == 384 || lines == 8) {
+                val pair = last.isHighSurrogate() || (last == '\r' && c == '\n')
+                emit(if (pair) position - 1 else position)
+                lines = 0
+            }
+            if (c == '\n') lines++
+            last = c
+            position++
+        }
+    }
+    if (start < position) emit(position)
+    // Shrinking from a newline-heavy snapshot must not shift the tail for
+    // each removed range.
+    while (ranges.size > index) ranges.removeAt(ranges.lastIndex)
     return ranges.build()
 }
 
@@ -174,7 +201,7 @@ private fun splitOutput(text: String, prefix: PersistentList<IntRange>): Persist
 // the same split. A snapshot correction or a rolling, truncated tail is not
 // necessarily an append, even when it has exactly the expected length.
 internal class OutputIndex {
-    private class Split(val text: String, val ranges: PersistentList<IntRange>)
+    private class Split(val text: StreamText, val ranges: PersistentList<IntRange>)
     private val splits = mutableMapOf<String, Split>()
 
     // A folded strip remembers the user's open logs. Do not read their
@@ -188,21 +215,18 @@ internal class OutputIndex {
         return buildMap {
             for (id in open) {
                 if (!layout.showsTool(id)) continue
-                val output = items[id]?.output ?: continue
+                val output = items[id]?.log ?: continue
                 put(id, ranges(id, output))
             }
         }
     }
 
-    fun ranges(id: String, text: String): List<IntRange> {
+    fun ranges(id: String, text: StreamText): List<IntRange> {
         val old = splits[id]
-        if (old != null && old.text == text) return old.ranges
-        // Revisit the last block even when full: a CR or high surrogate at
-        // the end of the previous delta may now be half of a pair.
-        val prefix = if (old != null && old.ranges.isNotEmpty() && text.startsWith(old.text)) {
-            old.ranges.removeAt(old.ranges.lastIndex)
-        } else persistentListOf()
-        return splitOutput(text, prefix).also { splits[id] = Split(text, it) }
+        if (old == null) return splitOutput(text).also { splits[id] = Split(text, it) }
+        val append = text.startsWith(old.text)
+        if (append && text.length == old.text.length) return old.ranges
+        return splitOutput(text, old.ranges, append).also { splits[id] = Split(text, it) }
     }
 
     fun retain(open: Set<String>) {
