@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
@@ -74,9 +75,17 @@ class ChatPerformanceTest {
     }
 
     private fun toggle(name: String, round: Int) {
+        val log = StreamItem.keyFor("t200", "log")
+        val toolAction = name == "output" || name == "hide"
+        val targetKey = if (toolAction) "tool:$log" else "strip:${StreamItem.keyFor("t200", "cmd")}"
+        // Locate the same tool on both builds before starting the click clock.
+        // An expanded strip may occupy more than the available viewport.
+        if (ui.runOnIdle { viewport.scroll.layoutInfo.visibleItemsInfo.none { it.key == targetKey } }) {
+            ui.onNode(hasScrollToIndexAction()).performScrollToKey(targetKey)
+        }
         val node = when (name) {
-            "output" -> ui.onNodeWithText("查看输出")
-            "hide" -> ui.onNodeWithText("收起输出")
+            "output" -> ui.onNode(hasTestTag("toggle:$log") and hasText("查看输出"))
+            "hide" -> ui.onNode(hasTestTag("toggle:$log") and hasText("收起输出"))
             else -> ui.onNode(hasTestTag("activityStrip") and hasText("命令 ×3", substring = true))
         }
         // Lazy items can redraw their own layer without redrawing a parent
@@ -153,7 +162,6 @@ class ChatPerformanceTest {
     private fun reset(initial: ConversationState, count: Int) {
         ui.runOnIdle {
             state.value = initial
-            viewport.scroll.requestScrollToItem(0)
             viewport.expanded.clear()
             viewport.visibleOutputs.clear()
             // Leave the newest turn closed for "more"; open it for scrolling.
@@ -162,7 +170,12 @@ class ChatPerformanceTest {
                 viewport.visibleOutputs[StreamItem.keyFor("t$n", "log")] = true
             }
         }
+        // Position after the new data set has been measured, not while a
+        // previous fling or the previous output keys still own the anchor.
         ui.waitForIdle()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        ui.waitForIdle()
+        assertEquals(0, ui.runOnIdle { viewport.scroll.firstVisibleItemIndex })
     }
 
     @Test fun openLogsKeepTheirAnchorAndRefreshAfterFolding() {
