@@ -93,6 +93,13 @@
 
 ## 开发与交接
 
+### 版本与本地下载（后续各轮适用）
+
+- **版本号可随迭代前进。** 在 `android/app/build.gradle.kts` 中按改动更新 `versionName`，同步递增 `versionCode`，预览版保留 `-preview` 后缀。例如从 `1.1.1`（2）推进到 `1.1.2`（3）。交接时注明实际版本；更新版本号不代表授权打标签或发布。
+- **直接下载到公共「下载」文件夹。** 每次下载 APK、ZIP 等交付产物及配套校验文件到本机时，直接保存到 `/storage/emulated/0/Download/`（即 `/sdcard/Download/`），不经项目工作区或 Termux 私有目录中转。用版本号和短提交号区分不同构建，避免覆盖旧包。校验 SHA-256 后告知用户实际路径；目录不可写时先说明，不自行改存到私有目录。
+
+### 开发与验收流程
+
 1. 先读本页，按需查看归档中的协议、插件契约和回归要求。用 `git status --short --branch`、`git log -3 --oneline` 核对基线和工作区。以用户确认的方向为准；不要求固定开发轮数，推荐独立分支或 worktree。
 2. 原生改动随附回归测试。本地不执行 Android/Node 重任务。提交并推送当前分支 → `gh workflow run ci.yml --ref <branch>` → 等待同提交的 `app-server-contract`、`test-and-package`、`android-native-apk`、`android-compose-device` 四项通过。
 3. 在归档记录提交、命令、run 链接、各项结果、JVM 与模拟器测试数、流式指标、APK 文件名和校验值，并追加变更日志。失败时在本页保留 `[~]` 或 `[!]`，写明失败项和解除条件。CI 不替代设备验收。
