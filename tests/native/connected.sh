@@ -52,6 +52,7 @@ required.add(("dev.codexui.MarkdownUiTest", "toolCopyTracksTheVisibleItemAndWarn
 required.add(("dev.codexui.MarkdownUiTest", "scaledOutputActionsStaySeparateInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
 required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSamples"))
+required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
         key = (case.get("classname"), case.get("name"))
@@ -88,8 +89,20 @@ for line in lines:
     expected.remove(key)
 if expected:
     raise SystemExit(f"Missing chat samples: {sorted(expected)}")
+
+storage, = Path("app/build/outputs/connected_android_test_additional_output").rglob("stream-storage.txt")
+measurements = storage.read_text().splitlines()
+expected = {(mode, r) for mode in ("copy", "chunks", "ordered") for r in range(1, 4)}
+for line in measurements:
+    fields = dict(pair.split("=") for pair in line.split())
+    expected.remove((fields.pop("storage"), int(fields.pop("round"))))
+    if ([int(fields[k]) for k in ("rows", "tools", "updates")] != [1000, 30, 600]
+            or int(fields["elapsedUs"]) <= 0 or int(fields["allocatedBytes"]) <= 0 or int(fields["gc"]) < 0):
+        raise SystemExit(f"Invalid storage sample: {line}")
+if expected:
+    raise SystemExit(f"Missing storage samples: {sorted(expected)}")
 with Path("stream-metrics.txt").open("a") as metrics:
-    for line in (header, *lines):
+    for line in (header, *lines, *measurements):
         print(line)
         print(line, file=metrics)
 PY

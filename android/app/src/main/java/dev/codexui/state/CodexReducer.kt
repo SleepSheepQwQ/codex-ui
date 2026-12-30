@@ -13,8 +13,12 @@ import dev.codexui.domain.streamItem
 import dev.codexui.domain.string
 import dev.codexui.domain.text
 import dev.codexui.domain.threadCwd
+import dev.codexui.domain.withEvent
+import dev.codexui.domain.withItem
 import dev.codexui.domain.withToolOutput
 import dev.codexui.domain.TokenUsage
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -23,8 +27,6 @@ import kotlinx.serialization.json.JsonPrimitive
  * This is the single place where wire events become conversation state.
  */
 object CodexReducer {
-    private const val MAX_EVENTS = 500
-
     fun reduce(state: ConversationState, action: CodexAction): ConversationState {
         return when (action) {
             is CodexAction.SocketStateChanged -> state.copy(
@@ -122,7 +124,7 @@ object CodexReducer {
                     },
                 ))
                 state.copy(
-                    items = earlier.items + state.items,
+                    items = earlier.items.toPersistentMap().putAll(state.items),
                     turnCount = state.turnCount + earlier.finishedTurns.size,
                     finishedTurns = earlier.finishedTurns + state.finishedTurns,
                     loadingHistory = false,
@@ -168,7 +170,7 @@ object CodexReducer {
     }
 
     private fun restore(state: ConversationState, action: CodexAction.ThreadSelected): ConversationState {
-        val items = linkedMapOf<String, StreamItem>()
+        val items = persistentMapOf<String, StreamItem>().builder()
         val completed = linkedMapOf<String, String?>()
         var lastError: JsonObject? = null
         var lastAgentText: String? = null
@@ -209,7 +211,7 @@ object CodexReducer {
             loadingHistory = false,
             usage = state.usage.takeIf { state.threadId == action.threadId },
             events = emptyList(),
-            items = items,
+            items = items.build(),
             lastError = lastError,
             lastAgentText = lastAgentText,
         )
@@ -243,7 +245,7 @@ object CodexReducer {
         // Bind the first scoped event before accepting further thread traffic.
         var next = state.copy(
             threadId = state.threadId ?: source,
-            events = (state.events + event).takeLast(MAX_EVENTS),
+            events = state.events.withEvent(event),
         )
         when (event.method) {
             "thread/started" -> {
@@ -271,16 +273,18 @@ object CodexReducer {
                 val id = turnId ?: state.turnId ?: return state
                 if (state.turnId != id && !(state.turnId == null && (state.awaitingTurn || state.busy) &&
                         source != null && source == state.threadId)) return state
-                val items = state.items.toMutableMap()
+                var items = state.items
                 var agent = state.lastAgentText.takeIf { id == state.turnId }
                 for (raw in turn?.objects("items").orEmpty()) {
                     val itemId = raw.string("id") ?: continue
                     val item = raw.streamItem(id, true, items[StreamItem.keyFor(id, itemId)]) ?: continue
-                    items[item.key] = item
+                    items = items.withItem(item)
                     if (item.type == "agentMessage") agent = item.text
                 }
-                for ((key, value) in items) {
-                    if (value.turnId == id && !value.completed) items[key] = value.copy(completed = true)
+                // Iterate the snapshot after applying authoritative final items,
+                // not the pre-completion text that those items may have replaced.
+                for (value in items.values) {
+                    if (value.turnId == id && !value.completed) items = items.withItem(value.copy(completed = true))
                 }
                 val error = turn?.get("error") as? JsonObject
                 val status = turn?.string("status")
@@ -321,7 +325,7 @@ object CodexReducer {
                 if (old?.completed == true && event.method == "item/started") return next
                 val item = raw.streamItem(turnId, event.method == "item/completed", old) ?: return next
                 next = next.copy(
-                    items = state.items + (item.key to item),
+                    items = state.items.withItem(item),
                     lastAgentText = if (item.type == "agentMessage" && item.text.isNotEmpty() &&
                         (turnId == null || turnId !in state.finishedTurnIds)) {
                         item.text
@@ -342,7 +346,7 @@ object CodexReducer {
                     old.copy(text = old.text + delta)
                 }
                 next = next.copy(
-                    items = state.items + (item.key to item),
+                    items = state.items.withItem(item),
                     lastAgentText = if (type == "agentMessage") item.text else state.lastAgentText,
                 )
             }

@@ -83,6 +83,20 @@ internal data class ConversationRow(
     }
 }
 
+// Cache only membership and list metadata. Resolve current text, output and
+// statuses inside the lazy item, even if several updates skipped a UI frame.
+internal class ConversationRowKeys(row: ConversationRow) {
+    val key = row.key
+    val contentType = row.message?.type ?: "activity"
+    private val message = row.message?.key
+    private val activity = row.activity.map { it.key }
+
+    fun resolve(items: Map<String, StreamItem>) = ConversationRow(
+        message?.let { items.getValue(it) },
+        if (activity.isEmpty()) emptyList() else activity.map { items.getValue(it) },
+    )
+}
+
 // Preserve every message as an independently keyed lazy item. Only process
 // events move: collect them under the last reply in this part of the turn.
 internal fun conversationRows(items: Collection<StreamItem>): List<ConversationRow> = buildList {

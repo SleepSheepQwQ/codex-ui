@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
+import dev.codexui.domain.groupingKey
 import dev.codexui.domain.string
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
@@ -75,7 +76,9 @@ internal fun Conversation(
     viewport: ConversationViewport = rememberConversationViewport(state),
 ) = key(viewport) {
     val renderer = remember(parse) { ReplyRenderer(parse) }
-    val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
+    val rows = remember(state.items.groupingKey) {
+        conversationRows(state.items.values).asReversed().map(::ConversationRowKeys)
+    }
     val list = viewport.scroll
     // In a reversed list, a tall reply grows *above* the bottom anchor. If
     // reading within it, keep its top in place as more lines arrive.
@@ -121,7 +124,8 @@ internal fun Conversation(
                 })
             }
         }
-        items(rows, key = { it.key }, contentType = { it.message?.type ?: "activity" }) { row ->
+        items(rows, key = { it.key }, contentType = { it.contentType }) { keys ->
+            val row = keys.resolve(state.items)
             // Keep expansion keyed to the first tool even when a reply takes over its row.
             val first = row.activity.firstOrNull()
             val open = first != null && viewport.expanded[first.key] == true
