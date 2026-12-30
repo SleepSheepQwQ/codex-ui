@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      quick_validation:
+        description: "仅 native/* 开发快验：跳过模拟器，不出预览包；性能对照优先"
+        type: boolean
+        default: false
       compare_performance:
         description: "Compare Debug and non-debuggable Perf at the same commit in both orders"
         type: boolean
@@ -127,6 +131,12 @@ jobs:
 
   emulator:
     name: android-compose-device
+    # Only an explicit, non-benchmark dispatch on a native work branch
+    # may skip device tests. A quick run is never a preview or release.
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      !startsWith(github.ref, 'refs/heads/native/') ||
+      !inputs.quick_validation || inputs.compare_performance
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
