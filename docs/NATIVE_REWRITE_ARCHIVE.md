@@ -167,6 +167,55 @@ error
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
 
+### D20 聊天界面轻量化与对照（2026-12-30 UTC）
+
+分支 `native/d20-chat` 从 `6ebea12` 开出，应用代码与 D17 `7e5e320` 相同。`6203d385a160006b6059fdb153654a94db587e04` 只加入截图测试和 CI 取证。[对照 CI #52666964090](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52666964090) 协议、网页、普通 APK 三项通过。模拟器首次拉取 CommonMark 时 Maven Central 返回 HTTP 429，`gh run rerun 52666964090 --failed` 后 [Android 14 报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52666964090/artifacts/18205993580) 27/28、无跳过。历史列表反向滑动时 `performTouchInput` 读取语义树触发 `SnapshotStateObserver` 跨线程异常；截图用例通过。此次只作视觉对照，不更改 D17 原验收记录。
+
+#### D20 明暗截图对照
+
+各次构建均用同一组 6 轮模拟短问答，每轮带折叠命令，倒数第二轮包含长代码。Android 14 模拟器，1080 × 2138 像素的应用窗口，同一默认字号和缩放。`chatReadingSampleInBothThemes` 截取应用内容，不含系统栏。`lastPairPx` 是末次提问文字上沿到输入框上沿的距离，包含回复下方操作区与留白，不是整页高度。`replyLinePx` 是同一条单行正文的高度。
+
+| 明暗两种模式 | 完整可见问答 | `lastPairPx` | `replyLinePx` |
+|---|---:|---:|---:|
+| D17 对照 `6203d38` | 2 | 563 | 66 |
+| D20 首版 `4219ec5` | 4 | 366 | 66 |
+| D20 复验 `b4cda1f` | 4 | 366 | 66 |
+
+末轮节省 197 px（约 35%），正文行高不变。只统计从提问到回复操作区完整可见的问答，不计顶部残行。D20 两次构建的同主题 PNG 逐字节一致。下图保留对照与复验原图。
+
+| D17 对照 `6203d38` | D20 复验 `b4cda1f` |
+|---|---|
+| ![浅色：原通栏消息和分开的操作栏](screenshots/d20/before-light.png) | ![浅色：右侧提问、左侧回复和同行操作](screenshots/d20/after-light.png) |
+| ![深色：原通栏消息和分开的操作栏](screenshots/d20/before-dark.png) | ![深色：右侧提问、左侧回复和同行操作](screenshots/d20/after-dark.png) |
+
+#### D20 窄屏与顶栏复验
+
+`b4cda1f507af30c0fdd80f7a397a5c9cc687f31a`，[CI #52669351784](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52669351784)，`gh workflow run ci.yml --ref native/d20-chat`。本轮补充「设置 → 详细信息」的剩余上下文、窄屏大字和明暗首屏回归。普通版 `1.1.2`（3），Chat `1.1.2-preview`（3）。
+
+- `app-server-contract` 通过：CLI `0.178.0`、12 份 schema、5 条脱敏帧，`thread/list` 返回空列表，构造样例与提交一致。
+- `test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。`codex-ui.zip` 的 24 个文件与提交逐字节一致。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 97/97（顶栏 3/3、直连传输 40/40）。
+- `android-compose-device` 通过：`gradle -PcodexPreview=chat connectedDebugAndroidTest --no-daemon`，[Android 14 模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52669351784/artifacts/18206214456) 29/29，160.051 秒，无跳过。280 dp 宽、1.6 倍系统字号下核对标题、中断状态、三个入口、提问换行和草稿位置。明暗两种模式下核对模型、推理强度、上下文 25%、执行状态，以及过程和复制各自至少 48 × 48 dp 的独立热区。
+- 200 条消息、600 个增量，3,372 ms，缺失、重复、无效均为 0。历史 200 行采到 29 帧，P95 184,035 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 23,594 μs，耗时 329 ms。仅为本次模拟器样本，软键盘、长按选择和朗读待授权真机复核。
+- `bash tests/native/package-preview.sh` 核对 [Chat 预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52669351784/artifacts/18207452789) 的包名 `dev.codexui.preview.chat`、标签、入口、仪器目标及签名。两包证书 SHA-256 同为 `18dc113db4517ceb5731386d08466daf68ffd01089ac5d1f9ea6669e1dcb3587`，与首版异签。五项产物直接下载至公共下载目录下 `codex-ui-1.1.2-b4cda1f/`。本地核对 SHA-256、CRC、测试代码与协议样例隔离、XML 和截图，`python3 -B tests/native/test_verify_preview.py` 6/6 通过。
+
+| `b4cda1f` 产物 | SHA-256 |
+|---|---|
+| `codex-ui-preview.apk` | `e531451fbd7b08e132322583f8787f2106abd8b72819101cbccb9b40d27b1d27` |
+| `codex-ui-preview-test.apk` | `425f0a04150c4caefec4a8ed6899e1261c3664f4322a10f64c6583cda550be3a` |
+| `codex-ui-android.apk` | `75596beecb3bc9f79484a09607432abb74711c07dc008329b57862dac3357069` |
+| `codex-ui.zip` | `a19f4f92054442798d4eae34662bf088443bde322efb14b2390cf67698b6a516` |
+
+#### D20 首版构建
+
+**D20 首版。** `4219ec5817948f2eff7e28281a98b59ded8be8fc` [CI #52668197918](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52668197918)，普通版 `1.1.2`（3），独立 `Codex UI Chat` 预览版 `1.1.2-preview`（`dev.codexui.preview.chat`）。Git HTTPS 中断后用 GitHub Git 数据接口核对文件树与提交 SHA，仅快进工作分支，执行 `gh workflow run ci.yml --ref native/d20-chat`。
+
+- `app-server-contract`、`test-and-package` 通过：CLI `0.178.0`、12 份 schema、5 条脱敏帧，构造样例与本地一致。引擎 30/30、设置 smoke、模拟桥接 1/1。`codex-ui.zip` 的 24 个文件与提交一致，SHA-256 `20b3fb1836b04cdf33514be0cd83db48c1b8275819a86094b827ef5c0319a144`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 97/97（含顶栏 3/3、直连传输 40/40）。`codex-ui-android.apk` SHA-256 `fe72689e3c025e7ba113f3acdb59a40843255d5df746b0f81cc4b3aa08df7f6f`。
+- `android-compose-device` 通过：`gradle -PcodexPreview=chat connectedDebugAndroidTest --no-daemon`，[模拟器截图和报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52668197918/artifacts/18206808079) 28/28，124.582 秒，无跳过。包括历史滑动、明暗底色、复制与展开按钮位置和最小热区、流式展开及只读预览。
+- 200 条消息、600 个增量，3,263 ms，缺失、重复、无效均为 0。历史 200 行采到 29 帧，P95 166,828 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 14,806 μs，耗时 291 ms。只代表本次模拟器样本。
+- [首版预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52668197918/artifacts/18206454028) 标签、入口、仪器目标与验签通过，证书 SHA-256 `701af6ece4e0d5458e7abda48de0ae5167433a8619f118875621454021405b88`。`codex-ui-preview.apk` SHA-256 `41df11226fb09b8fd98461604f3d14c0219f1bff44d8606e359ecdceb2eb4390`，`codex-ui-preview-test.apk` SHA-256 `ab6a36b92ad59f8c35e44e154686569bd0de0dfd134bf45f15e441cd383ffa1c`。下载后校验和、CRC、测试代码与样例隔离检查通过。
+
 ### D17 设置分层与系统返回（2026-12-29 UTC）
 
 分支 `native/d17-settings`，`f389ac1d747134a3bb350db86bc5d4089922dee0` [CI #52605247605](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52605247605)。
@@ -667,3 +716,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-29：D17 `f389ac1` 引入设置首页、二级页、脚本草稿保护和回复原文选项。首次模拟器检查 22/26；改为系统与顶栏共用当前页面的返回回调，增加二次进入脚本页和返回目标检查，待 CI 复验。
 - 2026-12-29：D17 `c2c1908` 修复系统返回（24/26）；`a2d402c` 的聊天锚点和流式批次末行复验通过（25/26），模型与插件用例启动时意外恢复会话。
 - 2026-12-30 UTC：D17 `7e5e320` 隔离仪器用例偏好，补同地址重连回归。CI #52654902699 四项通过，JVM 94/94、模拟器 27/27；已核对五项产物，首次生成独立 Settings 包。保留 `[~]` 待真机复核，未在真机安装或操作真实会话。
+- 2026-12-30 UTC：D20 `4219ec5` 合并回复操作、精简顶栏并引入独立 Chat 包；`b4cda1f` 补窄屏大字和首屏回归。CI #52669351784 四项通过，JVM 97/97、模拟器 29/29。[明暗对照](#d20-明暗截图对照)的完整问答由 2 轮增至 4 轮。保留 `[~]` 待授权真机复核。
