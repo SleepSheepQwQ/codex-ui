@@ -4,13 +4,10 @@ import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.view.FrameMetrics
+import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -21,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.io.PlatformTestStorageRegistry
 import dev.codexui.domain.CodexAction
 import dev.codexui.domain.CodexEvent
@@ -43,6 +41,7 @@ import java.util.concurrent.atomic.AtomicLong
 // In-process Debug regression samples, not a release benchmark. Use real
 // Window frames, not the Compose test clock, for elapsed times.
 @RunWith(AndroidJUnit4::class)
+@SdkSuppress(minSdkVersion = 29)
 class ChatPerformanceTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private lateinit var viewport: ConversationViewport
@@ -66,11 +65,6 @@ class ChatPerformanceTest {
         return ConversationState(threadId = "mock", turnId = "t200", items = items.associateBy { it.key })
     }
 
-    // A pending click is acknowledged only by a draw with changed row geometry,
-    // not by a ripple, a state write, or the return of performSemanticsAction.
-    private var started = 0L
-    private var oldHeight = 0
-    private val drawnUs = AtomicLong()
     private fun height() = viewport.scroll.layoutInfo.visibleItemsInfo.first { it.index == 0 }.size
 
     private fun toggle(name: String, round: Int) {
@@ -79,14 +73,35 @@ class ChatPerformanceTest {
             "hide" -> ui.onNodeWithText("收起输出")
             else -> ui.onNode(hasTestTag("activityStrip") and hasText("命令 ×3", substring = true))
         }
-        drawnUs.set(0)
-        node.performSemanticsAction(SemanticsActions.OnClick) { click ->
-            oldHeight = height()
-            started = System.nanoTime()
-            check(click())
+        // Lazy items can redraw their own layer without redrawing a parent
+        // modifier. Observe the window, and ignore frames with old geometry.
+        val decor = ui.activity.window.decorView
+        val committedUs = AtomicLong()
+        val oldHeight = ui.runOnIdle { height() }
+        var started = 0L
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (height() != oldHeight) {
+                    decor.viewTreeObserver.removeOnPreDrawListener(this)
+                    decor.viewTreeObserver.registerFrameCommitCallback {
+                        committedUs.set((System.nanoTime() - started) / 1000)
+                    }
+                }
+                return true
+            }
         }
-        ui.waitUntil(10_000) { drawnUs.get() > 0 }
-        results += "case=$name round=$round actionToDrawUs=${drawnUs.get()}"
+        try {
+            node.performSemanticsAction(SemanticsActions.OnClick) { click ->
+                check(decor.isHardwareAccelerated)
+                decor.viewTreeObserver.addOnPreDrawListener(listener)
+                started = System.nanoTime()
+                check(click())
+            }
+            ui.waitUntil(10_000) { committedUs.get() > 0 }
+        } finally {
+            ui.runOnUiThread { decor.viewTreeObserver.removeOnPreDrawListener(listener) }
+        }
+        results += "case=$name round=$round actionToCommitUs=${committedUs.get()}"
     }
 
     @Test fun expandedLogsAndLongChatFrameSamples() {
@@ -97,13 +112,7 @@ class ChatPerformanceTest {
             activity.setContent {
                 CodexUiTheme {
                     viewport = rememberConversationViewport(state.value)
-                    Box(Modifier.fillMaxSize().drawWithContent {
-                        drawContent()
-                        if (started != 0L && height() != oldHeight) {
-                            drawnUs.set((System.nanoTime() - started) / 1000)
-                            started = 0L
-                        }
-                    }) { Conversation(state.value, viewport = viewport) }
+                    Conversation(state.value, viewport = viewport)
                 }
             }
         }

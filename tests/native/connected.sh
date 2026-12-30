@@ -83,7 +83,7 @@ for line in lines:
         if not (values["frames"] >= 3 and 0 < values["p95Us"] <= values["p99Us"]
                 and 0 <= values["over100ms"] <= values["frames"]):
             raise SystemExit(f"Invalid frame sample: {line}")
-    elif values["actionToDrawUs"] <= 0:
+    elif values["actionToCommitUs"] <= 0:
         raise SystemExit(f"Invalid toggle sample: {line}")
     expected.remove(key)
 if expected:
