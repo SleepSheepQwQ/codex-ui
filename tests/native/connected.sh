@@ -29,6 +29,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
     "expandedOutputSurvivesNavigationButStaysLocalToTheActiveChat",
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
+    "toolFailuresMatchInPreviewResumeAndLiveCorrections",
     "compactComposerKeepsInputAndTurnActionsReachable",
     "narrowChatKeepsTitleActionsAndWrappedMessagesAboveTheComposer",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
@@ -40,6 +41,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "implicitAndPluginStartsSurviveEmptyAndFailedRefreshes",
 )}
 required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
+required.add(("dev.codexui.ThemeUiTest", "narrowActivityHighlightsOnlyTheFailedResultInBothThemes"))
 required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpectedMessages"))
 required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))

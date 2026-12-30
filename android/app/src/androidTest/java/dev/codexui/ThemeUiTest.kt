@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
@@ -268,6 +269,69 @@ class ThemeUiTest {
         check.assertIsOn().performTouchInput { click(Offset(center.x, 2f)) }
         check.assertDoesNotExist()
         assertEquals(before, title.fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun narrowActivityHighlightsOnlyTheFailedResultInBothThemes() {
+        val dark = mutableStateOf(false)
+        val items = listOf(
+            StreamItem("1", "commandExecution", "one", "t", true, "completed"),
+            StreamItem("2", "commandExecution", "two", "t", true, "failed"),
+            StreamItem("3", "commandExecution", "three", "t", true, "declined"),
+            StreamItem("4", "commandExecution", "four", "t", true, "interrupted"),
+            StreamItem("5", "commandExecution", "five", "t", false, "inProgress"),
+            StreamItem("6", "agentMessage", "Reply", "t", true),
+        )
+        val state = mutableStateOf(ConversationState(items = items.associateBy { it.key }))
+        lateinit var palette: ColorScheme
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.DarkMode(dark.value)) {
+                    CodexUiTheme {
+                        val colors = MaterialTheme.colorScheme
+                        SideEffect { palette = colors }
+                        Box(Modifier.width(280.dp)) {
+                            val system = Density(LocalDensity.current.density, fontScale = 1.6f)
+                            CompositionLocalProvider(LocalDensity provides system) { Conversation(state.value) }
+                        }
+                    }
+                }
+            }
+        }
+        val strip = ui.onNodeWithTag("activityStrip")
+        val prefix = "命令 ×5 · 1 项失败 · 1 项已拒绝 · 1 项已中断"
+        for (night in listOf(false, true)) {
+            ui.runOnIdle {
+                dark.value = night
+                state.value = ConversationState(items = items.associateBy { it.key })
+            }
+            val colors = ui.runOnIdle { palette }
+            val summary = "$prefix · 进行中"
+            strip.assertTextContains(summary)
+            assertEquals("已收起", strip.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+            checkText(summary, colors.surfaceVariant)
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(summary, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertTrue(layout.lineCount > 1 && !layout.hasVisualOverflow)
+            val error = layout.layoutInput.text.spanStyles.single { it.item.color == colors.error }
+            assertEquals("1 项失败", summary.substring(error.start, error.end))
+            assertTrue(strip.fetchSemanticsNode().boundsInRoot.right <=
+                ui.onNodeWithContentDescription("复制原文").fetchSemanticsNode().boundsInRoot.left)
+            strip.performClick()
+            checkText("命令 · 已完成", colors.surfaceVariant)
+            checkText("命令 · 失败", colors.errorContainer)
+            checkText("命令 · 已拒绝", colors.tertiaryContainer)
+            checkText("命令 · 已中断", colors.tertiaryContainer)
+            checkText("命令 · 进行中", colors.surfaceVariant)
+            strip.performClick()
+            ui.runOnIdle {
+                state.value = state.value.copy(finishedTurns = mapOf("t" to "failed"),
+                    items = items.map { it.copy(completed = true) }.associateBy { it.key })
+            }
+            checkText("$prefix · 回合失败", colors.surfaceVariant)
+        }
     }
 
     @Test

@@ -37,8 +37,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
@@ -199,16 +202,27 @@ private fun ActivityStrip(
     onToggle: () -> Unit,
 ) = Sized(Element.ACTIVITY) {
     val colors = MaterialTheme.colorScheme
-    val (status, color) = when {
-        outcome == "failed" -> "回合失败" to colors.errorContainer
-        outcome == "interrupted" -> "回合已中断" to colors.tertiaryContainer
-        row.activity.any { it.status == "failed" } -> "失败" to colors.errorContainer
-        row.activity.any { it.status == "declined" } -> "已拒绝" to colors.tertiaryContainer
-        row.activity.any { it.status == "interrupted" } -> "已中断" to colors.tertiaryContainer
-        row.activity.any { !it.completed } -> "进行中" to colors.surfaceVariant
-        else -> null to colors.surfaceVariant
+    val label = remember(row.activity, outcome, colors.error, colors.tertiary) {
+        val summary = row.summary(outcome)
+        buildAnnotatedString {
+            append(summary.categories)
+            if (summary.failures > 0) {
+                append(" · ")
+                withStyle(SpanStyle(color = colors.error, fontWeight = FontWeight.Bold)) {
+                    append("${summary.failures} 项失败")
+                }
+            }
+            if (summary.declined > 0) append(" · ${summary.declined} 项已拒绝")
+            if (summary.interrupted > 0) append(" · ${summary.interrupted} 项已中断")
+            if (summary.running) append(" · 进行中")
+            if (summary.turn != null) {
+                append(" · ")
+                val color = if (outcome == "failed") colors.error else colors.tertiary
+                withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(summary.turn) }
+            }
+        }
     }
-    Surface(color = color, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.testTag("activityStrip")
                 .semantics { stateDescription = if (open) "已展开" else "已收起" }
@@ -218,9 +232,7 @@ private fun ActivityStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(row.summary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium)
-            if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
+            Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
             Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp))
         }
     }
@@ -232,16 +244,17 @@ private fun ActivityDetail(
     visibleOutputs: MutableMap<String, Boolean>,
 ) = Sized(item.activityElement ?: Element.TOOLS) {
     val colors = MaterialTheme.colorScheme
-    val container = when (item.status) {
-        "failed" -> colors.errorContainer
-        "declined", "interrupted" -> colors.tertiaryContainer
+    val status = item.activityStatus
+    val container = when (status) {
+        ActivityStatus.FAILED -> colors.errorContainer
+        ActivityStatus.DECLINED, ActivityStatus.INTERRUPTED -> colors.tertiaryContainer
         else -> colors.surfaceVariant
     }
     Surface(Modifier.fillMaxWidth(), color = container) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
             val label = if (item.activityElement != null) item.activityLabel else item.type
-            val status = item.status?.takeUnless { item.completed && it == "inProgress" }
-            Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+            val result = if (item.activityElement != null) status?.label ?: item.status else item.status
+            Text(listOfNotNull(label, result).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
             if (item.text.isNotEmpty()) SelectionContainer {
                 Text(item.text, style = MaterialTheme.typography.bodySmall,
                     fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)

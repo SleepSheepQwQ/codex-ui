@@ -407,13 +407,13 @@ class DirectUiTest {
         server.sendFixture("fileStarted")
         server.sendFixture("completed")
         awaitState { it.lastTurnStatus == "completed" && it.items.size == 4 }
-        text("推理 · 命令 · 文件变更").assertIsDisplayed()
-        text("失败").assertIsDisplayed()
+        strip.assertTextContains("推理 · 命令 · 文件变更 · 1 项失败").assertIsDisplayed()
         text("echo demo").assertDoesNotExist()
         val reply = text("hello!").fetchSemanticsNode().boundsInRoot
         assertTrue(strip.fetchSemanticsNode().boundsInRoot.top >= reply.bottom)
         strip.performClick()
         text("Short summary").assertIsDisplayed()
+        text("命令 · 失败").assertIsDisplayed()
         text("echo demo").assertIsDisplayed()
         text("/example/a.txt").assertIsDisplayed()
         text("查看输出").performClick()
@@ -453,7 +453,7 @@ class DirectUiTest {
         rendered("hello 修正")
         text("hello 世界").assertDoesNotExist()
         assertEquals("hello **修正**", model.state.value.lastAgentText)
-        text("回合已中断").assertIsDisplayed()
+        strip.assertTextContains("命令 · 回合已中断").assertIsDisplayed()
         text("first second").assertDoesNotExist()
         strip.performClick()
         text("first second").assertIsDisplayed()
@@ -529,6 +529,49 @@ class DirectUiTest {
     }
 
     @Test
+    fun toolFailuresMatchInPreviewResumeAndLiveCorrections() {
+        fun command(id: String, status: String) =
+            """{"id":"$id","type":"commandExecution","command":"run $id","status":"$status"}"""
+        val history = """{"data":[{"id":"r","status":"inProgress","items":[
+            ${command("a", "failed")},${command("b", "completed")},${command("c", "inProgress")}]}]}"""
+        val strip = ui.onNodeWithTag("activityStrip")
+        fun checkMixed() {
+            strip.assertTextContains("命令 ×3 · 1 项失败 · 进行中")
+            strip.performClick()
+            text("命令 · 失败").assertIsDisplayed()
+            text("命令 · 已完成").assertIsDisplayed()
+            text("命令 · 进行中").assertIsDisplayed()
+            strip.performClick()
+        }
+        icon("历史会话").performClick()
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        rendered("命令 ×3 · 1 项失败 · 进行中")
+        checkMixed()
+        text("关闭").performClick()
+        assertNull(model.state.value.threadId)
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        awaitState { it.ready && it.turnId == "r" }
+        checkMixed()
+        fun complete(id: String, status: String) {
+            server.send("""{"method":"item/completed","params":{"threadId":"t","turnId":"r",
+                "item":${command(id, status)}}}""")
+        }
+        repeat(2) { complete("b", "failed") }
+        rendered("命令 ×3 · 2 项失败 · 进行中")
+        complete("a", "completed")
+        rendered("命令 ×3 · 1 项失败 · 进行中")
+        complete("b", "completed")
+        rendered("命令 ×3 · 进行中")
+        complete("c", "completed")
+        rendered("命令 ×3")
+        server.assertIdle()
+    }
+
+    @Test
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
@@ -539,7 +582,7 @@ class DirectUiTest {
         server.reply("thread/turns/list", history)
         awaitState { it.ready }
         rendered("saved reply")
-        text("回合失败").assertIsDisplayed()
+        ui.onNodeWithTag("activityStrip").assertTextContains("命令 · 回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         icon("复制输出").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
@@ -554,10 +597,10 @@ class DirectUiTest {
         server.reply("thread/turns/list", history)
         awaitState { it.ready && it.threadId == "t" }
         rendered("saved reply")
-        text("回合失败").assertIsDisplayed()
+        ui.onNodeWithTag("activityStrip").assertTextContains("命令 · 回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
-        text("命令 · completed").assertIsDisplayed()
+        text("命令 · 已完成").assertIsDisplayed()
         text("ok").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
         text("加载更早回合").performScrollTo().performClick()
