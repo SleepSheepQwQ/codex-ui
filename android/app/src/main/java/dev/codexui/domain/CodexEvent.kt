@@ -180,6 +180,9 @@ data class ConversationState(
     val lastAgentText: String? get() = lastReply?.toString()
     val finishedTurnIds: Set<String> get() = finishedTurns.keys
     val allThreads: List<ThreadSummary> get() = newThreads + threads
+    internal fun findThread(id: String?): ThreadSummary? = if (id == null) null else
+        newThreads.firstOrNull { it.id == id } ?: threads.firstOrNull { it.id == id }
+
     val ready: Boolean get() = connection == ConnectionStatus.CONNECTED && !submitting && !creatingThread && !batchRunning
     // thread/resume precedes model/list during reconnect. Do not silently
     // start the first turn with the server's model instead of the saved one.

@@ -45,7 +45,7 @@ internal fun ConversationState.toggleThreadCheck(id: String): ConversationState 
         )
     }
     // A page may have moved this row to the other section or removed it.
-    if (newThreads.none { it.id == id } && threads.none { it.id == id }) return this
+    if (findThread(id) == null) return this
     return copy(checkedThreads = checkedThreads.toPersistentSet().add(id))
 }
 

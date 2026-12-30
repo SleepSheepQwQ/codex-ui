@@ -37,6 +37,58 @@ import org.junit.runner.RunWith
 // activity. Prebuild all three indexes; this compares replacements, not inserts.
 @RunWith(AndroidJUnit4::class)
 class StreamStorageTest {
+    // e575363, retained here only as the same-process comparison for pagination.
+    private fun rebuildHistory(state: ConversationState, page: CodexAction.ThreadsLoaded): ConversationState {
+        val previous = state.allThreads.associateBy { it.id }
+        val listed = linkedMapOf<String, ThreadSummary>()
+        if (page.append) {
+            for (row in state.threads) if (row.id !in state.retainedThreadIds) listed[row.id] = row
+        }
+        for (row in page.threads) listed[row.id] = row.withFallback(listed[row.id] ?: previous[row.id])
+        val retained = state.threads.filter { it.id in state.checkedThreads && it.id !in listed }
+        return state.copy(
+            threadTitle = listed[state.threadId]?.let { it.name ?: it.preview } ?: state.threadTitle,
+            newThreads = state.newThreads.filterNot { it.id in listed },
+            threads = listed.values + retained,
+            retainedThreadIds = retained.mapTo(mutableSetOf()) { it.id },
+            threadsCursor = page.nextCursor,
+            loadingThreads = false,
+        )
+    }
+
+    @Test fun compareHistoryPages() {
+        val pages = List(30) { p ->
+            val rows = List(100) { i -> ThreadSummary("id-${p * 99 + i}", updatedAt = p.toLong()) }
+            CodexAction.ThreadsLoaded(rows, if (p == 29) null else "page-${p + 1}", append = p != 0)
+        }
+        val initial = ConversationState(
+            newThreads = listOf(ThreadSummary("id-1000", name = "local")),
+            threads = listOf(ThreadSummary("id-2000", cwd = "/example")),
+            threadId = "id-1000", checkedThreads = setOf("id-1000", "id-2000"),
+        )
+        val expected = pages.runningFold(initial, ::rebuildHistory)
+        assertEquals(2971, expected.last().threads.size)
+        val samples = mutableListOf<String>()
+        for (round in 0..4) for (offset in 0..1) {
+            val pageOnly = (round + offset) % 2 == 0
+            val before = Debug.getRuntimeStats()
+            val start = System.nanoTime()
+            val snapshots = pages.runningFold(initial) { state, page ->
+                if (pageOnly) CodexReducer.reduce(state, page) else rebuildHistory(state, page)
+            }
+            val elapsedUs = (System.nanoTime() - start) / 1000
+            val after = Debug.getRuntimeStats()
+            fun change(key: String) = after.getValue(key).toLong() - before.getValue(key).toLong()
+            assertEquals(expected, snapshots)
+            if (round > 0) samples += "pageOnly=$pageOnly round=$round pages=${pages.size} " +
+                "rows=${snapshots.last().threads.size} elapsedUs=$elapsedUs " +
+                "allocatedBytes=${change("art.gc.bytes-allocated")} gc=${change("art.gc.gc-count")}"
+        }
+        PlatformTestStorageRegistry.getInstance().openOutputFile("history-pages.txt").bufferedWriter().use {
+            for (line in samples) it.appendLine(line)
+        }
+    }
+
     // Measure just the state transition, not touch latency or frame time.
     @Test fun compareHistorySelection() {
         val rows = List(1000) { ThreadSummary("id-$it") }

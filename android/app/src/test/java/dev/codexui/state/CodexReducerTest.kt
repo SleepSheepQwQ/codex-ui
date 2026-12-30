@@ -235,6 +235,45 @@ class CodexReducerTest {
     }
 
     @Test
+    fun overlappingPagesKeepReadySlotsAndReleaseRetainedRowsInServerOrder() {
+        val a = ThreadSummary("A", name = "local", cwd = "/a")
+        val b = ThreadSummary("B", preview = "original", updatedAt = 1L)
+        val c = ThreadSummary("C", name = "retained")
+        val d = ThreadSummary("D")
+        val e = ThreadSummary("E")
+        val initial = ConversationState(
+            newThreads = listOf(a), threads = listOf(b, c, d, e), threadId = "B",
+            checkedThreads = setOf("A", "C", "D", "E"), threadFailures = mapOf("C" to "retry"),
+        )
+        val first = CodexReducer.reduce(initial, CodexAction.ThreadsLoaded(
+            listOf(ThreadSummary("B"), ThreadSummary("X")), "next",
+        ))
+        assertEquals(setOf("C", "D", "E"), first.retainedThreadIds)
+        assertEquals("original", first.threadTitle)
+        val before = first.copy(checkedThreads = first.checkedThreads - "D", loadingThreads = true)
+        val next = CodexReducer.reduce(before, CodexAction.ThreadsLoaded(listOf(
+            ThreadSummary("Y"), ThreadSummary("B", name = "new"), ThreadSummary("A", preview = "indexed"),
+            ThreadSummary("C", updatedAt = 2L), ThreadSummary("B", updatedAt = 3L),
+            ThreadSummary("A", name = "server"), ThreadSummary("X"),
+        ), append = true))
+        assertEquals(listOf(
+            b.copy(name = "new", updatedAt = 3L), ThreadSummary("X"), ThreadSummary("Y"),
+            a.copy(name = "server", preview = "indexed"), c.copy(updatedAt = 2L), e,
+        ), next.threads)
+        assertSame(first.findThread("X"), next.findThread("X"))
+        assertNull(next.findThread("D"))
+        assertEquals("new", next.threadTitle)
+        assertTrue(next.newThreads.isEmpty())
+        assertEquals(setOf("E"), next.retainedThreadIds)
+        assertEquals(before.checkedThreads, next.checkedThreads)
+        assertEquals(before.threadFailures, next.threadFailures)
+        assertNull(next.threadsCursor)
+        assertFalse(next.loadingThreads)
+        assertEquals(listOf("B", "X", "C", "D", "E"), before.threads.map { it.id })
+        assertEquals(a, before.newThreads.single())
+    }
+
+    @Test
     fun alreadyListedIdsNeverMoveBackAndOnlyConfirmedStartsAddRows() {
         val listed = ConversationState(threads = listOf(ThreadSummary("A", name = "Listed")))
         val selected = CodexReducer.reduce(listed, CodexAction.ThreadSelected(

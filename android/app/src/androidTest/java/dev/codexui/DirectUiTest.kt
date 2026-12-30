@@ -419,7 +419,8 @@ class DirectUiTest {
     fun crossSectionSelectionStaysPutDuringChatDeltas() {
         icon("新建会话").performClick()
         server.reply("thread/start", """{"thread":{"id":"fresh","name":"Pending"}}""")
-        server.reply("thread/list", """{"data":[{"id":"t","name":"Indexed"}]}""")
+        val rows = (1..99).joinToString(",") { """{"id":"row-$it"}""" }
+        server.reply("thread/list", """{"data":[{"id":"t","name":"Indexed"},$rows],"nextCursor":"more"}""")
         awaitState { it.ready && !it.loadingThreads && it.threadId == "fresh" }
         icon("发送").performClick()
         server.reply("turn/start", """{"turn":{"id":"r","status":"inProgress"}}""")
@@ -442,9 +443,34 @@ class DirectUiTest {
         ui.onNodeWithTag("threadCheck:fresh").assertIsOn()
         ui.onNodeWithTag("threadCheck:t").assertIsOn()
         assertEquals(setOf("fresh", "t"), model.state.value.checkedThreads)
+
+        // An overlapping page promotes the pending row while replies continue.
+        // Verify the last visible title stays put, not just that it still exists.
+        val list = ui.onNodeWithTag("threadList")
+        list.performScrollToKey("more")
+        val anchor = ui.onNodeWithTag("threadTitle:row-99")
+        val top = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        text("加载更多会话").performClick()
+        repeat(30) {
+            server.send("""{"method":"item/agentMessage/delta","params":{
+                "threadId":"fresh","turnId":"r","itemId":"reply","delta":"y"}}""")
+        }
+        server.reply("thread/list", """{"data":[{"id":"row-99","name":"Updated"},
+            {"id":"fresh","name":"Promoted"},{"id":"fresh"},{"id":"next"}]}""")
+        val reply = "x".repeat(30) + "y".repeat(30)
+        awaitState { it.lastAgentText == reply && !it.loadingThreads && it.threadsCursor == null }
+        assertEquals(102, model.state.value.threads.size)
+        assertTrue(model.state.value.newThreads.isEmpty())
+        assertEquals(top, anchor.assertTextContains("Updated").fetchSemanticsNode().boundsInRoot.top, 1f)
+        list.performScrollToKey("thread:fresh")
+        pending.assertTextContains("Promoted")
+        ui.onNodeWithTag("threadCheck:fresh").assertIsOn()
+        list.performScrollToIndex(0)
+        ui.onNodeWithTag("threadCheck:t").assertIsOn()
+        assertEquals(setOf("fresh", "t"), model.state.value.checkedThreads)
         icon("退出多选").performClick()
         icon("返回对话").performClick()
-        text("x".repeat(30)).assertIsDisplayed()
+        text(reply).assertIsDisplayed()
         server.assertIdle()
     }
 

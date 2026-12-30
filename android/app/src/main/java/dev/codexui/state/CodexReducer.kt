@@ -112,7 +112,7 @@ object CodexReducer {
             is CodexAction.ThreadSelected -> {
                 val selected = restore(state, action)
                 val created = action.createdThread ?: return selected
-                if (state.allThreads.any { it.id == created.id }) return selected
+                if (state.findThread(created.id) != null) return selected
                 selected.copy(newThreads = listOf(created) + state.newThreads)
             }
 
@@ -148,23 +148,43 @@ object CodexReducer {
     }
 
     private fun mergePage(state: ConversationState, page: CodexAction.ThreadsLoaded): ConversationState {
-        val previous = state.allThreads.associateBy { it.id }
-        val listed = linkedMapOf<String, ThreadSummary>()
-        if (page.append) {
-            for (row in state.threads) {
-                if (row.id !in state.retainedThreadIds) listed[row.id] = row
+        // Index only the incoming page. The first occurrence determines order,
+        // later sparse updates take precedence over both it and the old row.
+        val incoming = linkedMapOf<String, ThreadSummary>()
+        for (row in page.threads) {
+            incoming[row.id] = row.withFallback(incoming[row.id])
+        }
+        val pending = mutableListOf<ThreadSummary>()
+        for (local in state.newThreads) {
+            val indexed = incoming[local.id]
+            if (indexed == null) pending.add(local)
+            else incoming[local.id] = indexed.withFallback(local)
+        }
+        val rows = ArrayList<ThreadSummary>(incoming.size + if (page.append) state.threads.size else 0)
+        val retained = mutableListOf<ThreadSummary>()
+        var title = state.threadTitle
+        fun addListed(row: ThreadSummary) {
+            rows.add(row)
+            if (row.id == state.threadId) title = row.name ?: row.preview ?: title
+        }
+        for (old in state.threads) {
+            if (page.append && old.id !in state.retainedThreadIds) {
+                // An overlapping page updates this slot instead of moving it.
+                val updated = incoming.remove(old.id)?.withFallback(old)
+                addListed(if (updated == null || updated == old) old else updated)
+            } else {
+                val indexed = incoming[old.id]
+                if (indexed != null) incoming[old.id] = indexed.withFallback(old)
+                else if (old.id in state.checkedThreads) retained.add(old)
             }
         }
-        for (row in page.threads) {
-            listed[row.id] = row.withFallback(listed[row.id] ?: previous[row.id])
-        }
-        // Checked D10 rows may be beyond the current page. Keep them at the end
-        // until their actual place in the server ordering becomes known.
-        val retained = state.threads.filter { it.id in state.checkedThreads && it.id !in listed }
+        for (row in incoming.values) addListed(row)
+        // Checked rows not yet encountered in the new ordering stay at the end.
+        rows.addAll(retained)
         return state.copy(
-            threadTitle = listed[state.threadId]?.let { it.name ?: it.preview } ?: state.threadTitle,
-            newThreads = state.newThreads.filterNot { it.id in listed },
-            threads = listed.values + retained,
+            threadTitle = title,
+            newThreads = pending,
+            threads = rows,
             retainedThreadIds = retained.mapTo(mutableSetOf()) { it.id },
             threadsCursor = page.nextCursor,
             loadingThreads = false,
@@ -190,8 +210,7 @@ object CodexReducer {
         }
         val active = action.turns.lastOrNull()?.takeIf { it.string("status") == "inProgress" }
         val choice = state.threadChoices[action.threadId]?.availableIn(state.models)
-        val summary = action.createdThread ?: state.newThreads.firstOrNull { it.id == action.threadId }
-            ?: state.threads.firstOrNull { it.id == action.threadId }
+        val summary = action.createdThread ?: state.findThread(action.threadId)
         val model = choice?.model ?: action.model ?: state.models.firstOrNull { it.isDefault }?.id
             ?: state.models.firstOrNull()?.id
         return state.copy(

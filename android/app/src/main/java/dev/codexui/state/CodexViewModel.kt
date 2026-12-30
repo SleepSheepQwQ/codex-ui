@@ -147,7 +147,7 @@ class CodexViewModel(
 
     fun configureThread(id: String?, choice: ThreadChoice) {
         val current = state.value
-        if (!current.ready || id != current.threadId && current.allThreads.none { it.id == id }) return
+        if (!current.ready || id != current.threadId && current.findThread(id) == null) return
         connection.configure(id, choice)
     }
 
@@ -267,7 +267,7 @@ class CodexViewModel(
     fun previewThread(thread: ThreadSummary, onLoaded: (ConversationState) -> Unit) {
         submit {
             val snapshot = chat.open(thread.id, preview = true)
-            check(state.value.allThreads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
+            check(state.value.findThread(thread.id) != null) { "会话已移除，请重新选择" }
             onLoaded(CodexReducer.reduce(ConversationState(), snapshot))
         }
     }
@@ -275,7 +275,7 @@ class CodexViewModel(
     fun resumeThread(thread: ThreadSummary, onLoaded: () -> Unit) {
         submit {
             val current = state.value
-            check(current.allThreads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
+            check(current.findThread(thread.id) != null) { "会话已移除，请重新选择" }
             if (thread.id == current.threadId && !current.resumeFailed) {
                 onLoaded()
                 return@submit
