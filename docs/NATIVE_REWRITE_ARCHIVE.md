@@ -183,6 +183,32 @@ error
 - `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 94/94（设置 4/4、传输 40/40）。`codex-ui-android.apk` SHA-256 `bd58c70f23d46153d2047429c04629d3627f9665cb99b05ecf0cc298b8b02a1b`，下载后校验和与 CRC 通过。
 - `android-compose-device` 失败：Android 14 [模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52607575743/artifacts/18182755088) 24/26，无跳过。系统返回已能逐级退出并保护两次编辑的草稿。`settingsKeepsChatScrollAndTracksOnlyActivePluginJobs` 返回后同一消息仍可见，纵坐标相差 132 px，恰为键盘收起前后的窗口高度差（2,006 → 2,138 px）。`streamAndScroll` 在回合结束前检查批次末行时未看到完整文本，未产生 200 条流式指标。历史 29 帧、P95 200,584 μs，丢失报告 0；长代码追加 120 次、解析 5 次合计 16,843 μs，耗时 340 ms。未生成预览包。
 
+同分支 `a2d402ce1486f17ad0bfda80517907501749eeb2` [CI #52609408499](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52609408499)。Git HTTPS 连接中断后使用 GitHub Git 数据接口，核对文件树与提交 SHA 后快进工作分支，再执行 `gh workflow run ci.yml --ref native/d17-settings`。
+
+- 仅调整仪器测试与记录。反向列表按视口下沿比较同一回复的完整边界；检查每批末行前，等异步排版显示唯一的完整文本。保留全部 26 项用例以及 200 条消息的顺序、内容、数量与终态校验。
+- `app-server-contract` 通过。核对 CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list` 和构造样例。`test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。`codex-ui.zip` 校验通过，24 个文件与提交一致，SHA-256 `13a1e688aaa00640c9b8e1a6d4b5561813afd4f03edbb25f7b9157f44e96c13c`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 94/94（设置 4/4、传输 40/40）。`codex-ui-android.apk` SHA-256 `2211dfec19de37e2f1cd47ae17903903e5d18c82db5b97d5a7379c30a67fffa2`。
+- `android-compose-device` 失败：Android 14 [模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52609408499/artifacts/18183445116) 25/26，无跳过。聊天锚点与流式批次末行复验通过。唯一失败是 `selectModelSaveAndRunPlugin` 进入用例前，`connect()` 只预期列表请求，却收到了 `thread/resume`。未生成 Settings 预览包。
+- 200 条消息、600 个增量，2,794 ms，缺失、重复、无效均为 0。历史 200 行采到 30 帧，P95 133,869 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 32,670 μs，耗时 333 ms。
+
+### D17 模拟会话隔离与同地址重连（2026-12-30 UTC）
+
+分支 `native/d17-settings`，`7e5e320df56c3de726e7012a27a8ba75ee49f133` [CI #52654902699](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52654902699)。`git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/native/d17-settings` 后核对远端 SHA，执行 `gh workflow run ci.yml --ref native/d17-settings`。
+
+- 客户端按地址保存最近会话和模型选择，模拟服务使用随机端口，端口复用时用例间可能继承这些数据。`DirectUiTest` 现仅在空白预览环境运行：启动 Activity 前检查连接、会话选择、显示和脚本四个偏好存储，已有数据则停止；Activity 关闭后清理本次写入。未修改应用的恢复逻辑或放宽启动帧检查。
+- 新增 `settingsRechecksSavedChoiceOnSameEndpointBeforeShowingIt`：用同一模拟地址重连，检查恢复中不显示旧会话，模型列表未到时选择器禁用，列表返回后恢复本会话的模型与推理强度。纳入 `tests/native/connected.sh` 必测清单。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。核对 27 项用例与报告检查器逐项对应；检查器拒绝 `a2d402c` 的失败报告和逐项缺失、跳过、失败、异常的 108 份内存模拟报告。
+- `app-server-contract` 通过：CLI `0.178.0`、12 份 schema、5 条脱敏帧、空 `thread/list`，构造样例与提交一致。`test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。`codex-ui.zip` 校验和与 CRC 通过，24 个文件与提交逐字节一致，SHA-256 `1171e9e005811441d22a63fd195f5dc01214f210ba5567bb5dcf13d0c57527ae`。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 94/94（设置 4/4、传输 40/40）。`codex-ui-android.apk` SHA-256 `08a21e93d9af671ef064ddb75f555dc4fbc5d7af2fa4d89522efe20e379ddf19`。下载后校验和、CRC 通过；含设置页、回复渲染器，不含仪器测试类、测试偏好清理逻辑、模拟服务或协议样例。
+- `android-compose-device` 通过：`gradle -PcodexPreview=settings connectedDebugAndroidTest --no-daemon`，[Android 14 模拟器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52654902699/artifacts/18199859222) 27/27，159.658 秒，无跳过。下载后复查 XML，确认模型选择与插件保存运行、同地址重连、两次脚本编辑、带草稿和审批跨页返回、聊天锚点和流式批次末行均通过。
+- 200 条消息、600 个增量，4,856 ms，缺失、重复、无效均为 0。历史 200 行采到 29 帧，P95 216,891 μs，丢失报告 0；长代码追加 120 次，解析 5 次合计 17,096 μs，耗时 342 ms。仅为本次模拟器样本。
+- `bash tests/native/package-preview.sh` 验证 [Settings 包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52654902699/artifacts/18200747577) 的包名 `dev.codexui.preview.settings`、标签、桌面入口和仪器目标。两包均通过验签，签名证书 SHA-256 同为 `52889c47ae5a9c9f1a97b5ef96b6b3753716565d4f4fa8ff9337077a764907d0`。下载后 `sha256sum -c SHA256SUMS`、CRC 和测试代码隔离检查通过；仪器包内协议样例与该提交逐字节一致。
+
+| `7e5e320` 预览产物 | SHA-256 |
+|---|---|
+| `codex-ui-preview.apk` | `5f7f158ed29d38b8bbacf97eeeb68e7f70609545279ab7230a50a14bb1afdf03` |
+| `codex-ui-preview-test.apk` | `a4d1d02beee503b584b1a4283d0d15e609686b725788f1a022b273a005ef3b5e` |
+
 ### D16 Codex 回复排版（2026-12-29 UTC）
 
 分支 `native/d16-markdown`，`7375d38e328d3269f2e7059f6376b9f5e6312386` [CI #52583900977](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977)。`git push -u origin native/d16-markdown` 后核对远端提交，执行 `gh workflow run ci.yml --ref native/d16-markdown`。
@@ -639,3 +665,5 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-29：`10e806e` 补足缩小后的输入框和图标按钮触控尺寸，四项 CI 通过，JVM 82/82、模拟器 19/19。已核对契约、网页、普通 APK、Layout 包对和仪器报告。D13–D15 保留 `[~]` 待真机复核；未安装、未启动真实后端、未发起真实请求。
 - 2026-12-29：`7375d38` 推进 D16 原生 Markdown、流式合并和复制与链接确认；CI #52583900977 四项通过，JVM 90/90、模拟器 21/21。已核对五项产物。保留 `[~]` 待真机验收，未安装、未操作真实会话。
 - 2026-12-29：D17 `f389ac1` 引入设置首页、二级页、脚本草稿保护和回复原文选项。首次模拟器检查 22/26；改为系统与顶栏共用当前页面的返回回调，增加二次进入脚本页和返回目标检查，待 CI 复验。
+- 2026-12-29：D17 `c2c1908` 修复系统返回（24/26）；`a2d402c` 的聊天锚点和流式批次末行复验通过（25/26），模型与插件用例启动时意外恢复会话。
+- 2026-12-30 UTC：D17 `7e5e320` 隔离仪器用例偏好，补同地址重连回归。CI #52654902699 四项通过，JVM 94/94、模拟器 27/27；已核对五项产物，首次生成独立 Settings 包。保留 `[~]` 待真机复核，未在真机安装或操作真实会话。
