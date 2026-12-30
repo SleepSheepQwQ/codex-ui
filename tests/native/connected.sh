@@ -3,7 +3,7 @@
 set -euo pipefail
 cd android
 adb logcat -c
-metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I "*:S" | tee stream-metrics.txt; }
+metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I CodexUiChat:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
 gradle -PcodexPreview=settings connectedDebugAndroidTest --no-daemon
 trap - EXIT
@@ -17,6 +17,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 required = {("dev.codexui.DirectUiTest", name) for name in (
+    "chatReadingSampleInBothThemes",
     "streamAndScroll", "selectModelSaveAndRunPlugin",
     "resumeAfterRestartKeepsDraft", "steerAnswerDeclineAndInterrupt",
     "historySupportsPerThreadConfigurationAndBatchArchive",
@@ -54,4 +55,9 @@ for report in Path("app/build/outputs/androidTest-results/connected").rglob("TES
         required.remove(key)
 if required:
     raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
+for theme in ("light", "dark"):
+    name = f"chat-{theme}.png"
+    images = list(Path("app/build/outputs/connected_android_test_additional_output").rglob(name))
+    if len(images) != 1 or not images[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        raise SystemExit(f"Missing chat screenshot: {name}")
 PY

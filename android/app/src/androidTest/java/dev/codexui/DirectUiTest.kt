@@ -1,6 +1,7 @@
 package dev.codexui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -9,9 +10,15 @@ import android.view.FrameMetrics
 import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.DarkMode
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,6 +26,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -41,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.platform.io.PlatformTestStorageRegistry
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.plugin.PluginDefinition
@@ -158,6 +167,59 @@ class DirectUiTest {
         awaitState { it.ready && it.turnId == "r" }
         icon("中断").assertIsEnabled()
         return params
+    }
+
+    @Test
+    fun chatReadingSampleInBothThemes() {
+        icon("历史会话").performClick()
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"},"model":"m","reasoningEffort":"high"}""")
+        val lines = listOf(
+            "从哪里开始？" to "先确认文件名。",
+            "文件叫什么？" to "文件是 Main.kt。",
+            "入口在哪？" to "入口是 main 函数。",
+            "函数做什么？" to "它会打印一行问候。",
+            "给个例子。" to "可以这样写：\\n\\n```kt\\nprintln(\\\"${"Hello, world! ".repeat(8)}\\\")\\n```",
+            "检查通过了吗？" to "检查已通过。",
+        )
+        val turns = lines.mapIndexed { index, (question, answer) ->
+            """{"id":"r$index","status":"completed","items":[
+                {"type":"userMessage","id":"u","content":[{"type":"text","text":"$question"}]},
+                {"type":"commandExecution","id":"cmd","command":"demo","status":"completed"},
+                {"type":"agentMessage","id":"a","text":"$answer"}]}"""
+        }
+        server.reply("thread/turns/list", """{"data":[${turns.reversed().joinToString(",")}]}""")
+        server.send("""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r5",
+            "tokenUsage":{"modelContextWindow":5000,"last":{"inputTokens":1250},"total":{"outputTokens":86}}}}""")
+        awaitState { it.ready && it.turnCount == lines.size && it.usage?.lastInputTokens == 1250L }
+        val dark = mutableStateOf(false)
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.DarkMode(dark.value)) {
+                    CodexUiTheme {
+                        Box(Modifier.fillMaxSize().testTag("readingSample")) {
+                            DisplayLayout(DisplayScale()) { AppContent(model, openDisplay = {}) }
+                        }
+                    }
+                }
+            }
+        }
+        for (night in listOf(false, true)) {
+            ui.runOnIdle { dark.value = night }
+            rendered("可以这样写：")
+            ui.onNodeWithTag("replyCode").assertIsDisplayed()
+            val body = text("检查已通过。").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val question = text("检查通过了吗？").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val input = ui.onNodeWithTag("composer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val image = ui.onNodeWithTag("readingSample").captureToImage().asAndroidBitmap()
+            val mode = if (night) "dark" else "light"
+            PlatformTestStorageRegistry.getInstance().openOutputFile("chat-$mode.png").use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            Log.i("CodexUiChat", "theme=$mode window=${image.width}x${image.height} " +
+                "lastPairPx=${input.top - question.top} replyLinePx=${body.height}")
+        }
+        server.assertIdle()
     }
 
     @Test
