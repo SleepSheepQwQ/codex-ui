@@ -14,6 +14,7 @@ import dev.codexui.ui.conversation.ChatEntry
 import dev.codexui.ui.conversation.ConversationRowKeys
 import dev.codexui.ui.conversation.ChatLayout
 import dev.codexui.ui.conversation.OutputIndex
+import dev.codexui.ui.conversation.ToggleAnchor
 import dev.codexui.ui.conversation.outputRanges
 import dev.codexui.domain.TokenUsage
 import dev.codexui.domain.ConnectionStatus
@@ -79,6 +80,26 @@ class ConversationRowsTest {
             index.retain(emptySet())
             assertTrue(index.ranges("a", "").isEmpty())
         }
+    }
+
+    @Test fun longOutputAnchorUsesTheNewListAndTracksTheButtonAcrossConcurrentChanges() {
+        val command = StreamItem("log", "commandExecution", "test", "t200", output = "x".repeat(19_992))
+        val replies = (1..199).map { StreamItem("a", "agentMessage", "reply", "t$it") }
+        val rows = conversationRows(replies + command).asReversed().map(::ConversationRowKeys)
+        val layout = ChatLayout(rows, mapOf(command.key to true))
+        val chunks = outputRanges(command.output)
+        val closed = layout.entries(emptyMap())
+        val opened = layout.entries(mapOf(command.key to chunks))
+        val button = "tool:${command.key}"
+        val first = "output:0:${command.key}"
+        val opening = ToggleAnchor(button, chunks.size, 1)
+        assertNotEquals(first, closed[chunks.lastIndex].key)
+        assertEquals(first, opened[requireNotNull(opening.resolve(opened, 0))].key)
+        // Another item and the error banner arrived between click and layout.
+        val shifted = listOf(ChatEntry.Tool("other")) + opened
+        assertEquals(first, shifted[requireNotNull(opening.resolve(shifted, 1)) - 1].key)
+        assertEquals(1, ToggleAnchor(button, 0, 0).resolve(closed, 1))
+        assertNull(opening.resolve(closed.drop(1), 0))
     }
 
     @Test fun sparseOutputsKeepOtherToolsAndMessagesAtTheRightIndices() {

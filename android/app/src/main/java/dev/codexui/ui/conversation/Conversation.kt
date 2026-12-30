@@ -103,15 +103,23 @@ internal fun Conversation(
             put(id, outputIndex.ranges(id, output))
         }
     }
-    SideEffect { outputIndex.retain(ranges.keys) }
     val entries = remember(layout, ranges) { layout.entries(ranges) }
+    val pendingAnchor = remember { mutableStateOf<ToggleAnchor?>(null) }
+    SideEffect {
+        outputIndex.retain(ranges.keys)
+        // requestScrollToItem applies to the *next* measure. Calling it in
+        // onClick can scroll the old list and pin an unrelated turn by key.
+        pendingAnchor.value?.let { anchor ->
+            pendingAnchor.value = null
+            anchor.resolve(entries, if (state.lastError == null) 0 else 1)?.let { list.requestScrollToItem(it) }
+        }
+    }
     fun anchorToggle(key: String, count: Int, opening: Boolean, show: Int) {
         val index = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.index ?: return
-        if (opening) {
-            if (index == 0 || count > show) list.requestScrollToItem(index + (count - show).coerceAtLeast(0))
-        } else if (list.firstVisibleItemIndex in (index - count) until index) {
-            // The anchor is about to disappear. Use the surviving toggle.
-            list.requestScrollToItem(index - count)
+        pendingAnchor.value = when {
+            opening && (index == 0 || count > show) -> ToggleAnchor(key, index + count, minOf(count, show))
+            !opening && list.firstVisibleItemIndex in (index - count) until index -> ToggleAnchor(key, index - count, 0)
+            else -> null
         }
     }
     var selecting by remember { mutableStateOf<String?>(null) }

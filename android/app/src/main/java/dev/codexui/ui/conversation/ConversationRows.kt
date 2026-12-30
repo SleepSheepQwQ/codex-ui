@@ -126,6 +126,17 @@ internal sealed interface ChatEntry {
     }
 }
 
+// In reverse layout, newly revealed rows precede the button. A concurrent
+// delta or error banner can shift its predicted position before composition.
+internal class ToggleAnchor(private val key: String, private val predicted: Int, private val reveal: Int) {
+    fun resolve(entries: List<ChatEntry>, leading: Int): Int? {
+        val guess = predicted - leading
+        val index = if (entries.getOrNull(guess)?.key == key) guess else entries.indexOfFirst { it.key == key }
+        if (index < 0) return null
+        return leading + (index - reveal).coerceAtLeast(0)
+    }
+}
+
 internal fun outputRanges(text: String): List<IntRange> = splitOutput(text, persistentListOf())
 
 private fun splitOutput(text: String, prefix: PersistentList<IntRange>): PersistentList<IntRange> {
