@@ -49,6 +49,7 @@ required.add(("dev.codexui.MarkdownUiTest", "longPressCopiesSelectedWordWithoutR
 required.add(("dev.codexui.MarkdownUiTest", "toolCopyTracksTheVisibleItemAndWarnsBeforeCopyingATruncatedTail"))
 required.add(("dev.codexui.MarkdownUiTest", "scaledOutputActionsStaySeparateInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
+required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSamples"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
         key = (case.get("classname"), case.get("name"))
@@ -65,4 +66,28 @@ for theme in ("light", "dark"):
     images = list(Path("app/build/outputs/connected_android_test_additional_output").rglob(name))
     if len(images) != 1 or not images[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         raise SystemExit(f"Missing chat screenshot: {name}")
+
+# Require every scenario and round, without imposing a timing threshold on CI.
+samples, = Path("app/build/outputs/connected_android_test_additional_output").rglob("chat-frames.txt")
+header, *lines = samples.read_text().splitlines()
+expected = {(case, r) for r in range(1, 4) for case in ("open", "more", "output", "hide", "close")}
+expected.update(("scroll", r, n, d) for r in range(1, 4) for n in (0, 10) for d in (0, 600))
+for line in lines:
+    fields = dict(pair.split("=") for pair in line.split())
+    key = (fields.pop("case"), int(fields.pop("round")))
+    values = {k: int(v) for k, v in fields.items()}
+    if key[0] == "scroll":
+        key += (values["open"], values["deltas"])
+        if not (values["frames"] >= 3 and 0 < values["p95Us"] <= values["p99Us"]
+                and 0 <= values["over100ms"] <= values["frames"]):
+            raise SystemExit(f"Invalid frame sample: {line}")
+    elif values["actionToDrawUs"] <= 0:
+        raise SystemExit(f"Invalid toggle sample: {line}")
+    expected.remove(key)
+if expected:
+    raise SystemExit(f"Missing chat samples: {sorted(expected)}")
+with Path("stream-metrics.txt").open("a") as metrics:
+    for line in (header, *lines):
+        print(line)
+        print(line, file=metrics)
 PY
