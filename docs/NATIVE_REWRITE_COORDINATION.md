@@ -9,17 +9,17 @@
 
 ## 当前进度
 
-> **当前阶段：[D22 单项失败不再整条标红](#d22-单项失败不再整条标红) 已通过 CI，待授权真机朗读复核。** D13–D17、D20 的真机项仍待验收。D12 抽屉仍待确认。
+> **当前阶段：[D24 消息增量更新与分区订阅](#d24-消息增量更新与分区订阅) 已完成快照和分组部分。** [三种存储的模拟器对照](NATIVE_REWRITE_ARCHIVE.md#d24-流式快照与聊天分组2026-12-30-utc)中，600 次替换的中位分配从 26,544 KiB 降至 432 KiB。工具展开仍有慢样本，D21 未验收。
 >
-> **下一步：[D24 消息增量更新与分区订阅](#d24-消息增量更新与分区订阅)。** [D21 / D23 首组基线](NATIVE_REWRITE_ARCHIVE.md#d21--d23-聊天性能基线与-d22-工具结果2026-12-30-utc) 已取得，先对照 200 条回复、600 个增量的分配量与消息一致性。其他页面和优化构建尚未测量。
+> **下一步：** 对照 [D21 / D23 首组基线](NATIVE_REWRITE_ARCHIVE.md#d21--d23-聊天性能基线与-d22-工具结果2026-12-30-utc)，测量非聊天页面的重组并拆分订阅。D13–D17、D20、D22 仍待授权真机复核，D12 抽屉仍待确认。
 >
 > [明暗截图对照](NATIVE_REWRITE_ARCHIVE.md#d20-明暗截图对照)：同一组模拟对话中，首屏完整问答从 2 轮增至 4 轮，单行回复正文仍为 66 px。
 >
 > [实现基线、已验收任务、CI 证据与变更日志](NATIVE_REWRITE_ARCHIVE.md) · [安装与连接说明](../README.zh-CN.md)
 
-**本轮构建：** [下载 Codex UI Chat `b8f72ad`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52706028599/artifacts/18221419517)，`1.1.5-preview`（6）。[CI #52706028599](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52706028599) 四项通过，JVM 101/101、Android 14 模拟器 36/36。预览应用 APK 的 SHA-256：`4b8874d132a1ef713cc01fb5edf9c8a13922ae188953a9e38b96f18caa894682`。
+**本轮构建：** [下载 Codex UI Chat `9391c08`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089/artifacts/18224226584)，`1.1.6-preview`（7）。[CI #52710407089](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089) 四项通过，JVM 105/105、Android 14 模拟器 37/37。预览应用 APK 的 SHA-256：`25b5b271ef04a954180dd8e172baea95554ab61057840a82ba1b98762f9d7802`。
 
-**试用包：** Codex UI Chat（`dev.codexui.preview.chat`）与普通版、D11 预览版、Layout 和 Settings 数据独立。预览应用文件名为 `codex-ui-1.1.5-preview-b8f72ad.apk`。与 [1.1.4 `d405d8e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52691827894/artifacts/18217125622) 同包名异签，不覆盖安装，不卸载有数据的版本。
+**试用包：** Codex UI Chat（`dev.codexui.preview.chat`）与普通版、D11 预览版、Layout 和 Settings 数据独立。预览应用文件名为 `codex-ui-1.1.6-preview-9391c08.apk`。与 [1.1.5 `b8f72ad`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52706028599/artifacts/18221419517) 同包名异签，不覆盖安装，不卸载有数据的版本。
 
 **旧版复核：** [D17 Settings `7e5e320`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52654902699/artifacts/18200747577) 单独记录。[D16 Layout `7375d38`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52583900977/artifacts/18172866012) 与 [D13–D15 Layout `10e806e`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52531587922/artifacts/18149955519) 同包名异签，不覆盖安装。
 
@@ -70,9 +70,9 @@
 
 ### D24 消息增量更新与分区订阅
 
-按回合和条目 ID 更新有变化的内容，避免每个增量都复制整张消息表、重建事件列表和重新分组全部历史。对比 [Kotlin 持久化集合](https://github.com/Kotlin/kotlinx.collections.immutable) 与分块存储，事件记录采用有界缓冲。聊天、顶栏、历史和设置分别订阅所需的 `StateFlow`。仅合并界面刷新，协议事件、审批和插件触发按序处理。
+**状态：** `[~]` `9391c08` 实现[流式快照与聊天分组](NATIVE_REWRITE_ARCHIVE.md#d24-流式快照与聊天分组2026-12-30-utc)。按回合和条目 ID 更新有变化的内容，用 [Kotlin 持久化集合](https://github.com/Kotlin/kotlinx.collections.immutable) 保留插入顺序和最近 500 条事件。消息内容变化时只查询当前要显示的行；增加条目、载入更早回合、修正类型或空白回复开始显示时重新分组。1,000 条消息的存储对照不代替 D23 的界面压力场景。
 
-用 D23 对比每批分配量与无关页面重组次数，核对分页、乱序修正及最终文本。若需升级 Kotlin 和 Compose 编译器，单独测量 Strong Skipping 对重组的影响。
+**下一步：** `AppContent` 仍在根节点订阅完整会话。先用同一组模拟增量记录顶栏、历史、只读预览和设置页的重组次数，再让各区域只订阅需要的 `StateFlow`。保留后台审批、连接状态和用量刷新，返回聊天时核对最终文本与阅读位置。仅合并界面刷新，协议事件、审批和插件触发按序处理。若需升级 Kotlin 和 Compose 编译器，单独测量 Strong Skipping 对重组的影响。
 
 ### D25 工具详情与长输出按需渲染
 
@@ -147,7 +147,7 @@
 | [D21 工具展开与长对话滚动卡顿](#d21-工具展开与长对话滚动卡顿) | [~] | 补历史、预览和设置页对照；按同一口径复测优化前后。 |
 | [D22 单项失败不再整条标红](#d22-单项失败不再整条标红) | [~] | 真机朗读混合结果、失败数与独立的回合状态。 |
 | [D23 优化构建与性能基准](#d23-优化构建与性能基准) | [~] | 已有 Debug 60 Hz 聊天样本；补 R8 对照、1,000 条压力样例、冷启动和峰值内存。 |
-| [D24 消息增量更新与分区订阅](#d24-消息增量更新与分区订阅) | [ ] | 对比分配与重组次数，事件不丢、不重、不乱序。 |
+| [D24 消息增量更新与分区订阅](#d24-消息增量更新与分区订阅) | [~] | 按页面记录改前重组次数，再拆分订阅；复核流式期间的审批、用量、阅读位置与插件事件顺序。 |
 | [D25 工具详情与长输出按需渲染](#d25-工具详情与长输出按需渲染) | [ ] | 30 处展开时复核首帧、滚动、选择、复制与阅读位置。 |
 | [D26 Markdown 增量解析与缓存](#d26-markdown-增量解析与缓存) | [ ] | 对比长回复解析与排版，终态与完整原文一致。 |
 | [D27 脚本后台执行与解析缓存](#d27-脚本后台执行与解析缓存) | [ ] | 检查缓存失效、界面响应、停止与断线隔离。 |

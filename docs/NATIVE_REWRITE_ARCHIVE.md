@@ -167,6 +167,39 @@ error
 - 点击新建项回到对应会话，不重复 `thread/start`；暂不可恢复时明确提示并保留草稿。已确认归档或删除后从两区清除，旧响应不能让它重新出现。D10 的右侧只读预览、配置及批量操作保留，操作只针对可用的已确认 ID。
 - **验收：** 模拟连续创建 A、B，列表仅返回旧会话 C；应看到「新建：B、A / 已就绪：C」。刷新、切换和重连后仍能找回 A、B。下一页返回 A 时仅 A 移区，重复页不重复显示；覆盖创建失败、乱序通知、删除和切换后端。用 JVM 状态测试及 Compose 点击验证；长列表滚动中移区，不跳回顶部、不把勾选转给其他行。
 
+### D24 流式快照与聊天分组（2026-12-30 UTC）
+
+`native/d24-stream-snapshots` 从 `4dbdae7` 分出。`9391c08dd7c9ce5b3d5d256b758aa137441e134d`，`git -c http.version=HTTP/1.1 push -u origin HEAD:refs/heads/native/d24-stream-snapshots`，核对远端 SHA 后执行 `gh workflow run ci.yml --ref native/d24-stream-snapshots`。[CI #52710407089](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089)。
+
+- 原先每个增量都复制整张消息表，追加事件后还要取末尾 500 条。现在按 `(turnId, itemId)` 更新有序持久化表，事件用 500 槽环形列表；旧快照可独立读取。聊天只缓存行与工具的键，惰性列表按需取当前内容。新增条目、分页、类型修正和回复从空白变为正文时重新分组。未合并协议事件，未改动审批或插件调度。
+- 依赖为 [kotlinx.collections.immutable 0.3.7](https://github.com/Kotlin/kotlinx.collections.immutable/releases/tag/v0.3.7)（Apache-2.0，仓库未归档，实验性 API）。该版使用 Kotlin 1.9.21，与项目 1.9.24 同系列；上游 JVM 目标为 1.8，JVM 专用源码仅使用 Kotlin 断言。保留 `minSdk = 26`，API 26 运行时未测。
+- 本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。9 条存储样本的检查器逐条拒绝缺失、重复、更新数不符、零耗时、零分配和负 GC，共 54 份合成报告。
+- `app-server-contract` 通过：[隔离报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089/artifacts/18224336349)，CLI `0.178.0`、12 份 schema、24 条构造样例、5 条脱敏帧。`test-and-package` 通过：引擎 30/30、设置 smoke、模拟桥接 1/1。[网页 ZIP](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089/artifacts/18223187912) CRC 和 SHA-256 通过，24 个文件与提交逐字节一致。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 105/105。新增 4 项覆盖事件多次绕回和旧快照、分组失效、流中分页和终态修正、哈希冲突与插入顺序。[普通版](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089/artifacts/18224515543) `codex-ui-android.apk`（1.1.6，7）SHA-256 `8adcbf4f346f3476eb588c04a588a1a23a6f33af86f949647ac69c1ef7aac208`，17,609,287 字节，较 `b8f72ad` 同类包增加 98,304 字节（96 KiB，含代码与依赖改动）。SHA-256 和 CRC 通过；11 个 DEX 中存在新快照和行索引，未发现两项性能仪器测试。
+- `android-compose-device` 通过：`gradle -PcodexPreview=chat connectedDebugAndroidTest --no-daemon`，[Android 14 模拟器](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089/artifacts/18222699858) 37/37，无跳过，163.451 秒。200 条消息、600 个增量 2,453 ms，缺失、重复、无效均为 0；历史 29 帧，P95 117,481 μs；长代码 120 次追加，5 次解析合计 11,986 μs。
+- [Chat 1.1.6-preview（7）](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52710407089/artifacts/18224226584) `codex-ui-preview.apk` SHA-256 `25b5b271ef04a954180dd8e172baea95554ab61057840a82ba1b98762f9d7802`，应用与仪器包证书 SHA-256 `8bc62d591d487468c38909a25a2126f1167c2554feb68f741cce9233426d04ca`，与 `b8f72ad` 异签。
+
+**存储对照口径。** `StreamStorageTest` 在同一次仪器运行中预建 1,000 条回复与 30 条工具记录，轮流替换这 30 条记录共 600 次，检查最终有序内容和最近 500 个事件。旧实现每次复制消息表和事件列表；分块对照复制 32 项块和外层索引数组；有序表使用正式代码。后两者共用事件环。各预热一轮，再轮换顺序测三轮。不计初始建表、文本拼接、解析、网络或 UI，分配和 GC 为进程级计数。分块对照预先知道全部键的位置，未实现动态插入和分页，不能直接替换正式存储。
+
+| 600 次替换 | 中位耗时（ms） | 中位分配（KiB） | 三轮 GC 合计 |
+|---|---:|---:|---:|
+| 整表复制 | 40.226 | 26,544 | 6 |
+| 32 条分块 | 3.175 | 352 | 1 |
+| 持久化有序表 | 3.704 | 432 | 0 |
+
+有序表比整表复制的分配量少约 98.4%。分块样例的替换更快，但不包含维护动态索引的成本，暂用能处理插入与分页的有序表。
+
+**D21 同配置复测。** Debug、约 60 Hz，三轮汇总口径同下。首次展开、继续展开、查看输出、收起输出、收起过程的点击至提交中位数依次为 188.933、40.361、149.383、71.988、138.964 ms。帧报告丢失 0。
+
+| 展开数 / 增量 | 帧数 | P95 / P99（ms） | >100 ms | 分配（MiB） | GC |
+|---|---:|---:|---:|---:|---:|
+| 0 / 0 | 102 | 58.228 / 66.860 | 0 | 1.64 | 0 |
+| 0 / 600 | 125 | 50.465 / 83.517 | 3（2.40%） | 4.81 | 1 |
+| 10 / 0 | 68 | 34.884 / 40.793 | 0 | 0.94 | 0 |
+| 10 / 600 | 94 | 38.656 / 50.195 | 0 | 3.78 | 1 |
+
+与 `b8f72ad` 不同 CI 实例，流式分配量较低，但首次展开和查看输出中位数更高，未证明展开或整机体验已改善。D24 分区订阅、D25 按需渲染与同机对照仍待实施。
+
 ### D21 / D23 聊天性能基线与 D22 工具结果（2026-12-30 UTC）
 
 `native/d21-baseline-d22` 从 `native/d14-output` 的 `5b02a1a` 分出。Git HTTPS 中断，逐次用 GitHub Git 数据接口核对树和提交 SHA 后执行 `gh workflow run ci.yml --ref native/d21-baseline-d22`。本地 `git diff --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。用合成报告验证 27 条样本都必须存在，逐条缺失、重复、无效的 81 种情况均拒绝。
@@ -784,3 +817,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-30 UTC：D20 `2b586dc` 修复跨页丢失过程和工具输出展开状态，补选词复制、角色语义、只读预览隔离和重连顶栏检查。CI #52675889381 四项通过，JVM 97/97、模拟器 31/31。Chat `1.1.3-preview`（4）保留 `[~]` 待授权真机复核。
 - 2026-12-30 UTC：D14 `d405d8e` 增加单条工具输出复制与截断提示，修复截断可能拆开 UTF‑16 代理对的问题。CI #52691827894 四项通过，JVM 99/99、模拟器 33/33。Chat `1.1.4-preview`（5）保留 `[~]` 待授权真机复核。
 - 2026-12-30 UTC：`b8f72ad` 取得 D21/D23 首组 200 条聊天基线，D22 单项失败与回合状态分开显示。CI #52706028599 四项通过，JVM 101/101、模拟器 36/36。性能对照与真机朗读仍待复核。
+- 2026-12-30 UTC：D24 `9391c08` 引入增量快照、有界事件环与惰性行索引。CI #52710407089 四项通过，JVM 105/105、模拟器 37/37。单独记录同机存储对照，不据此判定 D21 已完成。

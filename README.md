@@ -126,6 +126,10 @@ tool's output works even when the log is collapsed. A warning indicates when onl
 end of the output is available to view or copy. Long-press a history title to select
 multiple conversations; Back leaves selection mode.
 
+“命令 ×5 · 1 项失败” means one of five commands failed. Other commands may still be
+running. Expand the strip to see each item's latest result. A failed or interrupted
+turn is shown separately, only when the server reports that outcome.
+
 **Check your build first.** The APK built from `109d9c5` still needs the web
 bridge: run `npm start` as above and use `http://127.0.0.1:8787`. Changing
 the address alone cannot enable direct connections in that APK.
