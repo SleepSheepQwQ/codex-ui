@@ -104,9 +104,9 @@ npm start            # http://127.0.0.1:8787
 
 ## Android APK
 
-**与原版并行安装：** 解压 CI 的 `codex-ui-preview`，先运行 `sha256sum -c SHA256SUMS`，
-只安装 `codex-ui-preview.apk`（本分支为 Codex UI Markdown，`dev.codexui.preview.markdown`）。
-原版、Codex UI Preview、Layout 和 Demo 均可保留，数据独立。
+**与原版并行安装：** [1.1.26-preview 试用包与校验值](docs/NATIVE_REWRITE_COORDINATION.md#当前试用包)。解压 CI 的 `codex-ui-preview`，运行 `sha256sum -c SHA256SUMS`，
+只安装 `codex-ui-preview.apk`。本轮为 Codex UI Instant（`dev.codexui.preview.instant`），
+可与原版、Codex UI Preview、Layout、Demo 和 Markdown 共存，各自保存数据。
 `codex-ui-preview-test.apk` 仅供仪器测试，必须与应用来自同一次构建。
 不同 CI 构建可能使用不同调试签名；不能直接覆盖时不要卸载有数据的应用。
 

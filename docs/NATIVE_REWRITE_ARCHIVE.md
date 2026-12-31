@@ -144,6 +144,27 @@ error
 
 ## 直连版功能规格与验证记录
 
+### D35 正常倍率下的浮层窗口检查（2026-12-31 UTC）
+
+`main` 的 `ff74284209047c052161d1bbfede7cf97172383f`，1.1.26（27）。Git HTTPS 握手中断后，经 `gh api` 核对相同的文件树、父提交与提交哈希，非强制快进 `main` 触发 [CI #53010511045](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045)。只改仪器测试、模拟器配置与验收脚本，不改应用逻辑。
+
+- [窗口断言](../android/app/src/androidTest/java/dev/codexui/OverlayWindow.kt)按实际根视图检查弹窗是独立窗口、已挂载、未配置窗口动画；关闭后检查原窗口已移除。覆盖显示编辑器及其下拉菜单、命令帮助、只读预览、会话配置、删除确认、审批、提问和外链确认。审批只发送一次系统返回键，分别记录发送前后的弹窗和主窗口焦点。
+- 由 `google_apis` 换成 Android 14 AOSP `default` 镜像，不再让启动器关闭动画。`bash tests/native/connected.sh` 检查窗口管理器的全局禁用标志与三项倍率。两项环境变化同时发生，不据此定位旧环境的焦点原因或推断性能收益。
+- 本地 `git diff --cached --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。必跑清单对应 18 项直连、13 项主题与布局、3 项 Markdown；完整模拟报告通过，136 份逐项缺失、跳过、失败或异常的报告及 12 种异常倍率记录被拒绝。
+- [协议](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045/artifacts/18349070637) CLI `0.178.0`、12 份定义、5 条脱敏帧，构造样例与提交一致。[网页 ZIP](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045/artifacts/18348930740) 引擎 30/30、设置冒烟、桥接 1/1，24 个文件与提交一致，`codex-ui.zip` SHA-256 `ae222d069f8a9d9d8cfd40f2848c3a95da562a634079a206a722734540de1f32`。
+- [普通 APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045/artifacts/18348506693) `gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 105/105。11 个 DEX 未发现模拟服务，未打包协议样例。`codex-ui-android.apk` SHA-256 `f38a6186e03b67bb523b972d8fd1b1af47a9bee137108c4114f8918f7b3f59fe`。
+- `gradle -PcodexPreview=instant connectedDebugAndroidTest --no-daemon`：[Android 14 模拟器 34/34](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045/artifacts/18348563752)，154.204 秒，无跳过。`disabled=false window=1.0 transition=1.0 animator=1.0`。系统返回前弹窗已挂载且获焦，主窗口失焦；返回后弹窗移除、主窗口获焦、审批仍待处理。只读预览、浮层、连续点击和内容切换通过。此处不含系统合成画面逐帧或真机验收。
+- 流式 200 行、600 个增量耗时 1,785 ms，缺失、重复、无效均为 0；历史 29 帧，P95 133,479 μs，丢失报告 0；长代码 120 个增量，解析 2 次共 4,372 μs，更新 379 ms。
+- 四项通过。`bash tests/native/package-preview.sh` 检查 [Instant 预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045/artifacts/18348288093) 的包名、标签、入口、仪器目标与签名。证书 SHA-256 `54dbabd70d704b9f2ac713f8bfa9c5e5476a0929353e2810c76e0aa0ba6dc94e`。内存复核归档、清单、CRC 和版本，仅保存 `codex-ui-1.1.26-preview-ff74284.apk` 到公共下载目录，落盘 `sha256sum` 与 `codex-ui-preview.apk` 一致：`fcde9444c4fcf7a1d8e3a21f66ee6ca72e7b1a67b9e39dcf191a11e410afceef`。`codex-ui-preview-test.apk` SHA-256 `3e6e5832c1d4c3c730ba1b919abf35a409c4eb410b52b31b04d68f887e50f963`。未安装、未发布。
+
+### D35 预览首帧与审批焦点复测（2026-12-31 UTC）
+
+`main` 的 `ac401f5344a329b9ef2e64d05546d0d355554a96`，1.1.26（27）。[CI #53008580427](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53008580427) 前三项通过，模拟器仍失败，未生成预览包。
+
+- [Android 14 报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53008580427/artifacts/18346409924) 33/34，无跳过。先等列表可点再暂停 Compose 时钟，只读预览首帧、关闭和迟到结果通过。审批在 `DirectUiTest.kt:615` 等待弹窗获焦时超时，尚未发送返回键。报告内应用的 55 次输入法显示请求均报 `PHASE_CLIENT_REQUEST_IME_SHOW` 失败，无法从日志确认焦点归属。启动器将三项动画倍率都改为 0，不能作正常倍率的窗口验收。
+- 流式 200 行、600 个增量耗时 4,163 ms，缺失、重复、无效均为 0；历史 28 帧，P95 251,264 μs，报告丢失 0；长代码 120 个增量，解析 2 次共 26,472 μs，更新 364 ms。只记录失败现场。
+- [协议](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53008580427/artifacts/18348271282) CLI `0.178.0`、12 份协议定义、5 条脱敏帧。[网页 ZIP](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53008580427/artifacts/18348196341) 的 24 个文件与提交一致，SHA-256 `099503b2dabd0db72ead120e5211de81f065fcddef4ba40111f83d3d5644ef30`。[普通 APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53008580427/artifacts/18346164535) JVM 105/105，`codex-ui-android.apk` SHA-256 `a940b8edaf0ad5abc7b842f5d78b8b84df5bc62211aca00d88122a091d928efd`。
+
 ### D9 视觉验收规则
 
 - 明暗模式跟随系统，深色背景与弹窗使用分层石板色。两种模式下用户消息均为浅灰底深字，模型回复为深灰底浅字。
