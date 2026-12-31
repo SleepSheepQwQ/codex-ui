@@ -57,7 +57,7 @@ class LongChatBaselineTest {
     }
 
     @Test fun streamingWithOpenLogs() {
-        val round = mutableStateOf(0)
+        val run = mutableStateOf(0)
         val window = ui.activity.window
         val hz = ui.runOnIdle {
             val app = ui.activity.applicationInfo
@@ -69,7 +69,7 @@ class LongChatBaselineTest {
         ui.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 CodexUiTheme {
-                    key(round.value) {
+                    key(run.value) {
                         reading = rememberConversationReadingState(state.value)
                         Conversation(state.value, reading = reading)
                     }
@@ -78,9 +78,12 @@ class LongChatBaselineTest {
         }
         PlatformTestStorageRegistry.getInstance().openOutputFile("long-chat.txt").bufferedWriter().use { out ->
             out.appendLine("build=performance hz=$hz rows=1000 logs=${logs.size} deltas=${batches.sumOf { it.size }}")
-            for (n in 1..3) {
+            // Alternate on the same device, resetting the list and expansion state each time.
+            for (n in 1..6) {
+                val review = n % 2 == 0
+                val mode = if (review) "review" else "tail"
                 ui.runOnIdle {
-                    round.value = n
+                    run.value = n
                     state.value = initial
                 }
                 ui.runOnIdle {
@@ -88,7 +91,7 @@ class LongChatBaselineTest {
                     logs.forEach { reading.visibleOutputs[it.key] = true }
                 }
                 ui.onNodeWithText(logs.last().output).assertIsDisplayed()
-                val metrics = measure(window)
+                val metrics = measure(window, review)
                 val expected = initial.items.values.map { item ->
                     if (item.type != "commandExecution") item
                     else item.copy(output = item.output + (1..20).joinToString("") { "|$it:${item.id}" })
@@ -102,48 +105,66 @@ class LongChatBaselineTest {
                     assertEquals(logs.map { it.key }.toSet(), reading.visibleOutputs.filterValues { it }.keys)
                 }
                 ui.onNodeWithText(expected.last().output).assertIsDisplayed()
-                out.appendLine("round=$n $metrics")
+                out.appendLine("round=${(n + 1) / 2} mode=$mode $metrics")
             }
         }
     }
 
-    private fun measure(window: Window): String {
+    private fun measure(window: Window, review: Boolean): String {
+        val batchStarts = LongArray(batches.size)
+        val updateStarts = LongArray(batches.size)
         val updates = LongArray(batches.size)
+        val idle = LongArray(batches.size)
+        val anchors = IntArray(batches.size)
         val frames = mutableListOf<FrameMetrics>()
         var dropped = 0
+        var drained = false
         val listener = Window.OnFrameMetricsAvailableListener { _, frame, missed ->
+            if (drained) return@OnFrameMetricsAvailableListener
             dropped += missed
+            // API 34: UNKNOWN_DELAY runs from intended vsync to input handling.
+            // Bound the sample by that UI timestamp, not the asynchronous callback.
+            val input = frame.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP) +
+                frame.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION)
             val ns = frame.getMetric(FrameMetrics.TOTAL_DURATION)
-            if (ns > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) {
+            if (idle.last() != 0L && input >= idle.last()) {
+                drained = true
+            } else if (batchStarts[0] != 0L && input >= batchStarts[0] &&
+                ns > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L
+            ) {
                 // The callback reuses its object. Keep all stages aligned by frame.
                 frames.add(FrameMetrics(frame))
             }
         }
         val runtime = Runtime.getRuntime()
         var maxHeap = 0L
-        val start = Debug.getRuntimeStats()
         ui.runOnIdle { window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper())) }
+        val start = Debug.getRuntimeStats()
+        val end: Map<String, String>
         try {
             for ((index, batch) in batches.withIndex()) {
                 ui.runOnIdle {
-                    // Leave the tail for four batches. Updates must not steal the reading position.
-                    if (index == 8) reading.scroll.requestScrollToItem(500)
-                    if (index == 12) reading.scroll.requestScrollToItem(0)
+                    batchStarts[index] = System.nanoTime()
+                    if (review && index == 8) reading.scroll.requestScrollToItem(500)
+                    if (review && index == 12) reading.scroll.requestScrollToItem(0)
                     // Wall time inside the main-thread callback, excluding the test
                     // clock, scroll requests and waiting for recomposition/draw.
                     val started = System.nanoTime()
                     for (delta in batch) state.value = CodexReducer.reduce(state.value, delta)
                     updates[index] = System.nanoTime() - started
+                    updateStarts[index] = started
                 }
                 ui.runOnIdle {
+                    idle[index] = System.nanoTime()
                     maxHeap = maxOf(maxHeap, runtime.totalMemory() - runtime.freeMemory())
                     // Verify every event before it can roll out of the 500-slot history.
                     val events = state.value.events
                     assertEquals(minOf(500, (index + 1) * logs.size), events.size)
                     for (i in batch.indices) assertEquals(batch[i].event, events[events.size - batch.size + i])
-                    val expectedIndex = if (index in 8..11) 500 else 0
+                    val expectedIndex = if (review && index in 8..11) 500 else 0
                     val scroll = reading.scroll
-                    assertEquals(expectedIndex, scroll.firstVisibleItemIndex)
+                    anchors[index] = scroll.firstVisibleItemIndex
+                    assertEquals(expectedIndex, anchors[index])
                     assertEquals(0, scroll.firstVisibleItemScrollOffset)
                     val anchor = scroll.layoutInfo.visibleItemsInfo.first { it.index == expectedIndex }
                     assertEquals(StreamItem.keyFor("t${1000 - expectedIndex}", "a"), anchor.key)
@@ -151,16 +172,29 @@ class LongChatBaselineTest {
                     assertEquals(30, reading.visibleOutputs.count { it.value })
                 }
             }
-            ui.waitUntil(5_000) { ui.runOnUiThread { frames.size >= 3 } }
+            end = Debug.getRuntimeStats()
+            // Some reports arrive only after another draw. Keep drain frames and
+            // allocations outside the sample, even when the renderer is queued.
+            ui.waitUntil(5_000) {
+                ui.runOnUiThread {
+                    if (!drained) window.decorView.postInvalidateOnAnimation()
+                    drained
+                }
+            }
         } finally {
             ui.runOnIdle { window.removeOnFrameMetricsAvailableListener(listener) }
         }
-        val end = Debug.getRuntimeStats()
         fun change(name: String) = end.getValue(name).toLong() - start.getValue(name).toLong()
         return ui.runOnUiThread {
-            fun samples(metric: Int) = frames.joinToString(",") { it.getMetric(metric).toString() }
+            val origin = batchStarts.first()
+            fun offsets(times: LongArray) = times.joinToString(",") { (it - origin).toString() }
+            fun samples(metric: Int, base: Long = 0L) =
+                frames.joinToString(",") { (it.getMetric(metric) - base).toString() }
             "allocatedBytes=${change("art.gc.bytes-allocated")} gc=${change("art.gc.gc-count")} " +
-                "maxSampledHeapBytes=$maxHeap droppedReports=$dropped updateNs=${updates.joinToString(",")} " +
+                "maxSampledHeapBytes=$maxHeap droppedReports=$dropped anchors=${anchors.joinToString(",")} " +
+                "batchStartNs=${offsets(batchStarts)} updateStartNs=${offsets(updateStarts)} " +
+                "updateNs=${updates.joinToString(",")} idleNs=${offsets(idle)} " +
+                "intendedNs=${samples(FrameMetrics.INTENDED_VSYNC_TIMESTAMP, origin)} " +
                 "frameNs=${samples(FrameMetrics.TOTAL_DURATION)} waitNs=${samples(FrameMetrics.UNKNOWN_DELAY_DURATION)} " +
                 "layoutNs=${samples(FrameMetrics.LAYOUT_MEASURE_DURATION)} drawNs=${samples(FrameMetrics.DRAW_DURATION)}"
         }
