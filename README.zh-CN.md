@@ -150,7 +150,7 @@ APK 的「菜单 → 插件」也提供同一套插件契约：插件保存在�
 `http://127.0.0.1:8787/native-preview.html` 查看早期布局静态示意，实际界面以 APK 为准。
 
 解压 CI 的 `codex-ui-apk` 后，在同一目录执行 `sha256sum -c codex-ui-android.apk.sha256`。
-`android-compose-device` 在模拟器内用模拟 WebSocket 运行 `connectedDebugAndroidTest`。
+`android-compose-device` 在 Android 14 模拟器内用模拟 WebSocket 运行 `connectedPerformanceAndroidTest`。
 真机验收状态及构建记录见[协调文档](docs/NATIVE_REWRITE_COORDINATION.md)。
 
 ## 测试
@@ -168,8 +168,12 @@ npm test
 
 ## 发行
 
-GitHub Actions 在推送到 `main`、PR、手动触发和 `v*` 标签时构建网页 ZIP 和调试 APK，
-附 SHA-256。只有标签构建会将产物挂到 Release。
+推送到 `main`、PR 和 `v*` 标签会触发完整验证，构建网页 ZIP 和 APK，附 SHA-256。
+只有标签构建会将产物挂到 Release。
+
+开发分支 `dev` 的手动工作流默认只跑 JVM 单测。勾选 `quick_ui` 可加跑模拟器功能回归，
+保留日志折叠、流式完整性和明暗截图检查，略过三项耗时采样，不提供安装包。
+`full_validation` 和 `compare_performance` 均优先于快验，需另行确认。
 
 ## 安全
 
