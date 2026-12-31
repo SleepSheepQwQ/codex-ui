@@ -303,6 +303,43 @@ class ThemeUiTest {
     }
 
     @Test
+    fun floatingMenusAndDialogsAreVisibleAtTheirFinalState() {
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithContentDescription("打开菜单").performClick()
+            ui.onNodeWithTag("drawer:设置").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithText("显示与布局").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithTag("elementPicker").performClick()
+            ui.mainClock.advanceTimeByFrame()
+
+            val option = ui.onNodeWithText("用户消息 · 100%")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+            ui.mainClock.advanceTimeBy(500)
+            assertEquals(option, ui.onNodeWithText("用户消息 · 100%").fetchSemanticsNode().boundsInRoot)
+
+            ui.onNodeWithText("用户消息 · 100%").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithText("用户消息 · 100%").assertDoesNotExist()
+            ui.onNodeWithText("取消").performClick()
+            ui.mainClock.advanceTimeByFrame()
+
+            ui.onNodeWithTag("composer").performTextReplacement("/help")
+            ui.onNodeWithContentDescription("执行命令").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithText("斜杠命令").assertIsDisplayed()
+            ui.onNodeWithText("关闭").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithText("斜杠命令").assertDoesNotExist()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun drawerItemsRespectIndependentScaleAndTouchTargets() {
         val scale = mutableStateOf(DisplayScale())
         ui.activityRule.scenario.onActivity { activity ->

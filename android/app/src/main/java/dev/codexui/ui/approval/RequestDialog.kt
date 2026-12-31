@@ -41,6 +41,7 @@ import dev.codexui.domain.questions
 import dev.codexui.domain.text
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
+import dev.codexui.ui.DisableDialogWindowAnimation
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import kotlinx.serialization.json.JsonObject
@@ -94,7 +95,10 @@ private fun RequestDetails(
                 securePolicy = if (questions.any { it.secret }) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
             ),
             shape = RectangleShape,
-            title = { Text("$title · $count 项待处理") },
+            title = {
+                DisableDialogWindowAnimation()
+                Text("$title · $count 项待处理")
+            },
             text = {
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),

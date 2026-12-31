@@ -196,7 +196,10 @@ private fun ConfirmLink(url: String, close: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("打开外部链接？") },
+        title = {
+            dev.codexui.ui.DisableDialogWindowAnimation()
+            Text("打开外部链接？")
+        },
         text = {
             SelectionContainer { Text(url, Modifier.verticalScroll(rememberScrollState())) }
         },

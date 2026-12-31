@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.codexui.domain.StreamItem
+import dev.codexui.ui.DisableDialogWindowAnimation
+import dev.codexui.ui.InstantDropdownMenu
 import dev.codexui.ui.conversation.ActivityStrip
 import dev.codexui.ui.conversation.ConversationRow
 import kotlin.math.roundToInt
@@ -50,6 +51,7 @@ internal fun DisplayEditor(
     var selected by remember { mutableStateOf(Element.REPLY) }
     var menu by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        DisableDialogWindowAnimation()
         Surface(Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -93,7 +95,11 @@ internal fun DisplayEditor(
                         OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().testTag("elementPicker")) {
                             Text("${selected.label}  ▾")
                         }
-                        DropdownMenu(menu, onDismissRequest = { menu = false }, modifier = Modifier.heightIn(max = 320.dp)) {
+                        InstantDropdownMenu(
+                            menu,
+                            onDismissRequest = { menu = false },
+                            modifier = Modifier.heightIn(max = 320.dp),
+                        ) {
                             Element.values().forEach { element ->
                                 DropdownMenuItem(
                                     text = { Text("${element.label} · ${scale.local(element)}%") },

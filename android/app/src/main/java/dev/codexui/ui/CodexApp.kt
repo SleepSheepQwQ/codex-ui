@@ -33,7 +33,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -459,7 +458,10 @@ internal fun ThreadList(
         preview?.let { snapshot ->
             AlertDialog(
                 onDismissRequest = { preview = null },
-                title = { Text("只读预览 · 最近 3 个回合") },
+                title = {
+                    DisableDialogWindowAnimation()
+                    Text("只读预览 · 最近 3 个回合")
+                },
                 text = {
                     if (snapshot.items.isEmpty()) Text("暂无消息")
                     else Sized(null) { Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) } }
@@ -474,7 +476,10 @@ internal fun ThreadList(
                     configuring = null
                     draftChoice = null
                 },
-                title = { Text("会话配置") },
+                title = {
+                    DisableDialogWindowAnimation()
+                    Text("会话配置")
+                },
                 text = {
                     if (choice == null) {
                         Text("暂无可用模型")
@@ -513,7 +518,10 @@ internal fun ThreadList(
             val unchanged = targets == state.checkedThreads
             AlertDialog(
                 onDismissRequest = { deleteTargets = null },
-                title = { Text("永久删除会话？") },
+                title = {
+                    DisableDialogWindowAnimation()
+                    Text("永久删除会话？")
+                },
                 text = {
                     Text(if (unchanged) "将删除已选的 ${targets.size} 个会话及其历史，且无法恢复。"
                         else "所选会话已变化，请取消后重新核对。")
@@ -739,7 +747,7 @@ internal fun ThreadList(
 @Composable
 internal fun ScaledMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable () -> Unit) =
     Sized(Element.DROPDOWN) {
-        DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) { content() }
+        InstantDropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest) { content() }
     }
 
 @Composable

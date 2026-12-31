@@ -177,7 +177,10 @@ private fun CommandSuggestions(
 internal fun CommandDialog(command: SlashCommand, state: ConversationState, connection: String, close: () -> Unit) {
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(if (command == SlashCommand.HELP) "斜杠命令" else "会话状态") },
+        title = {
+            DisableDialogWindowAnimation()
+            Text(if (command == SlashCommand.HELP) "斜杠命令" else "会话状态")
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (command == SlashCommand.HELP) {
