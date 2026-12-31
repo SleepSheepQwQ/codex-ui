@@ -25,9 +25,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -50,6 +52,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -67,7 +70,10 @@ import dev.codexui.ui.HistoryState
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
 import dev.codexui.ui.ThreadList
+import dev.codexui.ui.conversation.ActivityExpansion
+import dev.codexui.ui.conversation.ActivityStrip
 import dev.codexui.ui.conversation.Conversation
+import dev.codexui.ui.conversation.ConversationRow
 import dev.codexui.ui.settings.DisplayLayout
 import dev.codexui.ui.settings.DisplayScale
 import dev.codexui.ui.settings.Element
@@ -89,7 +95,7 @@ class ThemeUiTest {
         ui.onNodeWithText("离线体验").performClick()
         ui.onNodeWithTag("composer").assertDoesNotExist()
         ui.onNodeWithText("暂停").performClick()
-        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithTag("activityToggleAll").performClick()
         ui.onNodeWithText("查看输出").performClick()
         ui.onNodeWithText("预期 50 秒", substring = true).assertIsDisplayed()
         ui.onNodeWithText("中断").performClick()
@@ -114,7 +120,7 @@ class ThemeUiTest {
     fun processAndOutputToggleOnConsecutiveFrames() {
         ui.onNodeWithText("离线体验").performClick()
         ui.onNodeWithText("暂停").performClick()
-        val strip = ui.onNodeWithTag("activityStrip")
+        val strip = ui.onNodeWithTag("activityToggleAll")
         val open = ui.onNodeWithText("查看输出")
         val output = ui.onNodeWithText("预期 50 秒", substring = true)
         ui.mainClock.autoAdvance = false
@@ -142,11 +148,137 @@ class ThemeUiTest {
     }
 
     @Test
+    fun newestActivityStaysVisibleWhileReviewingEarlierSteps() {
+        val earlier = List(16) {
+            StreamItem("s$it", if (it % 2 == 0) "webSearch" else "reasoning", completed = true)
+        }
+        val commands = List(10) { StreamItem("c$it", "commandExecution", completed = true) }
+        val steps = mutableStateOf(earlier)
+        val expansion = mutableStateOf(ActivityExpansion.Closed)
+        val large = mutableStateOf(false)
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    Box {
+                        Box(Modifier.width(if (large.value) 156.dp else 240.dp)) {
+                            val density = Density(LocalDensity.current.density, if (large.value) 1.8f else 1f)
+                            CompositionLocalProvider(LocalDensity provides density) {
+                                ActivityStrip(ConversationRow(null, steps.value), expansion.value,
+                                    if (large.value) "interrupted" else null) { expansion.value = it }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val strip = ui.onNodeWithTag("activityToggleAll")
+        val history = ui.onNodeWithTag("activityHistory", useUnmergedTree = true)
+        fun full(index: Int, text: String) {
+            val label = ui.onNodeWithTag("activitySegment:$index")
+                .assertTextContains(text).assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(label.size.width.toFloat(), label.boundsInRoot.width, 1f)
+            assertEquals(label.size.height.toFloat(), label.boundsInRoot.height, 1f)
+            val results = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithTag("activitySegment:$index").performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) { it(results) }
+            assertTrue(!results.single().hasVisualOverflow)
+        }
+        full(0, "推理")
+        full(1, "网页搜索")
+        val first = ui.onNodeWithTag("activitySegment:0").fetchSemanticsNode().boundsInRoot
+        assertTrue(first.right <= history.fetchSemanticsNode().boundsInRoot.left)
+        history.performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        assertTrue(history.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value() > 0)
+        full(0, "推理")
+        assertEquals(first, ui.onNodeWithTag("activitySegment:0").fetchSemanticsNode().boundsInRoot)
+        ui.mainClock.autoAdvance = false
+        try {
+            fun update(items: List<StreamItem>) {
+                ui.runOnUiThread { steps.value = items }
+                ui.mainClock.advanceTimeByFrame()
+            }
+            update(earlier + commands.take(9))
+            full(0, "命令 ×9")
+            update(earlier + commands)
+            full(0, "命令 ×10")
+            update(earlier + commands.take(9) + commands.last().copy(status = "failed"))
+            full(0, "命令")
+            ui.onNodeWithTag("activitySegment:1").assertTextContains("命令 ×9")
+            ui.onNodeWithContentDescription("命令 · 失败").assertIsDisplayed()
+            update(earlier + commands)
+            ui.onNodeWithTag("activitySegment:17").assertDoesNotExist()
+            full(0, "命令 ×10")
+            ui.runOnUiThread { large.value = true }
+            update(earlier + commands + StreamItem("search", "webSearch"))
+            full(0, "网页搜索")
+            ui.onNodeWithText("回合已中断").assertIsDisplayed()
+            repeat(2) {
+                strip.performSemanticsAction(SemanticsActions.OnClick)
+                ui.mainClock.advanceTimeByFrame()
+                assertEquals(it == 0, expansion.value.defaultOpen)
+                full(0, "网页搜索")
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun activityTapsOnlyToggleTheirOwnGroupOrTheRightArrow() {
+        val items = listOf(
+            StreamItem("old", "commandExecution", "older command", "t", true),
+            StreamItem("r", "reasoning", "summary", "t", true),
+            StreamItem("s", "webSearch", "search query", "t", true),
+            StreamItem("a", "commandExecution", "first command", "t", true),
+            StreamItem("b", "commandExecution", "second command", "t", true),
+        )
+        val state = ConversationState(threadId = "test", items = items.associateBy { it.key })
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent { CodexUiTheme { Conversation(state) } }
+        }
+        val commands = ui.onNodeWithTag("activitySegment:0")
+        val search = ui.onNodeWithTag("activitySegment:1")
+        val reasoning = ui.onNodeWithTag("activitySegment:2")
+        val all = ui.onNodeWithTag("activityToggleAll")
+        val target = ui.activity.resources.displayMetrics.density * 48f - 1
+        for (button in listOf(commands, search, all)) {
+            val bounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.height >= target && bounds.width >= target)
+        }
+        commands.assertTextContains("命令 ×2").performTouchInput { click() }
+        commands.assertIsSelected()
+        ui.onNodeWithText("first command").assertIsDisplayed()
+        ui.onNodeWithText("second command").assertIsDisplayed()
+        ui.onNodeWithText("older command").assertDoesNotExist()
+        ui.onNodeWithText("search query").assertDoesNotExist()
+        reasoning.assertHasNoClickAction().performTouchInput { click() }
+        ui.onNodeWithText("summary").assertDoesNotExist()
+        commands.assertIsSelected()
+        search.performTouchInput { click() }
+        ui.onNodeWithText("search query").assertIsDisplayed()
+        ui.onNodeWithText("first command").assertIsDisplayed()
+        commands.performClick()
+        ui.onNodeWithText("first command").assertDoesNotExist()
+        ui.onNodeWithText("search query").assertIsDisplayed()
+        all.performTouchInput { click() }
+        for (item in items) ui.onNodeWithText(item.text).assertIsDisplayed()
+        search.performClick()
+        ui.onNodeWithText("search query").assertDoesNotExist()
+        ui.onNodeWithText("older command").assertIsDisplayed()
+        all.performClick()
+        ui.onNodeWithText("search query").assertIsDisplayed()
+        all.performClick()
+        for (item in items) ui.onNodeWithText(item.text).assertDoesNotExist()
+    }
+
+    @Test
     fun offlineListPreviewsMarkdownAndKeepsSelectionSeparateFromPlayback() {
         fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.onNodeWithText("离线体验").performClick()
         ui.onNodeWithText("暂停").performClick()
-        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithTag("activityToggleAll").performClick()
         ui.onNodeWithText("查看输出").performClick()
         ui.onNodeWithContentDescription("示例列表").performClick()
         ui.onNodeWithTag("threadTitle:format").performClick()
@@ -648,7 +780,7 @@ class ThemeUiTest {
             val layouts = mutableListOf<TextLayoutResult>()
             ui.onNodeWithText(reply).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertTrue(layouts.single().let { it.lineCount > 1 && !it.hasVisualOverflow })
-            val strip = ui.onNodeWithTag("activityStrip")
+            val strip = ui.onNodeWithTag("activityToggleAll")
             ui.onNodeWithText("Tool command").assertDoesNotExist()
             strip.performClick()
             ui.onNodeWithText("查看输出").performClick()

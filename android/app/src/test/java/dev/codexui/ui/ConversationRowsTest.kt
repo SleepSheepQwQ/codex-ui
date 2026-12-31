@@ -3,6 +3,7 @@ package dev.codexui.ui
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.ui.conversation.ActivityExpansion
 import dev.codexui.ui.conversation.activitySegments
 import dev.codexui.ui.conversation.conversationRows
 import org.junit.Assert.assertEquals
@@ -73,5 +74,36 @@ class ConversationRowsTest {
             listOf("推理 ×2", "命令", "命令 ×2", "命令", "文件变更"),
             segments.map { it.text },
         )
+    }
+
+    @Test fun segmentExpansionTracksKeysThroughAppendsSplitsAndCorrections() {
+        val a = StreamItem("a", "commandExecution", "first", "t")
+        val b = a.copy(id = "b", text = "second")
+        val c = a.copy(id = "c", text = "third")
+        val search = StreamItem("s", "webSearch", "query", "t")
+        val original = activitySegments(listOf(a, b)).single()
+        val selected = ActivityExpansion.Closed.toggle(original)
+        val appended = activitySegments(listOf(a, b, c, search, a.copy(turnId = "other")))
+        assertEquals(listOf(true, false, false), appended.map(selected::shows))
+        val split = activitySegments(listOf(a, b.copy(status = "failed"), search, c))
+        assertEquals(listOf(true, true, false, false), split.map(selected::shows))
+        val partial = selected.toggle(split[1]).toggle(split[2])
+        assertEquals(listOf(true, false, true, false), split.map(partial::shows))
+        assertEquals(listOf(true, true, false), activitySegments(listOf(a, b, search, c)).map(partial::shows))
+        val exceptSearch = ActivityExpansion.All.toggle(split[2])
+        assertEquals(listOf(true, true, false, true), split.map(exceptSearch::shows))
+        assertEquals(ActivityExpansion.All, exceptSearch.toggle(split[2]))
+    }
+
+    @Test fun reasoningAndEmptyStepsIgnoreLocalTaps() {
+        val labels = activitySegments(listOf(
+            StreamItem("r", "reasoning", "summary"),
+            StreamItem("s", "webSearch"),
+            StreamItem("c", "commandExecution", output = "output only"),
+        ))
+        val closed = ActivityExpansion.Closed
+        assertEquals(closed, closed.toggle(labels[0]))
+        assertEquals(closed, closed.toggle(labels[1]))
+        assertNotEquals(closed, closed.toggle(labels[2]))
     }
 }

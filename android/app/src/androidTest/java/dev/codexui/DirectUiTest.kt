@@ -310,7 +310,7 @@ class DirectUiTest {
         server.send("""{"method":"item/reasoning/summaryTextDelta","params":{
             "threadId":"t","turnId":"r","itemId":"a","delta":"Short summary"}}""")
         awaitState { it.items.size == 1 }
-        val strip = ui.onNodeWithTag("activityStrip")
+        val strip = ui.onNodeWithTag("activityToggleAll")
         strip.assertIsDisplayed()
         text("Short summary").assertDoesNotExist()
         server.send("""{"method":"item/completed","params":{"threadId":"t","turnId":"r",
@@ -319,9 +319,9 @@ class DirectUiTest {
         server.sendFixture("fileStarted")
         server.sendFixture("completed")
         awaitState { it.lastTurnStatus == "completed" && it.items.size == 4 }
-        ui.onNodeWithTag("activitySegment:0").assertTextContains("推理")
+        ui.onNodeWithTag("activitySegment:0").assertTextContains("文件变更")
         ui.onNodeWithTag("activitySegment:1").assertTextContains("命令")
-        ui.onNodeWithTag("activitySegment:2").assertTextContains("文件变更")
+        ui.onNodeWithTag("activitySegment:2").assertTextContains("推理")
         ui.onNodeWithContentDescription("命令 · 失败").assertIsDisplayed()
         text("失败").assertIsDisplayed()
         text("echo demo").assertDoesNotExist()
@@ -345,7 +345,7 @@ class DirectUiTest {
         server.send("""{"method":"item/commandExecution/outputDelta","params":{
             "threadId":"t","turnId":"r","itemId":"cmd","delta":"first"}}""")
         awaitState { it.items.values.singleOrNull()?.output == "first" }
-        val strip = ui.onNodeWithTag("activityStrip")
+        val strip = ui.onNodeWithTag("activityToggleAll")
         strip.performClick()
         text("查看输出").performClick()
         text("first").assertIsDisplayed()
@@ -382,7 +382,7 @@ class DirectUiTest {
             "threadId":"t","turnId":"r","itemId":"cmd","delta":"$delta"}}""")
         output("before")
         awaitState { it.items.values.singleOrNull()?.output == "before" }
-        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithTag("activitySegment:0").performClick()
         text("查看输出").performClick()
         text("before").assertIsDisplayed()
 
@@ -455,7 +455,7 @@ class DirectUiTest {
         rendered("saved reply")
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
-        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithTag("activitySegment:0").performClick()
         text("查看输出").performClick()
         text("ok").assertIsDisplayed()
         text("关闭").performClick()
@@ -468,7 +468,7 @@ class DirectUiTest {
         rendered("saved reply")
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
-        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithTag("activitySegment:0").performClick()
         text("命令 · completed").assertIsDisplayed()
         text("ok").assertDoesNotExist()
         ui.onNodeWithTag("composer").assertTextContains("hello")
@@ -486,7 +486,7 @@ class DirectUiTest {
         text("关闭").performClick()
         icon("返回对话").performClick()
         text("ok").assertIsDisplayed()
-        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithTag("activityToggleAll").performClick()
         text("加载更早回合").performScrollTo().performClick()
         server.reply("thread/turns/list", """{"data":[{"id":"older","status":"completed","items":[
             {"id":"reply","type":"agentMessage","text":"# Older reply"}]}]}""")

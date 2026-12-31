@@ -182,7 +182,7 @@ private fun Preview(selected: Element) {
             StreamItem(it, it, completed = true)
         })
     }
-    ActivityStrip(sample, false, onToggle = {})
+    ActivityStrip(sample, onChange = {})
     Sized(Element.THREAD) { Text("历史会话 · 示例", Modifier.padding(8.dp)) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Sized(Element.INPUT) { Text("输入消息", Modifier.weight(1f).padding(8.dp)) }

@@ -31,10 +31,35 @@ internal data class ConversationRow(
 
 internal data class ActivitySegment(
     val label: String,
-    val count: Int,
+    val items: List<StreamItem>,
     val failed: Boolean,
 ) {
+    val count get() = items.size
     val text: String get() = if (count == 1) label else "$label ×$count"
+    val expandable get() = items.any { it.type != "reasoning" && (it.text.isNotBlank() || it.output.isNotEmpty()) }
+}
+
+// Positions change whenever a newer step arrives. Track explicit choices by
+// turn-scoped item keys, including every member in case a result splits the run.
+internal data class ActivityExpansion(
+    val defaultOpen: Boolean = false,
+    private val exceptions: Set<String> = emptySet(),
+) {
+    private fun overridden(segment: ActivitySegment) =
+        exceptions.isNotEmpty() && segment.items.any { it.key in exceptions }
+
+    fun shows(segment: ActivitySegment) = defaultOpen != overridden(segment)
+
+    fun toggle(segment: ActivitySegment): ActivityExpansion {
+        if (!segment.expandable) return this
+        val keys = segment.items.map { it.key }
+        return copy(exceptions = if (overridden(segment)) exceptions - keys.toSet() else exceptions + keys)
+    }
+
+    companion object {
+        val Closed = ActivityExpansion()
+        val All = ActivityExpansion(defaultOpen = true)
+    }
 }
 
 private val failedActivityStatuses = setOf(
@@ -51,19 +76,18 @@ internal val StreamItem.activityFailed: Boolean
  * strip can show blue/red/blue instead of collapsing the entire category into
  * one misleading color.
  */
-internal fun activitySegments(activity: List<StreamItem>): List<ActivitySegment> =
-    activity.fold(mutableListOf<ActivitySegment>()) { segments, item ->
-        val previous = segments.lastOrNull()
-        if (previous != null &&
-            previous.label == item.activityLabel &&
-            previous.failed == item.activityFailed
-        ) {
-            segments[segments.lastIndex] = previous.copy(count = previous.count + 1)
-        } else {
-            segments += ActivitySegment(item.activityLabel, 1, item.activityFailed)
-        }
-        segments
+internal fun activitySegments(activity: List<StreamItem>): List<ActivitySegment> = buildList {
+    var start = 0
+    while (start < activity.size) {
+        val label = activity[start].activityLabel
+        val failed = activity[start].activityFailed
+        var end = start + 1
+        while (end < activity.size && activity[end].activityLabel == label &&
+            activity[end].activityFailed == failed) end++
+        add(ActivitySegment(label, activity.subList(start, end), failed))
+        start = end
     }
+}
 
 // Preserve every message as an independently keyed lazy item. Only process
 // events move: collect them under the last reply in this part of the turn.

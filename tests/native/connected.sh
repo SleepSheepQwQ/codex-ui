@@ -53,6 +53,8 @@ required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsabl
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
 required.add(("dev.codexui.ThemeUiTest", "offlineDemoKeepsOutputAndRestoresDraft"))
 required.add(("dev.codexui.ThemeUiTest", "processAndOutputToggleOnConsecutiveFrames"))
+required.add(("dev.codexui.ThemeUiTest", "newestActivityStaysVisibleWhileReviewingEarlierSteps"))
+required.add(("dev.codexui.ThemeUiTest", "activityTapsOnlyToggleTheirOwnGroupOrTheRightArrow"))
 required.add(("dev.codexui.ThemeUiTest", "offlineListPreviewsMarkdownAndKeepsSelectionSeparateFromPlayback"))
 required.add(("dev.codexui.ThemeUiTest", "menuNavigatesAndDismissesOnTheFirstFrame"))
 required.add(("dev.codexui.ThemeUiTest", "menuBackRestoresFocusAndLeavesSlashSuggestionsOpen"))

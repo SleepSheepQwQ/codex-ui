@@ -3,6 +3,7 @@ package dev.codexui.ui.conversation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -31,13 +33,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
@@ -50,11 +53,12 @@ import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.renderMarkdown
 import dev.codexui.ui.settings.touchHeight
+import dev.codexui.ui.settings.touchTarget
 
 internal class ConversationReadingState(val scroll: LazyListState) {
     // A tool-only row gets a new lazy key when the reply arrives. Track its
     // expansion by the tool's key, independently of the row and its position.
-    val expanded = mutableStateMapOf<String, Boolean>()
+    val expanded = mutableStateMapOf<String, ActivityExpansion>()
     val visibleOutputs = mutableStateMapOf<String, Boolean>()
 }
 
@@ -126,13 +130,16 @@ internal fun Conversation(
                 if (row.activity.isNotEmpty()) {
                     // The first activity keeps its key when a streaming reply appears.
                     val id = row.activity.first().key
-                    val open = expanded[id] == true
+                    val expansion = expanded[id] ?: ActivityExpansion.Closed
+                    val segments = activitySegments(row.activity)
                     val outcome = row.activity.first().turnId?.let { state.finishedTurns[it] }
-                    ActivityStrip(row, open, outcome) {
-                        if (open) expanded.remove(id) else expanded[id] = true
+                    ActivityStrip(row, expansion, outcome, segments) {
+                        if (it == ActivityExpansion.Closed) expanded.remove(id) else expanded[id] = it
                     }
-                    if (open) row.activity.forEach { item ->
-                        key(item.key) { ActivityDetail(item, visibleOutputs) }
+                    for (segment in segments) {
+                        if (expansion.shows(segment)) for (item in segment.items) {
+                            key(item.key) { ActivityDetail(item, visibleOutputs) }
+                        }
                     }
                 }
             }
@@ -178,12 +185,13 @@ private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean
 @Composable
 internal fun ActivityStrip(
     row: ConversationRow,
-    open: Boolean,
+    expansion: ActivityExpansion = ActivityExpansion.Closed,
     outcome: String? = null,
-    onToggle: () -> Unit,
+    segments: List<ActivitySegment> = activitySegments(row.activity),
+    onChange: (ActivityExpansion) -> Unit,
 ) = Sized(Element.ACTIVITY) {
     val colors = MaterialTheme.colorScheme
-    val segments = activitySegments(row.activity)
+    val allOpen = segments.all(expansion::shows)
     val status = when {
         outcome == "failed" -> "回合失败"
         outcome == "interrupted" -> "回合已中断"
@@ -195,42 +203,106 @@ internal fun ActivityStrip(
     }
     Surface(color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Row(
-            Modifier.testTag("activityStrip")
-                .clickable(role = Role.Button, onClickLabel = if (open) "收起过程" else "展开过程", onClick = onToggle)
-                .touchHeight()
-                .padding(horizontal = 10.dp, vertical = 5.dp),
+            Modifier.testTag("activityStrip").touchHeight().padding(start = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            // Group in execution order. Only the strip reads newest first, not the details.
+            ActivityLabels(segments.asReversed(), status, Modifier.weight(1f), expansion, onChange)
+            val action = if (allOpen) "收起过程" else "展开过程"
+            Box(
+                Modifier.testTag("activityToggleAll").size(touchTarget())
+                    .semantics { contentDescription = action }
+                    .clickable(role = Role.Button) {
+                        onChange(if (allOpen) ActivityExpansion.Closed else ActivityExpansion.All)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (allOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityLabel(
+    index: Int,
+    segment: ActivitySegment,
+    expansion: ActivityExpansion,
+    onChange: (ActivityExpansion) -> Unit,
+) = key(segment.items.first().key) {
+    val expandable = segment.expandable
+    val target = touchTarget()
+    val interaction = if (!expandable) Modifier else Modifier
+        .clickable(role = Role.Button) { onChange(expansion.toggle(segment)) }
+        .sizeIn(minWidth = target, minHeight = target)
+    Box(
+        Modifier.testTag("activitySegment:$index").semantics(mergeDescendants = true) {
+            contentDescription = "${segment.text} · ${if (segment.failed) "失败" else "成功"}"
+            if (expandable) selected = expansion.shows(segment)
+        }.then(interaction),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = if (segment.failed) activityRedContainer() else activityBlueContainer(),
+            contentColor = if (segment.failed) activityRedText() else activityBlueText(),
+        ) {
+            Text(segment.text, Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun ActivityLabels(
+    segments: List<ActivitySegment>,
+    status: String?,
+    modifier: Modifier,
+    expansion: ActivityExpansion,
+    onChange: (ActivityExpansion) -> Unit,
+) {
+    val hasHistory = segments.size > 1
+    val minHistory = touchTarget()
+    // Reserve the newest label's actual width, even while browsing older steps.
+    Layout(modifier = modifier, content = {
+        ActivityLabel(0, segments.first(), expansion, onChange)
+        if (hasHistory) {
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                Modifier.testTag("activityHistory").horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                segments.forEachIndexed { index, segment ->
-                    val segmentColor = if (segment.failed) activityRedContainer() else activityBlueContainer()
-                    val textColor = if (segment.failed) activityRedText() else activityBlueText()
-                    Surface(
-                        color = segmentColor,
-                        contentColor = textColor,
-                        modifier = Modifier
-                            .testTag("activitySegment:$index")
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "${segment.text} · ${if (segment.failed) "失败" else "成功"}"
-                            },
-                    ) {
-                        Text(
-                            segment.text,
-                            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                for (index in 1..segments.lastIndex) ActivityLabel(index, segments[index], expansion, onChange)
             }
-            if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
-            Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp))
+        }
+        if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
+    }) { children, constraints ->
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val gap = 2.dp.roundToPx()
+        val latest = children.first().measure(loose)
+        val note = if (status != null) children.last().measure(loose) else null
+        val room = width - latest.width
+        val historyMin = if (hasHistory) minHistory.roundToPx() + gap else 0
+        val noteSpace = if (note == null) 0 else note.width + 6.dp.roundToPx()
+        val wrapNote = note != null && room < historyMin + noteSpace
+        val wrapHistory = hasHistory && room < historyMin
+        val historyWidth = if (wrapHistory) width else room - gap - (if (wrapNote) 0 else noteSpace)
+        val history = if (hasHistory) children[1].measure(loose.copy(maxWidth = historyWidth)) else null
+        val line = maxOf(latest.height, if (wrapHistory) 0 else history?.height ?: 0,
+            if (wrapNote) 0 else note?.height ?: 0)
+        val rowsHeight = if (wrapHistory) line + gap + requireNotNull(history).height else line
+        val height = if (wrapNote) rowsHeight + gap + requireNotNull(note).height else rowsHeight
+        layout(width, height) {
+            latest.placeRelative(0, (line - latest.height) / 2)
+            if (history != null) {
+                if (wrapHistory) history.placeRelative(0, line + gap)
+                else history.placeRelative(latest.width + gap, (line - history.height) / 2)
+            }
+            if (note != null) {
+                if (wrapNote) note.placeRelative(0, rowsHeight + gap)
+                else note.placeRelative(width - note.width, (line - note.height) / 2)
+            }
         }
     }
 }
