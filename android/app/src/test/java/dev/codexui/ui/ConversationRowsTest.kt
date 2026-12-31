@@ -3,6 +3,7 @@ package dev.codexui.ui
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.ui.conversation.activitySegments
 import dev.codexui.ui.conversation.conversationRows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -44,5 +45,33 @@ class ConversationRowsTest {
         assertEquals(history, HistoryState.from(state.copy(items = mapOf(item.key to item), lastAgentText = "delta")))
         assertNotEquals(history, HistoryState.from(state.copy(checkedThreads = setOf("1"))))
         assertNotEquals(history, HistoryState.from(state.copy(threadsCursor = "p2")))
+    }
+
+    @Test fun activitySegmentsKeepOrderAndSplitBlueRedTransitions() {
+        val activity = listOf(
+            StreamItem("r1", "reasoning", turnId = "t"),
+            StreamItem("r2", "reasoning", turnId = "t"),
+            StreamItem("c1", "commandExecution", turnId = "t"),
+            StreamItem("c2", "commandExecution", turnId = "t", status = "failed", completed = true),
+            StreamItem("c3", "commandExecution", turnId = "t", status = "failed", completed = true),
+            StreamItem("c4", "commandExecution", turnId = "t", status = "completed", completed = true),
+            StreamItem("f1", "fileChange", turnId = "t"),
+        )
+        val segments = activitySegments(activity)
+        assertEquals(
+            listOf(
+                "推理" to false,
+                "命令" to false,
+                "命令" to true,
+                "命令" to false,
+                "文件变更" to false,
+            ),
+            segments.map { it.label to it.failed },
+        )
+        assertEquals(listOf(2, 1, 2, 1, 1), segments.map { it.count })
+        assertEquals(
+            listOf("推理 ×2", "命令", "命令 ×2", "命令", "文件变更"),
+            segments.map { it.text },
+        )
     }
 }

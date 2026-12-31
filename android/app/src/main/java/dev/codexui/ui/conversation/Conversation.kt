@@ -1,6 +1,7 @@
 package dev.codexui.ui.conversation
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
@@ -32,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -178,16 +183,17 @@ internal fun ActivityStrip(
     onToggle: () -> Unit,
 ) = Sized(Element.ACTIVITY) {
     val colors = MaterialTheme.colorScheme
-    val (status, color) = when {
-        outcome == "failed" -> "回合失败" to colors.errorContainer
-        outcome == "interrupted" -> "回合已中断" to colors.tertiaryContainer
-        row.activity.any { it.status == "failed" } -> "失败" to colors.errorContainer
-        row.activity.any { it.status == "declined" } -> "已拒绝" to colors.tertiaryContainer
-        row.activity.any { it.status == "interrupted" } -> "已中断" to colors.tertiaryContainer
-        row.activity.any { !it.completed } -> "进行中" to colors.surfaceVariant
-        else -> null to colors.surfaceVariant
+    val segments = activitySegments(row.activity)
+    val status = when {
+        outcome == "failed" -> "回合失败"
+        outcome == "interrupted" -> "回合已中断"
+        row.activity.any { it.status?.equals("declined", ignoreCase = true) == true } -> "已拒绝"
+        row.activity.any { it.status?.equals("interrupted", ignoreCase = true) == true } -> "已中断"
+        row.activity.any { it.activityFailed } -> "失败"
+        row.activity.any { !it.completed } -> "进行中"
+        else -> null
     }
-    Surface(color = color, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.testTag("activityStrip")
                 .clickable(role = Role.Button, onClickLabel = if (open) "收起过程" else "展开过程", onClick = onToggle)
@@ -196,13 +202,43 @@ internal fun ActivityStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(row.summary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium)
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                segments.forEachIndexed { index, segment ->
+                    val segmentColor = if (segment.failed) activityRedContainer() else activityBlueContainer()
+                    val textColor = if (segment.failed) activityRedText() else activityBlueText()
+                    Surface(
+                        color = segmentColor,
+                        contentColor = textColor,
+                        modifier = Modifier
+                            .testTag("activitySegment:$index")
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "${segment.text} · ${if (segment.failed) "失败" else "成功"}"
+                            },
+                    ) {
+                        Text(
+                            segment.text,
+                            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
             Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(16.dp))
         }
     }
 }
+
+private fun activityBlueContainer(): Color = Color(0xFFDCEBFF)
+private fun activityBlueText(): Color = Color(0xFF174A82)
+private fun activityRedContainer(): Color = Color(0xFFFFE0E0)
+private fun activityRedText(): Color = Color(0xFF8C1D2B)
 
 @Composable
 private fun ActivityDetail(

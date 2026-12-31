@@ -310,7 +310,10 @@ class DirectUiTest {
         server.sendFixture("fileStarted")
         server.sendFixture("completed")
         awaitState { it.lastTurnStatus == "completed" && it.items.size == 4 }
-        text("推理 · 命令 · 文件变更").assertIsDisplayed()
+        ui.onNodeWithTag("activitySegment:0").assertTextContains("推理")
+        ui.onNodeWithTag("activitySegment:1").assertTextContains("命令")
+        ui.onNodeWithTag("activitySegment:2").assertTextContains("文件变更")
+        ui.onNodeWithContentDescription("命令 · 失败").assertIsDisplayed()
         text("失败").assertIsDisplayed()
         text("echo demo").assertDoesNotExist()
         val reply = text("hello!").fetchSemanticsNode().boundsInRoot

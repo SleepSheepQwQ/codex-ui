@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -33,9 +32,7 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +77,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -125,7 +123,7 @@ private data class DrawerEntry(
 )
 
 @Composable
-private fun AppIcon(
+internal fun AppIcon(
     element: Element,
     icon: ImageVector,
     description: String,
@@ -153,7 +151,8 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     // Deliberately not saveable or persisted: the capability token only lives
     // for this connection and its automatic retries.
     var bearerToken by remember { mutableStateOf("") }
-    var draft by rememberSaveable { mutableStateOf("") }
+    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var commandDialog by remember { mutableStateOf<SlashCommand?>(null) }
     var destination by rememberSaveable { mutableStateOf(AppDestination.CHAT) }
     // Keep the active chat's position and open details while another page is shown.
     // Read-only previews own a separate state, even for the same thread.
@@ -161,8 +160,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val connected = state.connection == ConnectionStatus.CONNECTED
-    val canDemo = (state.connection == ConnectionStatus.DISCONNECTED || state.connection == ConnectionStatus.ERROR) &&
-        state.threadId == null && !state.deliveryUncertain
+    val canDemo = state.canDemo
     var showDemo by rememberSaveable(canDemo) { mutableStateOf(false) }
     if (canDemo && showDemo) {
         OfflineDemo(openDisplay, exit = { showDemo = false })
@@ -179,6 +177,31 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         }
     }
     BackHandler(drawerState.isOpen || destination != AppDestination.CHAT, onBack = ::goBack)
+
+    commandDialog?.let { command ->
+        CommandDialog(command, state, state.connection.label) { commandDialog = null }
+    }
+
+    fun executeCommand(action: CommandAction) {
+        // Recheck the live catalog and connection before dispatching a UI event.
+        if (commandMenu(draft.text, viewModel.state.value)?.action != action) return
+        when (action.command) {
+            SlashCommand.NEW -> viewModel.newThread()
+            SlashCommand.RESUME -> destination = AppDestination.HISTORY
+            SlashCommand.STOP -> viewModel.interrupt()
+            SlashCommand.MODEL -> if (action.argument.isEmpty()) destination = AppDestination.SETTINGS
+                else viewModel.selectModel(action.argument)
+            SlashCommand.EFFORT -> if (action.argument.isEmpty()) destination = AppDestination.SETTINGS
+                else viewModel.selectEffort(action.argument)
+            SlashCommand.SETTINGS -> destination = AppDestination.SETTINGS
+            SlashCommand.DISPLAY -> openDisplay()
+            SlashCommand.CONNECT -> destination = AppDestination.CONNECTION
+            SlashCommand.PLUGINS -> destination = AppDestination.PLUGINS
+            SlashCommand.DEMO -> showDemo = true
+            SlashCommand.STATUS, SlashCommand.HELP -> commandDialog = action.command
+        }
+        draft = TextFieldValue()
+    }
 
     val drawerEntries = remember {
         listOf(
@@ -312,16 +335,16 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             bottomBar = {
                 if (destination == AppDestination.CHAT) Composer(
                     draft = draft,
-                    busy = state.busy,
-                    enabled = state.canSend || (state.ready && state.busy && state.turnId != null &&
-                        draft.isBlank() && !state.resumeFailed),
+                    state = state,
+                    drawerOpen = drawerState.isOpen,
                     onDraftChange = { draft = it },
+                    onCommand = ::executeCommand,
                     onSend = {
-                        if (state.busy && draft.isBlank()) {
+                        val sent = draft.text
+                        if (state.busy && sent.isBlank()) {
                             viewModel.interrupt()
-                        } else {
-                            val sent = draft
-                            viewModel.send(sent) { if (draft == sent) draft = "" }
+                        } else if (commandMenu(sent, state) == null) {
+                            viewModel.send(messageText(sent)) { if (draft.text == sent) draft = TextFieldValue() }
                         }
                     },
                 )
@@ -961,7 +984,7 @@ private fun StatusDot(status: ConnectionStatus) {
 }
 
 @Composable
-private fun UsageSummary(state: ConversationState) {
+internal fun UsageSummary(state: ConversationState) {
     if (state.threadId == null) return
     val usage = state.usage
     val percent = usage?.usedPercent
@@ -987,42 +1010,6 @@ private fun UsageSummary(state: ConversationState) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Composer(
-    draft: String,
-    busy: Boolean,
-    enabled: Boolean,
-    onDraftChange: (String) -> Unit,
-    onSend: () -> Unit,
-) {
-    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.imePadding()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Sized(Element.INPUT) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    modifier = Modifier.weight(1f).testTag("composer").touchHeight(),
-                    minLines = 1,
-                    maxLines = 4,
-                    shape = RectangleShape,
-                    placeholder = { Text(if (busy) "可插话；留空则中断" else "输入消息") },
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            AppIcon(
-                Element.SEND, if (busy && draft.isBlank()) Icons.Default.Stop else Icons.Default.Send,
-                if (!busy) "发送" else if (draft.isBlank()) "中断" else "插话",
-                enabled = enabled && (busy || draft.isNotBlank()), onClick = onSend,
             )
         }
     }

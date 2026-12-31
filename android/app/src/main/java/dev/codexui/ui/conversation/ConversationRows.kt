@@ -29,6 +29,42 @@ internal data class ConversationRow(
         .joinToString(" · ") { (label, count) -> if (count == 1) label else "$label ×$count" }
 }
 
+internal data class ActivitySegment(
+    val label: String,
+    val count: Int,
+    val failed: Boolean,
+) {
+    val text: String get() = if (count == 1) label else "$label ×$count"
+}
+
+private val failedActivityStatuses = setOf(
+    "failed", "declined", "interrupted", "cancelled", "canceled", "error",
+)
+
+internal val StreamItem.activityFailed: Boolean
+    get() = status?.lowercase()?.let(failedActivityStatuses::contains) == true
+
+/**
+ * Compress adjacent activity items without losing their execution order.
+ *
+ * A later success/failure transition deliberately starts a new segment, so a
+ * strip can show blue/red/blue instead of collapsing the entire category into
+ * one misleading color.
+ */
+internal fun activitySegments(activity: List<StreamItem>): List<ActivitySegment> =
+    activity.fold(mutableListOf<ActivitySegment>()) { segments, item ->
+        val previous = segments.lastOrNull()
+        if (previous != null &&
+            previous.label == item.activityLabel &&
+            previous.failed == item.activityFailed
+        ) {
+            segments[segments.lastIndex] = previous.copy(count = previous.count + 1)
+        } else {
+            segments += ActivitySegment(item.activityLabel, 1, item.activityFailed)
+        }
+        segments
+    }
+
 // Preserve every message as an independently keyed lazy item. Only process
 // events move: collect them under the last reply in this part of the turn.
 internal fun conversationRows(items: Collection<StreamItem>): List<ConversationRow> = buildList {
