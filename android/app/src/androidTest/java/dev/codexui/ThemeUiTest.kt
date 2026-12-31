@@ -343,6 +343,7 @@ class ThemeUiTest {
 
     @Test
     fun floatingMenusAndDialogsAreVisibleAtTheirFinalState() {
+        ui.onNodeWithContentDescription("打开菜单").assertIsDisplayed()
         ui.mainClock.autoAdvance = false
         try {
             ui.onNodeWithContentDescription("打开菜单").performClick()
@@ -351,22 +352,24 @@ class ThemeUiTest {
             ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithText("显示与布局").performClick()
             ui.mainClock.advanceTimeByFrame()
+            val editor = ui.assertInstantWindow(ui.onNodeWithTag("elementPicker"))
             ui.onNodeWithTag("elementPicker").performClick()
             ui.mainClock.advanceTimeByFrame()
 
-            val option = ui.onNodeWithText("用户消息 · 100%")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
+            val item = ui.onNodeWithText("用户消息 · 100%")
+            val popup = ui.assertInstantWindow(item, parent = editor)
+            val option = item.fetchSemanticsNode().boundsInRoot
             ui.mainClock.advanceTimeBy(500)
-            assertEquals(option, ui.onNodeWithText("用户消息 · 100%").fetchSemanticsNode().boundsInRoot)
+            assertEquals(option, item.fetchSemanticsNode().boundsInRoot)
 
-            ui.onNodeWithText("用户消息 · 100%").performClick()
+            item.performClick()
             ui.mainClock.advanceTimeByFrame()
-            ui.onNodeWithText("用户消息 · 100%").assertDoesNotExist()
+            item.assertDoesNotExist()
+            ui.assertWindowRemoved(popup)
             ui.onNodeWithText("取消").performClick()
             ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithTag("elementPicker").assertDoesNotExist()
+            ui.assertWindowRemoved(editor)
             ui.onNodeWithContentDescription("返回对话").performClick()
             ui.mainClock.advanceTimeByFrame()
 
@@ -374,10 +377,11 @@ class ThemeUiTest {
             ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithContentDescription("执行命令").assertIsEnabled().performClick()
             ui.mainClock.advanceTimeByFrame()
-            ui.onNodeWithText("斜杠命令").assertIsDisplayed()
+            val help = ui.assertInstantWindow(ui.onNodeWithText("斜杠命令"))
             ui.onNodeWithText("关闭").performClick()
             ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithText("斜杠命令").assertDoesNotExist()
+            ui.assertWindowRemoved(help)
         } finally {
             ui.mainClock.autoAdvance = true
         }

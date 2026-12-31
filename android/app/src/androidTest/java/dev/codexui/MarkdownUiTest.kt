@@ -151,9 +151,11 @@ class MarkdownUiTest {
             }
             val link = ui.onNodeWithText("文档")
             link.performTouchInput { click() }
-            ui.onNodeWithText(url).assertIsDisplayed()
+            val confirm = ui.assertInstantWindow(ui.onNodeWithText(url))
             assertTrue(opened.isEmpty())
             ui.onNodeWithText("取消").performClick()
+            ui.onNodeWithText(url).assertDoesNotExist()
+            ui.assertWindowRemoved(confirm)
             assertTrue(opened.isEmpty())
         }
         ui.onNodeWithText("文档").performTouchInput { click() }

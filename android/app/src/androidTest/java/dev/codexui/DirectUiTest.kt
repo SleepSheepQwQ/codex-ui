@@ -6,13 +6,13 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.FrameMetrics
 import android.view.KeyEvent
+import android.view.View
 import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -408,12 +408,13 @@ class DirectUiTest {
         try {
             preview.performSemanticsAction(SemanticsActions.OnClick)
             ui.mainClock.advanceTimeByFrame()
-            title.assertIsDisplayed()
+            val window = ui.assertInstantWindow(title)
             text("正在加载预览…").assertIsDisplayed()
             text("暂无消息").assertDoesNotExist()
             text("关闭").performClick()
             ui.mainClock.advanceTimeByFrame()
             title.assertDoesNotExist()
+            ui.assertWindowRemoved(window)
         } finally {
             ui.mainClock.autoAdvance = true
         }
@@ -607,16 +608,30 @@ class DirectUiTest {
         awaitState { it.requests.size == 1 }
         // Only questions have a "later" button. Back dismisses this dialog
         // without submitting a decision and leaves the request inline.
-        val approval = text("pwd").assertIsDisplayed().fetchSemanticsNode()
-        val dialog = (approval.root as ViewRootForTest).view
-        // Activity focus can be lost before the dialog receives input. Target
-        // the actual window and still send just one system Back event.
+        val dialog = ui.assertInstantWindow(text("pwd"))
+        // Track both windows: a resumed Activity can still have no input focus.
         val activity = ui.activity
-        ui.waitUntil(10_000) { ui.runOnUiThread { dialog.hasWindowFocus() && !activity.hasWindowFocus() } }
+        fun awaitFocus(onDialog: Boolean) {
+            try {
+                ui.waitUntil(10_000) {
+                    ui.runOnUiThread {
+                        dialog.hasWindowFocus() == onDialog && activity.hasWindowFocus() != onDialog
+                    }
+                }
+            } finally {
+                ui.runOnUiThread {
+                    Log.i("CodexUiD8", "approval expectedDialogFocus=$onDialog " +
+                        "dialogFocus=${dialog.hasWindowFocus()} attached=${dialog.isAttachedToWindow} " +
+                        "activityFocus=${activity.hasWindowFocus()}")
+                }
+            }
+        }
+        awaitFocus(onDialog = true)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        ui.waitUntil(10_000) { ui.runOnUiThread { activity.hasWindowFocus() } }
+        awaitFocus(onDialog = false)
         ui.waitForIdle()
         text("pwd").assertDoesNotExist()
+        ui.assertWindowRemoved(dialog)
         text("命令审批 · 1 项待处理").assertIsDisplayed()
         server.assertIdle()
         openDrawer()
@@ -770,6 +785,7 @@ class DirectUiTest {
         awaitState { it.ready }
         server.sendFixture("questions")
         awaitState { it.requests.size == 1 }
+        val questions = ui.assertInstantWindow(text("提交"))
         text("提交").assertIsNotEnabled()
         text("B\nSecond").performScrollTo().performClick()
         text("提交").assertIsNotEnabled()
@@ -777,6 +793,7 @@ class DirectUiTest {
         text("提交").assertIsEnabled().performClick()
         server.expectFixture("answered")
         awaitState { it.requests.isEmpty() }
+        ui.assertWindowRemoved(questions)
         server.sendFixture("approval")
         awaitState { it.requests.size == 1 }
         text("pwd").assertIsDisplayed()
@@ -807,16 +824,19 @@ class DirectUiTest {
         awaitState { !it.loadingThreads && it.threads.size == 3 }
         icon("会话操作").performClick()
         text("全选").performClick()
-        fun openDelete() {
+        fun openDelete(): View {
             icon("会话操作").performClick()
             text("删除所选").performClick()
             text("删除").assertIsEnabled()
+            return ui.assertInstantWindow(text("永久删除会话？"))
         }
-        openDelete()
+        val confirmation = openDelete()
         server.sendFixture("archived")
         awaitState { it.checkedThreads == setOf("first", "second") }
         text("删除").assertIsNotEnabled()
         text("取消").performClick()
+        text("永久删除会话？").assertDoesNotExist()
+        ui.assertWindowRemoved(confirmation)
         server.assertIdle()
 
         openDelete()
@@ -849,6 +869,7 @@ class DirectUiTest {
         navigate("对话列表")
         icon("会话菜单").performClick()
         text("配置").performClick()
+        val configuration = ui.assertInstantWindow(text("会话配置"))
         text("模型：base").assertIsDisplayed()
         text("模型：base").performClick()
         text("m").performClick()
@@ -857,6 +878,7 @@ class DirectUiTest {
         text("high").performClick()
         text("保存").performClick()
         awaitState { it.threadChoices["t"]?.model == "m" && it.threadChoices["t"]?.effort == "high" }
+        ui.assertWindowRemoved(configuration)
 
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")

@@ -3,11 +3,18 @@
 set -euo pipefail
 cd android
 adb logcat -c
-metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I "*:S" | tee stream-metrics.txt; }
+metrics() {
+    {
+        adb shell dumpsys window -a | tr -d '\r' | grep -F 'Animation settings:'
+        adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I "*:S"
+    } | tee stream-metrics.txt
+}
 trap metrics EXIT
 gradle -PcodexPreview=instant connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
+# API 34 WindowManager reports both the configured scales and any global override.
+grep -Eq '^ *Animation settings: disabled=false window=1\.0 transition=1\.0 animator=1\.0$' stream-metrics.txt
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
 # Require actual frame reports, not a speed threshold on a shared emulator.
 grep -Eq '^rows=200 frames=[1-9][0-9]* p95Us=[1-9][0-9]* droppedReports=[0-9]+$' stream-metrics.txt

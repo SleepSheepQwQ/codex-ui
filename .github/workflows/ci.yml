@@ -147,8 +147,10 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          # The offline suite needs real window focus but no Google services.
+          target: default
           profile: pixel_5
+          disable-animations: false
           enable-hw-keyboard: true
           disable-spellchecker: true
           script: bash tests/native/connected.sh
