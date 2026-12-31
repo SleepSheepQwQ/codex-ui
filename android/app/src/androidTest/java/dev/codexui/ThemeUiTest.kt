@@ -307,6 +307,7 @@ class ThemeUiTest {
         ui.mainClock.autoAdvance = false
         try {
             ui.onNodeWithContentDescription("打开菜单").performClick()
+            ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithTag("drawer:设置").performClick()
             ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithText("显示与布局").performClick()
