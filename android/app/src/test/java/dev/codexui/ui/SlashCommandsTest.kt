@@ -56,6 +56,10 @@ class SlashCommandsTest {
 
     @Test
     fun modelAndEffortArgumentsCompleteByIdAndRejectUnknownValues() {
+        val empty = checkNotNull(commandMenu("/model ", connected))
+        assertEquals(listOf("/model gpt-5", "/model kimi-k2"), empty.choices.map { it.text })
+        assertNull(empty.action)
+
         val model = checkNotNull(commandMenu("/model ki", connected))
         assertEquals(listOf("/model kimi-k2"), model.choices.map { it.text })
         assertNull(model.action)

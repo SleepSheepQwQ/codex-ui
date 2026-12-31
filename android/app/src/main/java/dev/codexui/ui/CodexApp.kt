@@ -3,6 +3,7 @@ package dev.codexui.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,20 +25,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,34 +40,33 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -100,27 +93,11 @@ import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 import dev.codexui.ui.settings.touchTarget
 import dev.codexui.ui.settings.PluginPage
-import kotlinx.coroutines.launch
 
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     AppDisplay { openDisplay -> AppContent(viewModel, openDisplay) }
 }
-
-private enum class AppDestination {
-    CHAT,
-    HISTORY,
-    CONNECTION,
-    SETTINGS,
-    PLUGINS,
-}
-
-private data class DrawerEntry(
-    val label: String,
-    val icon: ImageVector,
-    val destination: AppDestination,
-    val element: Element,
-)
 
 @Composable
 internal fun AppIcon(
@@ -141,7 +118,7 @@ internal fun AppIcon(
     ) { Icon(icon, contentDescription = description) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -157,8 +134,9 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     // Keep the active chat's position and open details while another page is shown.
     // Read-only previews own a separate state, even for the same thread.
     val chatReading = rememberConversationReadingState(state)
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    val pageFocus = remember { FocusRequester() }
+    var restorePageFocus by remember { mutableStateOf(false) }
     val connected = state.connection == ConnectionStatus.CONNECTED
     val canDemo = state.canDemo
     var showDemo by rememberSaveable(canDemo) { mutableStateOf(false) }
@@ -166,9 +144,16 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         OfflineDemo(openDisplay, exit = { showDemo = false })
         return
     }
+    // Restore only on dismissal, after the modal focus group has left composition.
+    LaunchedEffect(drawerOpen) {
+        if (!drawerOpen && restorePageFocus) {
+            restorePageFocus = false
+            pageFocus.restoreFocusedChild()
+        }
+    }
     fun goBack() {
-        if (drawerState.isOpen) {
-            scope.launch { drawerState.close() }
+        if (drawerOpen) {
+            drawerOpen = false
         } else if (destination == AppDestination.HISTORY &&
             state.checkedThreads.isNotEmpty() && !state.batchRunning) {
             viewModel.checkThreads(emptySet())
@@ -176,7 +161,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             destination = AppDestination.CHAT
         }
     }
-    BackHandler(drawerState.isOpen || destination != AppDestination.CHAT, onBack = ::goBack)
+    BackHandler(drawerOpen || destination != AppDestination.CHAT, onBack = ::goBack)
 
     commandDialog?.let { command ->
         CommandDialog(command, state, state.connection.label) { commandDialog = null }
@@ -203,15 +188,6 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         draft = TextFieldValue()
     }
 
-    val drawerEntries = remember {
-        listOf(
-            DrawerEntry("新建对话", Icons.Default.Add, AppDestination.CHAT, Element.NEW),
-            DrawerEntry("对话列表", Icons.Default.List, AppDestination.HISTORY, Element.HISTORY),
-            DrawerEntry("连接管理", Icons.Default.Link, AppDestination.CONNECTION, Element.CONNECTION_BUTTON),
-            DrawerEntry("设置", Icons.Default.Settings, AppDestination.SETTINGS, Element.SETTINGS_BUTTON),
-            DrawerEntry("插件", Icons.Default.Extension, AppDestination.PLUGINS, Element.PLUGINS_BUTTON),
-        )
-    }
     val title = when (destination) {
         AppDestination.HISTORY -> "历史会话"
         AppDestination.CONNECTION -> "连接管理"
@@ -241,70 +217,19 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             },
         )
     }
-    fun handleDrawerClick(entry: DrawerEntry) {
-        destination = entry.destination
-        scope.launch { drawerState.close() }
-        if (entry.destination == AppDestination.CHAT && state.ready && !state.pendingChoice) {
-            viewModel.newThread()
-        }
+    fun navigate(target: AppDestination) {
+        // A second tap before the next frame must not start a second thread.
+        if (!drawerOpen || !target.available(viewModel.state.value)) return
+        if (destination != target) restorePageFocus = false
+        drawerOpen = false
+        destination = target
+        if (target == AppDestination.CHAT) viewModel.newThread()
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerShape = RectangleShape,
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                // Reserve a dismissible scrim even below the standard 360 dp sheet width.
-                modifier = Modifier
-                    .widthIn(max = 400.dp)
-                    .fillMaxWidth(0.9f)
-                    .testTag("drawer"),
-            ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 16.dp)
-                        .testTag("drawerList"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    item {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text("Codex UI", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                if (connected) state.connection.label
-                                else "${state.connection.label} · 连接后可新建和查看对话",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
-                    items(drawerEntries, key = { it.destination.name }) { entry ->
-                        val enabled = when (entry.destination) {
-                            AppDestination.CHAT -> state.ready && !state.pendingChoice
-                            AppDestination.HISTORY -> connected && !state.batchRunning
-                            else -> true
-                        }
-                        Sized(entry.element) {
-                            NavigationDrawerItem(
-                                label = { Text(entry.label) },
-                                icon = { Icon(entry.icon, contentDescription = null) },
-                                // New conversation is an action, not the currently open chat.
-                                selected = destination == entry.destination && destination != AppDestination.CHAT,
-                                shape = RectangleShape,
-                                onClick = { if (enabled) handleDrawerClick(entry) },
-                                modifier = Modifier
-                                    .testTag("drawer:${entry.label}")
-                                    .touchHeight()
-                                    .alpha(if (enabled) 1f else 0.38f)
-                                    .then(if (enabled) Modifier else Modifier.semantics { disabled() }),
-                            )
-                        }
-                    }
-                }
-            }
-        },
-    ) {
+    Box(Modifier.fillMaxSize()) {
         Scaffold(
+            modifier = Modifier.focusRequester(pageFocus).focusGroup()
+                .then(if (drawerOpen) Modifier.clearAndSetSemantics {} else Modifier),
             topBar = {
                 CenterAlignedTopAppBar(
                     title = {
@@ -313,8 +238,9 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                         }
                     },
                     navigationIcon = {
-                        AppIcon(Element.DRAWER, Icons.Default.Menu, "打开菜单") {
-                            scope.launch { drawerState.open() }
+                        NavigationIcon(Element.DRAWER, Icons.Default.Menu, "打开菜单") {
+                            restorePageFocus = pageFocus.saveFocusedChild()
+                            drawerOpen = true
                         }
                     },
                     actions = {
@@ -322,7 +248,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                         if (destination != AppDestination.CHAT) {
                             val selecting = destination == AppDestination.HISTORY &&
                                 state.checkedThreads.isNotEmpty() && !state.batchRunning
-                            AppIcon(
+                            NavigationIcon(
                                 Element.BACK,
                                 Icons.Default.Close,
                                 if (selecting) "退出多选" else "返回对话",
@@ -336,7 +262,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                 if (destination == AppDestination.CHAT) Composer(
                     draft = draft,
                     state = state,
-                    drawerOpen = drawerState.isOpen,
+                    drawerOpen = drawerOpen,
                     onDraftChange = { draft = it },
                     onCommand = ::executeCommand,
                     onSend = {
@@ -356,7 +282,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     .padding(padding),
             ) {
                 if (!connected && destination == AppDestination.CHAT) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.focusRestorer().verticalScroll(rememberScrollState())) {
                         connectionBar()
                         if (canDemo) {
                             OutlinedButton(
@@ -420,7 +346,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     )
                 }
                 when (destination) {
-                    AppDestination.CONNECTION -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AppDestination.CONNECTION -> Column(Modifier.focusRestorer().verticalScroll(rememberScrollState())) {
                         connectionBar()
                     }
                     AppDestination.SETTINGS -> Settings(
@@ -459,6 +385,17 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     }
                 }
             }
+        }
+        if (drawerOpen) {
+            NavigationMenu(
+                destination = destination,
+                status = if (connected) state.connection.label
+                    else "${state.connection.label} · 连接后可新建和查看对话",
+                canCreate = AppDestination.CHAT.available(state),
+                canBrowse = AppDestination.HISTORY.available(state),
+                onDismiss = { drawerOpen = false },
+                onNavigate = ::navigate,
+            )
         }
     }
 }

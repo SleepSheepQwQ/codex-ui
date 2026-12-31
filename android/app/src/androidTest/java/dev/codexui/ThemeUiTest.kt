@@ -29,6 +29,7 @@ import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -221,6 +223,86 @@ class ThemeUiTest {
     }
 
     @Test
+    fun menuNavigatesAndDismissesOnTheFirstFrame() {
+        val menu = ui.onNodeWithContentDescription("打开菜单")
+        val sheet = ui.onNodeWithTag("drawer")
+        val scrim = ui.onNodeWithTag("drawerScrim")
+        val settings = ui.onNodeWithTag("drawer:设置")
+        val input = ui.onNodeWithTag("composer")
+        fun checkClosed() {
+            sheet.assertDoesNotExist()
+            scrim.assertDoesNotExist()
+            settings.assertDoesNotExist()
+        }
+        fun open() {
+            menu.performSemanticsAction(SemanticsActions.OnClick)
+            ui.mainClock.advanceTimeByFrame()
+            sheet.assertIsDisplayed()
+            scrim.assertIsDisplayed()
+            settings.assertIsDisplayed().assertIsEnabled()
+            // Background actions must not be reachable through accessibility.
+            menu.assertDoesNotExist()
+            input.assertDoesNotExist()
+        }
+
+        checkClosed()
+        ui.mainClock.autoAdvance = false
+        try {
+            open()
+            val first = sheet.fetchSemanticsNode().boundsInRoot
+            val firstItem = settings.fetchSemanticsNode().boundsInRoot
+            assertEquals(0f, first.left, 1f)
+            assertEquals(first.right, scrim.fetchSemanticsNode().boundsInRoot.left, 1f)
+            settings.performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            checkClosed()
+            ui.onNodeWithText("显示与布局").assertIsDisplayed()
+            ui.onNodeWithContentDescription("返回对话").performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            input.assertIsDisplayed()
+            ui.onNodeWithText("显示与布局").assertDoesNotExist()
+
+            open()
+            ui.mainClock.advanceTimeBy(500)
+            assertEquals(first, sheet.fetchSemanticsNode().boundsInRoot)
+            assertEquals(firstItem, settings.fetchSemanticsNode().boundsInRoot)
+            scrim.performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            checkClosed()
+            input.performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            input.assertIsFocused()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun menuBackRestoresFocusAndLeavesSlashSuggestionsOpen() {
+        val input = ui.onNodeWithTag("composer")
+        val menu = ui.onNodeWithContentDescription("打开菜单")
+        fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        val endpoint = ui.onNodeWithTag("endpoint")
+        endpoint.performClick().assertIsFocused()
+        menu.performClick()
+        ui.onNodeWithTag("drawer:新建对话").assertIsNotEnabled().performTouchInput { click() }
+        ui.onNodeWithTag("drawer").assertIsDisplayed()
+        back()
+        endpoint.assertIsFocused()
+
+        input.performTextReplacement("/help")
+        ui.onNodeWithTag("commandMenu").assertIsDisplayed()
+        menu.performClick()
+        back()
+        ui.onNodeWithTag("drawerScrim").assertDoesNotExist()
+        ui.onNodeWithTag("commandMenu").assertIsDisplayed()
+        input.assertIsFocused().assertTextContains("/help")
+        back()
+        ui.onNodeWithTag("commandMenu").assertDoesNotExist()
+        input.assertTextContains("/help")
+    }
+
+    @Test
     fun drawerItemsRespectIndependentScaleAndTouchTargets() {
         val scale = mutableStateOf(DisplayScale())
         ui.activityRule.scenario.onActivity { activity ->
@@ -261,8 +343,7 @@ class ThemeUiTest {
             }
         }
         ui.onNodeWithContentDescription("打开菜单").performClick()
-        ui.onNodeWithTag("drawerList").performScrollToKey("PLUGINS")
-        ui.onNodeWithTag("drawer:插件").assertIsDisplayed().assertIsEnabled().performClick()
+        ui.onNodeWithTag("drawer:插件").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         ui.onNodeWithText("插件脚本").assertIsDisplayed()
     }
 

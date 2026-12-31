@@ -141,10 +141,18 @@ class DirectUiTest {
     @Test
     fun newThreadsRemainVisibleBeforeIndexing() {
         for (id in listOf("A", "B")) {
-            navigate("新建对话")
+            if (id == "A") {
+                openDrawer()
+                // Two activations in one dispatch must still produce just one thread/start.
+                drawer("新建对话").performSemanticsAction(SemanticsActions.OnClick) { click ->
+                    click()
+                    click()
+                }
+            } else navigate("新建对话")
             server.reply("thread/start", """{"thread":{"id":"$id","name":"Local $id","cwd":"/example"}}""")
             server.reply("thread/list", """{"data":[{"id":"t","name":"Device history"}]}""")
             awaitState { it.ready && !it.loadingThreads && it.threadId == id }
+            server.assertIdle()
         }
         navigate("对话列表")
         text("Device history").assertIsDisplayed()
@@ -529,7 +537,8 @@ class DirectUiTest {
         // The focused editor can also expose a separate cursor-handle root.
         ui.onNode(isRoot() and hasAnyDescendant(hasTestTag("drawer")))
             .performTouchInput { click(Offset(width - 4f, center.y)) }
-        drawer("连接管理").assertIsNotDisplayed()
+        drawer("连接管理").assertDoesNotExist()
+        ui.onNodeWithTag("drawerScrim").assertDoesNotExist()
         input.assertIsFocused().assertTextContains("draft")
         server.assertIdle()
 
@@ -538,7 +547,8 @@ class DirectUiTest {
         text("断开连接").assertIsDisplayed()
         openDrawer()
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        drawer("设置").assertIsNotDisplayed()
+        drawer("设置").assertDoesNotExist()
+        ui.onNodeWithTag("drawerScrim").assertDoesNotExist()
         text("断开连接").assertIsDisplayed()
 
         openDrawer()

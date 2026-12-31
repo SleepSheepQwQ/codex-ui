@@ -16,7 +16,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConversationState
@@ -24,6 +26,7 @@ import dev.codexui.plugin.PluginDefinition
 import dev.codexui.ui.ScaledMenu
 import dev.codexui.ui.plugin.PluginEditor
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun Settings(
     openDisplay: () -> Unit,
@@ -32,7 +35,7 @@ fun Settings(
     selectEffort: (String) -> Unit,
 ) = Sized(Element.SETTINGS) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        Modifier.fillMaxWidth().focusRestorer().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         OutlinedButton(onClick = openDisplay, modifier = Modifier.fillMaxWidth()) { Text("显示与布局") }
@@ -57,6 +60,7 @@ fun Settings(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PluginPage(
     plugins: List<PluginDefinition>,
@@ -69,7 +73,7 @@ fun PluginPage(
     onStopPlugin: (String) -> Unit,
 ) = Sized(Element.PLUGINS) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        Modifier.fillMaxWidth().focusRestorer().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         PluginEditor(

@@ -76,7 +76,7 @@ internal fun commandMenu(text: String, state: ConversationState): CommandMenu? {
                 Completion(prefix + it, if (it == state.effort) "当前强度" else "切换强度")
             }
         }
-        val exact = argument.isNotEmpty() &&
+        val exact = if (argument.isEmpty()) null else
             choices.firstOrNull { it.text.equals(prefix + argument, ignoreCase = true) }
                 ?.text
                 ?.removePrefix(prefix)

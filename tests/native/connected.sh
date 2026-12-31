@@ -39,6 +39,8 @@ required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsabl
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
 required.add(("dev.codexui.ThemeUiTest", "offlineDemoKeepsOutputAndRestoresDraft"))
 required.add(("dev.codexui.ThemeUiTest", "offlineListPreviewsMarkdownAndKeepsSelectionSeparateFromPlayback"))
+required.add(("dev.codexui.ThemeUiTest", "menuNavigatesAndDismissesOnTheFirstFrame"))
+required.add(("dev.codexui.ThemeUiTest", "menuBackRestoresFocusAndLeavesSlashSuggestionsOpen"))
 required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
 required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
