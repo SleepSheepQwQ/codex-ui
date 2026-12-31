@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       full_validation:
-        description: "native/* 手动运行默认仅 JVM 单测；勾选才运行完整验证"
+        description: "dev 手动运行默认仅 JVM 单测；勾选才运行完整验证"
         type: boolean
         default: false
       compare_performance:
@@ -22,10 +22,10 @@ permissions:
 jobs:
   contract:
     name: app-server-contract
-    # Only manual native/* runs default to unit tests. Never relax a PR or release.
+    # Only manual dev runs default to unit tests. Never relax a PR or release.
     if: &full_validation >-
       github.event_name != 'workflow_dispatch' ||
-      !startsWith(github.ref, 'refs/heads/native/') ||
+      github.ref != 'refs/heads/dev' ||
       inputs.full_validation || inputs.compare_performance
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -143,7 +143,7 @@ jobs:
     name: android-jvm-unit
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      startsWith(github.ref, 'refs/heads/native/') &&
+      github.ref == 'refs/heads/dev' &&
       !inputs.full_validation && !inputs.compare_performance
     runs-on: ubuntu-latest
     timeout-minutes: 10
