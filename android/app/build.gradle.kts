@@ -16,8 +16,8 @@ android {
         applicationId = "dev.codexui"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "1.1.24"
+        versionCode = 26
+        versionName = "1.1.25"
         manifestPlaceholders["appLabel"] = "Codex UI"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,10 +27,11 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (previewDebug in listOf("true", "layout", "demo")) {
+            if (previewDebug in listOf("true", "layout", "demo", "markdown")) {
                 applicationIdSuffix = if (previewDebug == "true") ".preview" else ".preview.$previewDebug"
                 versionNameSuffix = "-preview"
                 manifestPlaceholders["appLabel"] = when (previewDebug) {
+                    "markdown" -> "Codex UI Markdown"
                     "demo" -> "Codex UI Demo"
                     "layout" -> "Codex UI Layout"
                     else -> "Codex UI Preview"
@@ -44,6 +45,7 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging.resources.merges += "META-INF/LICENSE.txt"
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
@@ -68,6 +70,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.commonmark:commonmark:0.32.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.32.0")
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.24")
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.7.4")

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -52,6 +54,17 @@ internal fun DisplayEditor(
             Column(Modifier.padding(12.dp)) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     Text("显示与布局", style = MaterialTheme.typography.titleLarge)
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("markdownToggle")
+                            .toggleable(scale.renderMarkdown, role = Role.Switch) {
+                                onChange(scale.copy(renderMarkdown = it))
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(scale.renderMarkdown, onCheckedChange = null)
+                        Text(if (scale.renderMarkdown) "Codex 回复 · 渲染 Markdown" else "Codex 回复 · 显示原文")
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(scale.adaptive, { onChange(scale.copy(adaptive = it)) })
                         Text("自适应窗口 · 保留系统字号")

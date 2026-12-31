@@ -36,6 +36,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -107,6 +108,44 @@ class ThemeUiTest {
     }
 
     @Test
+    fun offlineListPreviewsMarkdownAndKeepsSelectionSeparateFromPlayback() {
+        fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("离线体验").performClick()
+        ui.onNodeWithText("暂停").performClick()
+        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithText("查看输出").performClick()
+        ui.onNodeWithContentDescription("示例列表").performClick()
+        ui.onNodeWithTag("threadTitle:format").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodes(hasText("50 秒")).fetchSemanticsNodes().size == 1 }
+        ui.onNodeWithTag("replyTable").assertIsDisplayed()
+        ui.onNodeWithContentDescription("复制代码").assertIsDisplayed()
+        ui.onNodeWithText("关闭").performClick()
+        ui.onNodeWithTag("threadTitle:failure").performClick()
+        ui.onNodeWithText("回合失败").assertIsDisplayed()
+        ui.onNodeWithText("关闭").performClick()
+        ui.onNodeWithTag("threadTitle:offline-demo").performTouchInput { longClick() }
+        val list = ui.onNodeWithTag("threadList")
+        list.performScrollToKey("thread:case-200")
+        ui.onNodeWithTag("threadTitle:case-200").performClick()
+        ui.onNodeWithTag("threadCheck:case-200").assertIsOn()
+        list.performScrollToKey("actions")
+        ui.onNodeWithTag("threadCheck:offline-demo").assertIsOn()
+        ui.onNodeWithText("已选 2 个会话").assertIsDisplayed()
+        ui.onNodeWithContentDescription("会话操作").performClick()
+        ui.onNodeWithText("归档所选").assertDoesNotExist()
+        ui.onNodeWithText("删除所选").assertDoesNotExist()
+        ui.onNodeWithText("全选").performClick()
+        ui.onNodeWithText("已选 200 个会话").assertIsDisplayed()
+        back()
+        ui.onNodeWithTag("threadCheck:offline-demo").assertDoesNotExist()
+        back()
+        ui.onNodeWithText("继续").assertIsDisplayed()
+        ui.onNodeWithText("收起输出").assertIsDisplayed()
+        ui.onNodeWithContentDescription("退出体验").performClick()
+        ui.onNodeWithContentDescription("发送").assertIsNotEnabled()
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 31)
     fun previewWindowAndControlsFollowNightMode() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -116,6 +155,7 @@ class ThemeUiTest {
             "dev.codexui.preview" to "Codex UI Preview",
             "dev.codexui.preview.layout" to "Codex UI Layout",
             "dev.codexui.preview.demo" to "Codex UI Demo",
+            "dev.codexui.preview.markdown" to "Codex UI Markdown",
         )
         assumeTrue(context.packageName in labels)
         assertEquals("${context.packageName}.test", instrumentation.context.packageName)

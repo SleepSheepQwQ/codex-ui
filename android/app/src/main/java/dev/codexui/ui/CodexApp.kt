@@ -472,13 +472,13 @@ internal data class HistoryState(
 @Composable
 internal fun ThreadList(
     state: HistoryState,
-    onRefresh: () -> Unit,
-    onMore: () -> Unit,
+    onRefresh: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
     onPreview: (ThreadSummary, (ConversationState) -> Unit) -> Unit,
     onCheck: (Set<String>) -> Unit,
-    onProcessChecked: (ThreadOperation, Set<String>) -> Unit,
-    onConfigure: (String?, ThreadChoice) -> Unit,
-    onSelect: (ThreadSummary) -> Unit,
+    onProcessChecked: ((ThreadOperation, Set<String>) -> Unit)? = null,
+    onConfigure: ((String?, ThreadChoice) -> Unit)? = null,
+    onSelect: ((ThreadSummary) -> Unit)? = null,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     // Decide once for both sections, including the space needed *after* a
     // long press. Toggling selection must not move the trailing actions.
@@ -507,7 +507,7 @@ internal fun ThreadList(
                 confirmButton = { TextButton(onClick = { preview = null }) { Text("关闭") } },
             )
         }
-        configuring?.let { thread ->
+        if (onConfigure != null) configuring?.let { thread ->
             val choice = draftChoice
             AlertDialog(
                 onDismissRequest = {
@@ -549,7 +549,7 @@ internal fun ThreadList(
                 },
             )
         }
-        deleteTargets?.let { targets ->
+        if (onProcessChecked != null) deleteTargets?.let { targets ->
             val unchanged = targets == state.checkedThreads
             AlertDialog(
                 onDismissRequest = { deleteTargets = null },
@@ -606,7 +606,7 @@ internal fun ThreadList(
                             expanded = actionsExpanded,
                             onDismissRequest = { actionsExpanded = false },
                         ) {
-                            DropdownMenuItem(
+                            if (onRefresh != null) DropdownMenuItem(
                                 text = { Text("刷新") },
                                 enabled = !state.loadingThreads && !state.batchRunning,
                                 onClick = {
@@ -630,7 +630,7 @@ internal fun ThreadList(
                                     onCheck(emptySet())
                                 },
                             )
-                            DropdownMenuItem(
+                            if (onProcessChecked != null) DropdownMenuItem(
                                 text = { Text("归档所选") },
                                 enabled = selectedCount > 0 && actionsEnabled,
                                 onClick = {
@@ -638,7 +638,7 @@ internal fun ThreadList(
                                     onProcessChecked(ThreadOperation.ARCHIVE, state.checkedThreads)
                                 },
                             )
-                            DropdownMenuItem(
+                            if (onProcessChecked != null) DropdownMenuItem(
                                 text = { Text("删除所选") },
                                 enabled = selectedCount > 0 && actionsEnabled,
                                 onClick = {
@@ -653,6 +653,7 @@ internal fun ThreadList(
             val row: @Composable (ThreadSummary, Boolean) -> Unit = { thread, isNew ->
                 val selected = thread.id == state.threadId
                 val checked = thread.id in state.checkedThreads
+                val showPreview = { onPreview(thread) { preview = it } }
                 val toggle = {
                     onCheck(if (checked) state.checkedThreads - thread.id else state.checkedThreads + thread.id)
                 }
@@ -682,7 +683,13 @@ internal fun ThreadList(
                                 role = Role.Button,
                                 onLongClickLabel = "多选会话",
                                 onLongClick = if (actionsEnabled) toggle else null,
-                                onClick = { if (selectedCount > 0) toggle() else onSelect(thread) },
+                                onClick = {
+                                    when {
+                                        selectedCount > 0 -> toggle()
+                                        onSelect != null -> onSelect(thread)
+                                        else -> showPreview()
+                                    }
+                                },
                             ).touchHeight(),
                     ) {
                         Column(
@@ -709,7 +716,7 @@ internal fun ThreadList(
                             }
                         }
                     }
-                    Box {
+                    if (onConfigure != null) Box {
                         var menuExpanded by remember(thread.id) { mutableStateOf(false) }
                         AppIcon(Element.MENU, Icons.Default.MoreVert, "会话菜单", actionsEnabled, compact) { menuExpanded = true }
                         if (menuExpanded) ScaledMenu(
@@ -729,7 +736,6 @@ internal fun ThreadList(
                             )
                         }
                     }
-                    val showPreview = { onPreview(thread) { preview = it } }
                     if (compact) {
                         AppIcon(Element.PREVIEW, Icons.Default.Visibility, "预览", actionsEnabled, compact = true, onClick = showPreview)
                     } else Sized(Element.PREVIEW) {
@@ -758,7 +764,7 @@ internal fun ThreadList(
             if (state.newThreads.isEmpty() && state.threads.isEmpty() && !state.loadingThreads && !state.creatingThread) {
                 item(key = "empty", contentType = "empty") { Text("暂无历史会话") }
             }
-            if (state.threadsCursor != null) {
+            if (state.threadsCursor != null && onMore != null) {
                 item(key = "more", contentType = "more") {
                     TextButton(
                         enabled = !state.loadingThreads && !state.batchRunning,

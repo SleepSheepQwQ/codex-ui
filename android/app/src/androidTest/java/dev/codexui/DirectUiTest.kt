@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -78,6 +79,10 @@ class DirectUiTest {
 
     private fun icon(description: String) = ui.onNodeWithContentDescription(description)
     private fun text(value: String) = ui.onNodeWithText(value)
+    private fun rendered(value: String) {
+        ui.waitUntil(10_000) { ui.onAllNodes(hasText(value)).fetchSemanticsNodes().size == 1 }
+        text(value).assertIsDisplayed()
+    }
     private fun compose(message: String) =
         ui.onNodeWithTag("composer").performTextReplacement(message)
     private fun drawer(label: String) = ui.onNodeWithTag("drawer:$label")
@@ -338,10 +343,19 @@ class DirectUiTest {
         awaitState { it.lastAgentText == "hello" && it.items.values.first().output == "first second" }
         text("hello").assertIsDisplayed()
         text("first second").assertIsDisplayed()
+        server.send("""{"method":"item/agentMessage/delta","params":{
+            "threadId":"t","turnId":"r","itemId":"i","delta":" **世界**"}}""")
+        awaitState { it.lastAgentText == "hello **世界**" }
+        rendered("hello 世界")
+        text("first second").assertIsDisplayed()
         strip.performClick()
         server.send("""{"method":"turn/completed","params":{"threadId":"t",
-            "turn":{"id":"r","status":"interrupted","items":[]}}}""")
+            "turn":{"id":"r","status":"interrupted","items":[
+            {"type":"agentMessage","id":"i","text":"hello **修正**"}]}}}""")
         awaitState { !it.busy }
+        rendered("hello 修正")
+        text("hello 世界").assertDoesNotExist()
+        assertEquals("hello **修正**", model.state.value.lastAgentText)
         text("回合已中断").assertIsDisplayed()
         text("first second").assertDoesNotExist()
         strip.performClick()
@@ -376,12 +390,13 @@ class DirectUiTest {
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
-            {"id":"reply","type":"agentMessage","text":"saved reply"}]}]}"""
+            {"id":"reply","type":"agentMessage","text":"saved **reply**"}]}],"nextCursor":"older"}"""
         navigate("对话列表")
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
         awaitState { it.ready }
+        rendered("saved reply")
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
@@ -394,7 +409,7 @@ class DirectUiTest {
         server.reply("thread/resume", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
         awaitState { it.ready && it.threadId == "t" }
-        text("saved reply").assertIsDisplayed()
+        rendered("saved reply")
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         ui.onNodeWithTag("activityStrip").performClick()
@@ -415,6 +430,14 @@ class DirectUiTest {
         text("关闭").performClick()
         icon("返回对话").performClick()
         text("ok").assertIsDisplayed()
+        ui.onNodeWithTag("activityStrip").performClick()
+        text("加载更早回合").performScrollTo().performClick()
+        server.reply("thread/turns/list", """{"data":[{"id":"older","status":"completed","items":[
+            {"id":"reply","type":"agentMessage","text":"# Older reply"}]}]}""")
+        awaitState { it.historyCursor == null && it.items.size == 3 }
+        ui.onNodeWithTag("conversation").performScrollToIndex(1)
+        rendered("Older reply")
+        ui.onNodeWithTag("composer").assertTextContains("hello")
         server.assertIdle()
     }
 
@@ -466,20 +489,25 @@ class DirectUiTest {
             ui.onNodeWithTag(tag).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
         }
         open()
+        ui.onNodeWithTag("markdownToggle").assertIsOn().performClick()
         setScale("globalScale", 90f)
         setScale("localScale", 120f)
         text("局部比例 · 120%").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("saveScale").performClick()
         assertEquals(90, store.getInt("controls", -1))
         assertEquals(120, store.getInt("REPLY", -1))
+        assertEquals(0, store.getInt("renderMarkdown", -1))
         text("显示与布局").performClick()
         text("全部还原").performClick()
         text("取消").performClick()
         text("显示与布局").performClick()
         text("全局比例 · 90%").performScrollTo().assertIsDisplayed()
+        assertEquals(0, store.getInt("renderMarkdown", -1))
         text("全部还原").performClick()
+        ui.onNodeWithTag("markdownToggle").performScrollTo().assertIsOn()
         ui.onNodeWithTag("saveScale").performClick()
         assertEquals(100, store.getInt("controls", -1))
+        assertEquals(1, store.getInt("renderMarkdown", -1))
         assertTrue(!store.contains("REPLY"))
         icon("返回对话").performClick()
         ui.onNodeWithTag("composer").assertTextContains("hello")

@@ -8,6 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DisplayScaleTest {
+    @Test fun markdownDefaultsOnAndRawModeSurvivesScalingAndRestart() {
+        val previous = DisplayScale.decode(mapOf("REPLY" to 115))
+        assertTrue(previous.renderMarkdown)
+        val raw = previous.copy(renderMarkdown = false).withControls(90)
+        assertEquals(raw, DisplayScale.decode(raw.encode()))
+        assertFalse(raw.copy(adaptive = true).resolve(280, 500, 1.6f).renderMarkdown)
+        assertTrue(DisplayScale().renderMarkdown)
+    }
+
     @Test fun linkedAndIndependentSlidersRespectBoundsAndSteps() {
         val low = DisplayScale().withControls(-1)
         assertEquals(80, low.controls)
