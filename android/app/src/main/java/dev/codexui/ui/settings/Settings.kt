@@ -27,7 +27,7 @@ import dev.codexui.ui.plugin.PluginEditor
 @Composable
 fun Settings(
     openDisplay: () -> Unit,
-    connectionBar: @Composable () -> Unit,
+    connectionBar: (@Composable () -> Unit)?,
     state: ConversationState,
     plugins: List<PluginDefinition>,
     pluginLogs: List<String>,
@@ -39,13 +39,14 @@ fun Settings(
     onDeletePlugin: (String) -> Unit,
     onRunPlugin: (PluginDefinition) -> Unit,
     onStopPlugin: (String) -> Unit,
+    showPlugins: Boolean = true,
 ) = Sized(Element.SETTINGS) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         OutlinedButton(onClick = openDisplay, modifier = Modifier.fillMaxWidth()) { Text("显示与布局") }
-        Sized(null) { connectionBar() }
+        connectionBar?.let { bar -> Sized(null) { bar() } }
         val model = state.models.firstOrNull { it.id == state.model }
         Sized(Element.MODEL) {
             Picker("模型", state.model, state.models.associate { it.id to it.displayName }, selectModel)
@@ -64,6 +65,36 @@ fun Settings(
         Text("上下文：${usage?.lastInputTokens ?: "—"} / ${usage?.modelContextWindow ?: "—"}")
         Text("累计 Token：${usage?.totalTokens ?: "—"}")
         Text("输出：${usage?.outputTokens ?: "—"} · 最近缓存：${usage?.lastCachedInputTokens ?: "—"}")
+        if (showPlugins) {
+            PluginEditor(
+                plugins = plugins,
+                logs = pluginLogs,
+                onAdd = onAddPlugin,
+                onReset = onResetPlugins,
+                onSave = onSavePlugin,
+                onDelete = onDeletePlugin,
+                onRun = onRunPlugin,
+                onStop = onStopPlugin,
+            )
+        }
+    }
+}
+
+@Composable
+fun PluginPage(
+    plugins: List<PluginDefinition>,
+    pluginLogs: List<String>,
+    onAddPlugin: () -> Unit,
+    onResetPlugins: () -> Unit,
+    onSavePlugin: (PluginDefinition) -> Unit,
+    onDeletePlugin: (String) -> Unit,
+    onRunPlugin: (PluginDefinition) -> Unit,
+    onStopPlugin: (String) -> Unit,
+) = Sized(Element.PLUGINS) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         PluginEditor(
             plugins = plugins,
             logs = pluginLogs,

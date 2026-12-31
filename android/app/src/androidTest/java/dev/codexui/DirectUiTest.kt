@@ -75,6 +75,14 @@ class DirectUiTest {
     private fun text(value: String) = ui.onNodeWithText(value)
     private fun compose(message: String) =
         ui.onNodeWithTag("composer").performTextReplacement(message)
+    private fun drawer(label: String) = ui.onNodeWithTag("drawer:$label")
+    private fun openDrawer() {
+        icon("打开菜单").performClick()
+    }
+    private fun navigate(label: String) {
+        openDrawer()
+        drawer(label).performClick()
+    }
 
     @Before
     fun connect() {
@@ -123,12 +131,12 @@ class DirectUiTest {
     @Test
     fun newThreadsRemainVisibleBeforeIndexing() {
         for (id in listOf("A", "B")) {
-            icon("新建会话").performClick()
+            navigate("新建对话")
             server.reply("thread/start", """{"thread":{"id":"$id","name":"Local $id","cwd":"/example"}}""")
             server.reply("thread/list", """{"data":[{"id":"t","name":"Device history"}]}""")
             awaitState { it.ready && !it.loadingThreads && it.threadId == id }
         }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("Device history").assertIsDisplayed()
         ui.onNodeWithTag("threadTitle:B").assertIsDisplayed()
         ui.onNodeWithTag("threadTitle:A").assertIsDisplayed()
@@ -151,7 +159,7 @@ class DirectUiTest {
         server.reply("thread/turns/list", """{"data":[]}""")
         server.loadLists()
         awaitState { it.ready && it.models.isNotEmpty() && !it.loadingThreads }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("新建对话 · 2").assertIsDisplayed()
         ui.onNodeWithTag("threadTitle:A").performTouchInput { longClick() }
         ui.onNodeWithTag("threadCheck:A").assertIsOn()
@@ -183,7 +191,7 @@ class DirectUiTest {
 
     @Test
     fun longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         val rows = (1..200).joinToString(",") { """{"id":"row-$it","cwd":"/example"}""" }
@@ -246,14 +254,14 @@ class DirectUiTest {
 
     @Test
     fun crossSectionSelectionStaysPutDuringChatDeltas() {
-        icon("新建会话").performClick()
+        navigate("新建对话")
         server.reply("thread/start", """{"thread":{"id":"fresh","name":"Pending"}}""")
         server.reply("thread/list", """{"data":[{"id":"t","name":"Indexed"}]}""")
         awaitState { it.ready && !it.loadingThreads && it.threadId == "fresh" }
         icon("发送").performClick()
         server.reply("turn/start", """{"turn":{"id":"r","status":"inProgress"}}""")
         awaitState { it.ready && it.turnId == "r" }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         val pending = ui.onNodeWithTag("threadTitle:fresh")
         val indexed = ui.onNodeWithTag("threadTitle:t")
         assertTrue(indexed.fetchSemanticsNode().boundsInRoot.height >= 48f * ui.activity.resources.displayMetrics.density - 1f)
@@ -341,7 +349,7 @@ class DirectUiTest {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
             {"id":"reply","type":"agentMessage","text":"saved reply"}]}]}"""
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
@@ -409,7 +417,7 @@ class DirectUiTest {
     fun displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting() {
         val store = ui.activity.getSharedPreferences("display_scale", android.content.Context.MODE_PRIVATE)
         fun open() {
-            icon("设置").performClick()
+            navigate("设置")
             text("显示与布局").performClick()
         }
         fun setScale(tag: String, value: Float) {
@@ -437,6 +445,39 @@ class DirectUiTest {
     }
 
     @Test
+    fun sideDrawerRoutesPagesAndBackPreservesDraftAndRequests() {
+        compose("draft")
+        openDrawer()
+        drawer("连接管理").assertIsDisplayed().performClick()
+        text("断开连接").assertIsDisplayed()
+        openDrawer()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        drawer("设置").assertIsNotDisplayed()
+
+        openDrawer()
+        drawer("设置").performClick()
+        text("显示与布局").assertIsDisplayed()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("composer").assertTextContains("draft")
+
+        compose("hello")
+        startTurn()
+        server.sendFixture("approval")
+        awaitState { it.requests.size == 1 }
+        openDrawer()
+        drawer("插件").performClick()
+        text("插件脚本").assertIsDisplayed()
+        text("pwd").assertIsDisplayed()
+
+        // The approval dialog remains attached to the active session while
+        // switching back to chat.
+        icon("返回对话").performClick()
+        text("pwd").assertIsDisplayed()
+        ui.onNodeWithTag("composer").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
     fun implicitAndPluginStartsSurviveEmptyAndFailedRefreshes() {
         icon("发送").performClick()
         server.reply("thread/start", """{"thread":{"id":"implicit"}}""")
@@ -451,7 +492,7 @@ class DirectUiTest {
         server.reply("thread/start", """{"thread":{"id":"plugin","name":" "}}""")
         server.reject("thread/list")
         awaitState { it.ready && !it.loadingThreads && it.connectionMessage != null }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("新建对话 · 2").assertIsDisplayed()
         text("已就绪 · 0").assertIsDisplayed()
         text("暂无历史会话").assertDoesNotExist()
@@ -463,11 +504,12 @@ class DirectUiTest {
 
     @Test
     fun selectModelSaveAndRunPlugin() {
-        icon("设置").performClick()
+        navigate("设置")
         text("模型：base").performClick()
         text("m").performClick()
         text("推理强度：low").performClick()
         text("high").performClick()
+        navigate("插件")
         val script = """return "check-" + ctx.model + "-" + ctx.effort;"""
         ui.onNodeWithTag("pluginCode").performScrollTo().performTextReplacement(script)
         text("保存并运行").performScrollTo().performClick()
@@ -585,7 +627,7 @@ class DirectUiTest {
 
     @Test
     fun deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         server.reply("thread/list", """{"data":[{"id":"t"},{"id":"first"},{"id":"second"}]}""")
@@ -631,7 +673,7 @@ class DirectUiTest {
 
     @Test
     fun historySupportsPerThreadConfigurationAndBatchArchive() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话菜单").performClick()
         text("配置").performClick()
         text("模型：base").assertIsDisplayed()
@@ -662,7 +704,7 @@ class DirectUiTest {
         assertEquals("high", sent.getValue("effort").jsonPrimitive.content)
         server.sendFixture("completed")
         awaitState { it.ready && it.lastTurnStatus == "completed" }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("全选").performClick()
         icon("会话操作").performClick()

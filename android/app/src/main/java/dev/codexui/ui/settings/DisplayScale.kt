@@ -8,6 +8,7 @@ internal enum class Element(val label: String) {
     REASONING("推理"), COMMAND("命令"), FILES("文件变更"), PLAN("计划"),
     TOOLS("搜索与工具调用"), OUTPUT("工具输出"), INPUT("消息输入框"), SEND("发送 / 中断按钮"),
     USAGE("回合与用量"), NOTICE("提示与警告"), TITLE("顶栏标题"), STATUS("连接状态点"),
+    DRAWER("菜单按钮"),
     HISTORY("历史按钮"), NEW("新建按钮"), SETTINGS_BUTTON("设置按钮"), BACK("返回按钮"),
     ENDPOINT("连接地址"), TOKEN("令牌输入框"), CONNECT("连接 / 断开按钮"),
     LIST_HEADER("会话分区标题"), THREAD("会话标题"), DIRECTORY("工作目录"),

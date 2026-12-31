@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -27,7 +28,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
@@ -37,6 +41,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,17 +49,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,11 +96,27 @@ import dev.codexui.ui.settings.Settings
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 import dev.codexui.ui.settings.touchTarget
+import dev.codexui.ui.settings.PluginPage
+import kotlinx.coroutines.launch
 
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     AppDisplay { openDisplay -> AppContent(viewModel, openDisplay) }
 }
+
+private enum class AppDestination {
+    CHAT,
+    HISTORY,
+    CONNECTION,
+    SETTINGS,
+    PLUGINS,
+}
+
+private data class DrawerEntry(
+    val label: String,
+    val icon: ImageVector,
+    val destination: AppDestination,
+)
 
 @Composable
 private fun AppIcon(
@@ -122,168 +148,272 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     // for this connection and its automatic retries.
     var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
-    var settings by rememberSaveable { mutableStateOf(false) }
-    var history by rememberSaveable { mutableStateOf(false) }
+    var destination by rememberSaveable { mutableStateOf(AppDestination.CHAT) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     val connected = state.connection == ConnectionStatus.CONNECTED
     fun goBack() {
-        if (history && state.checkedThreads.isNotEmpty() && !state.batchRunning) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else if (destination == AppDestination.HISTORY &&
+            state.checkedThreads.isNotEmpty() && !state.batchRunning) {
             viewModel.checkThreads(emptySet())
         } else {
-            settings = false
-            history = false
+            destination = AppDestination.CHAT
         }
     }
-    BackHandler(settings || history, onBack = ::goBack)
+    BackHandler(drawerState.isOpen, onBack = ::goBack)
+    BackHandler(!drawerState.isOpen &&
+        (destination != AppDestination.CHAT ||
+            (destination == AppDestination.HISTORY && state.checkedThreads.isNotEmpty())),
+        onBack = ::goBack,
+    )
 
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Sized(Element.TITLE) {
-                        Text(if (settings) "设置" else if (history) "历史会话" else "Codex UI",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val drawerEntries = listOf(
+        DrawerEntry("新建对话", Icons.Default.Add, AppDestination.CHAT),
+        DrawerEntry("对话列表", Icons.Default.List, AppDestination.HISTORY),
+        DrawerEntry("连接管理", Icons.Default.Link, AppDestination.CONNECTION),
+        DrawerEntry("设置", Icons.Default.Settings, AppDestination.SETTINGS),
+        DrawerEntry("插件", Icons.Default.Extension, AppDestination.PLUGINS),
+    )
+    val title = when (destination) {
+        AppDestination.HISTORY -> "历史会话"
+        AppDestination.CONNECTION -> "连接管理"
+        AppDestination.SETTINGS -> "设置"
+        AppDestination.PLUGINS -> "插件"
+        AppDestination.CHAT -> state.threadId?.let { id ->
+            state.allThreads.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
+                ?: "会话 · ${id.takeLast(8)}"
+        } ?: "Codex UI"
+    }
+    val connectionBar: @Composable () -> Unit = {
+        ConnectionBar(
+            endpoint = endpoint,
+            bearerToken = bearerToken,
+            state = state,
+            onEndpointChange = { endpoint = it },
+            onTokenChange = { bearerToken = it },
+            onConnect = {
+                viewModel.connect(endpoint, bearerToken)
+                bearerToken = ""
+            },
+            onDisconnect = {
+                viewModel.disconnect()
+                bearerToken = ""
+            },
+        )
+    }
+    fun navigate(next: AppDestination) {
+        destination = next
+        scope.launch { drawerState.close() }
+    }
+    fun handleDrawerClick(entry: DrawerEntry) {
+        when {
+            entry.destination == AppDestination.CHAT -> {
+                navigate(AppDestination.CHAT)
+                if (state.ready && !state.pendingChoice) viewModel.newThread()
+            }
+            entry.destination == AppDestination.HISTORY -> {
+                navigate(AppDestination.HISTORY)
+            }
+            else -> navigate(entry.destination)
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 360.dp)
+                    .testTag("drawer"),
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    item {
+                        Text(
+                            "Codex UI",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
                     }
-                },
-                navigationIcon = { Sized(Element.STATUS) { StatusDot(state.connection) } },
-                actions = {
-                    if (settings || history) {
-                        val selecting = history && state.checkedThreads.isNotEmpty() && !state.batchRunning
-                        AppIcon(Element.BACK, Icons.Default.Close, if (selecting) "退出多选" else "返回对话", onClick = ::goBack)
-                    } else {
-                        AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready) { history = true }
-                        AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice, onClick = viewModel::newThread)
-                        AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置") { settings = true }
+                    items(drawerEntries, key = { it.destination.name }) { entry ->
+                        val enabled = when (entry.destination) {
+                            AppDestination.CHAT -> state.ready && !state.pendingChoice
+                            AppDestination.HISTORY -> connected && !state.batchRunning
+                            else -> true
+                        }
+                        NavigationDrawerItem(
+                            label = { Text(entry.label) },
+                            icon = { Icon(entry.icon, contentDescription = null) },
+                            selected = destination == entry.destination,
+                            enabled = enabled,
+                            onClick = { handleDrawerClick(entry) },
+                            modifier = Modifier.testTag("drawer:${entry.label}"),
+                        )
                     }
-                },
-            )
+                }
+            }
         },
-        bottomBar = {
-            if (!settings && !history) Composer(
-                draft = draft,
-                busy = state.busy,
-                enabled = state.canSend || (state.ready && state.busy && state.turnId != null &&
-                    draft.isBlank() && !state.resumeFailed),
-                onDraftChange = { draft = it },
-                onSend = {
-                    if (state.busy && draft.isBlank()) {
-                        viewModel.interrupt()
-                    } else {
-                        val sent = draft
-                        viewModel.send(sent) { if (draft == sent) draft = "" }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            val connectionBar: @Composable () -> Unit = {
-                ConnectionBar(
-                    endpoint = endpoint,
-                    bearerToken = bearerToken,
-                    state = state,
-                    onEndpointChange = { endpoint = it },
-                    onTokenChange = { bearerToken = it },
-                    onConnect = {
-                        viewModel.connect(endpoint, bearerToken)
-                        bearerToken = ""
-                        settings = false
+    ) {
+        Scaffold(
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Sized(Element.TITLE) {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     },
-                    onDisconnect = {
-                        viewModel.disconnect()
-                        history = false
-                        bearerToken = ""
+                    navigationIcon = {
+                        AppIcon(Element.DRAWER, Icons.Default.Menu, "打开菜单") {
+                            scope.launch { drawerState.open() }
+                        }
+                    },
+                    actions = {
+                        Sized(Element.STATUS) { StatusDot(state.connection) }
+                        if (destination != AppDestination.CHAT) {
+                            val selecting = destination == AppDestination.HISTORY &&
+                                state.checkedThreads.isNotEmpty() && !state.batchRunning
+                            AppIcon(
+                                Element.BACK,
+                                Icons.Default.Close,
+                                if (selecting) "退出多选" else "返回对话",
+                                onClick = ::goBack,
+                            )
+                        }
                     },
                 )
-            }
-            if (!connected && !settings) {
-                Column(Modifier.verticalScroll(rememberScrollState())) { connectionBar() }
-            }
-            val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
-            if (connected && state.pendingChoice) {
-                if (state.loadingModels) Notice("正在恢复会话模型…", NoticeTone.INFO, noticePadding)
-                else Notice("尚未核对保存的模型，请重新加载。", NoticeTone.WARNING, noticePadding) {
-                    TextButton(onClick = viewModel::refreshModels) { Text("重试") }
+            },
+            bottomBar = {
+                if (destination == AppDestination.CHAT) Composer(
+                    draft = draft,
+                    busy = state.busy,
+                    enabled = state.canSend || (state.ready && state.busy && state.turnId != null &&
+                        draft.isBlank() && !state.resumeFailed),
+                    onDraftChange = { draft = it },
+                    onSend = {
+                        if (state.busy && draft.isBlank()) {
+                            viewModel.interrupt()
+                        } else {
+                            val sent = draft
+                            viewModel.send(sent) { if (draft == sent) draft = "" }
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                if (!connected && destination == AppDestination.CHAT) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { connectionBar() }
                 }
-            }
-            if (state.creatingThread) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
-            }
-            state.connectionMessage?.let { message ->
-                // Request failures can arrive while the socket is still connected.
-                val tone = when (state.connection) {
-                    ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
-                    ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> NoticeTone.INFO
-                    else -> NoticeTone.ERROR
+                val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                if (connected && state.pendingChoice) {
+                    if (state.loadingModels) Notice("正在恢复会话模型…", NoticeTone.INFO, noticePadding)
+                    else Notice("尚未核对保存的模型，请重新加载。", NoticeTone.WARNING, noticePadding) {
+                        TextButton(onClick = viewModel::refreshModels) { Text("重试") }
+                    }
                 }
-                Notice(message, tone, noticePadding)
-            }
-            if (connected && state.resumeFailed) {
-                Notice(
-                    "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
-                    NoticeTone.WARNING,
-                    noticePadding,
-                ) {
-                    TextButton(
-                        enabled = state.ready,
-                        onClick = { settings = false; history = true; viewModel.refreshThreads() },
-                    ) { Text("选择会话") }
+                if (state.creatingThread) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
                 }
-            }
-            if (state.deliveryUncertain) {
-                Notice(
-                    "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
-                    NoticeTone.WARNING,
-                    noticePadding,
-                ) {
-                    if (connected && !state.resumeFailed) {
-                        TextButton(onClick = viewModel::confirmDeliveryChecked, enabled = state.ready) {
-                            Text("已核对")
+                state.connectionMessage?.let { message ->
+                    // Request failures can arrive while the socket is still connected.
+                    val tone = when (state.connection) {
+                        ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
+                        ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> NoticeTone.INFO
+                        else -> NoticeTone.ERROR
+                    }
+                    Notice(message, tone, noticePadding)
+                }
+                if (connected && state.resumeFailed) {
+                    Notice(
+                        "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
+                        NoticeTone.WARNING,
+                        noticePadding,
+                    ) {
+                        TextButton(
+                            enabled = state.ready,
+                            onClick = { destination = AppDestination.HISTORY; viewModel.refreshThreads() },
+                        ) { Text("选择会话") }
+                    }
+                }
+                if (state.deliveryUncertain) {
+                    Notice(
+                        "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
+                        NoticeTone.WARNING,
+                        noticePadding,
+                    ) {
+                        if (connected && !state.resumeFailed) {
+                            TextButton(onClick = viewModel::confirmDeliveryChecked, enabled = state.ready) {
+                                Text("已核对")
+                            }
                         }
                     }
                 }
-            }
-            if (connected && state.requests.isNotEmpty()) {
-                RequestDialog(
-                    requests = state.requests,
-                    onDecision = viewModel::respond,
-                    onAnswer = viewModel::answer,
-                    currentThreadId = state.threadId,
-                )
-            }
-            when {
-                settings -> Settings(
-                    openDisplay = openDisplay,
-                    connectionBar = connectionBar,
-                    state = state,
-                    plugins = plugins,
-                    pluginLogs = pluginLogs,
-                    selectModel = viewModel::selectModel,
-                    selectEffort = viewModel::selectEffort,
-                    onAddPlugin = viewModel::addPlugin,
-                    onResetPlugins = viewModel::resetPlugins,
-                    onSavePlugin = viewModel::savePlugin,
-                    onDeletePlugin = viewModel::deletePlugin,
-                    onRunPlugin = viewModel::runPlugin,
-                    onStopPlugin = viewModel::stopPlugin,
-                )
-                history && connected -> ThreadList(
-                    state = HistoryState.from(state),
-                    onRefresh = viewModel::refreshThreads,
-                    onMore = viewModel::moreThreads,
-                    onPreview = viewModel::previewThread,
-                    onCheck = viewModel::checkThreads,
-                    onProcessChecked = viewModel::processChecked,
-                    onConfigure = viewModel::configureThread,
-                    onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
-                )
-                else -> {
-                    Sized(Element.USAGE) { UsageSummary(state) }
-                    Conversation(state, onOlder = viewModel::olderTurns)
+                if (connected && state.requests.isNotEmpty()) {
+                    RequestDialog(
+                        requests = state.requests,
+                        onDecision = viewModel::respond,
+                        onAnswer = viewModel::answer,
+                        currentThreadId = state.threadId,
+                    )
+                }
+                when (destination) {
+                    AppDestination.CONNECTION -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                        connectionBar()
+                    }
+                    AppDestination.SETTINGS -> Settings(
+                        openDisplay = openDisplay,
+                        connectionBar = null,
+                        state = state,
+                        plugins = plugins,
+                        pluginLogs = pluginLogs,
+                        selectModel = viewModel::selectModel,
+                        selectEffort = viewModel::selectEffort,
+                        onAddPlugin = viewModel::addPlugin,
+                        onResetPlugins = viewModel::resetPlugins,
+                        onSavePlugin = viewModel::savePlugin,
+                        onDeletePlugin = viewModel::deletePlugin,
+                        onRunPlugin = viewModel::runPlugin,
+                        onStopPlugin = viewModel::stopPlugin,
+                        showPlugins = false,
+                    )
+                    AppDestination.PLUGINS -> PluginPage(
+                        plugins = plugins,
+                        pluginLogs = pluginLogs,
+                        onAddPlugin = viewModel::addPlugin,
+                        onResetPlugins = viewModel::resetPlugins,
+                        onSavePlugin = viewModel::savePlugin,
+                        onDeletePlugin = viewModel::deletePlugin,
+                        onRunPlugin = viewModel::runPlugin,
+                        onStopPlugin = viewModel::stopPlugin,
+                    )
+                    AppDestination.HISTORY -> if (connected) ThreadList(
+                        state = HistoryState.from(state),
+                        onRefresh = viewModel::refreshThreads,
+                        onMore = viewModel::moreThreads,
+                        onPreview = viewModel::previewThread,
+                        onCheck = viewModel::checkThreads,
+                        onProcessChecked = viewModel::processChecked,
+                        onConfigure = viewModel::configureThread,
+                        onSelect = remember(viewModel) {
+                            { thread: ThreadSummary ->
+                                viewModel.resumeThread(thread) { destination = AppDestination.CHAT }
+                            }
+                        },
+                    ) else Notice("连接 app-server 后才能查看历史会话。", NoticeTone.INFO, noticePadding)
+                    AppDestination.CHAT -> {
+                        Sized(Element.USAGE) { UsageSummary(state) }
+                        Conversation(state, onOlder = viewModel::olderTurns)
+                    }
                 }
             }
         }
