@@ -135,7 +135,7 @@ private fun SampleList(playback: ConversationState, openDisplay: () -> Unit, clo
             ThreadList(
                 state = list.copy(checkedThreads = checked.value),
                 onCheck = remember { { ids -> checked.value = ids } },
-                onPreview = remember { { row, show -> show(DemoHistory.preview(row, current)) } },
+                onPreview = remember { { row, show -> show(Result.success(DemoHistory.preview(row, current))) } },
             )
         }
     }

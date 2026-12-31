@@ -111,6 +111,37 @@ class ThemeUiTest {
     }
 
     @Test
+    fun processAndOutputToggleOnConsecutiveFrames() {
+        ui.onNodeWithText("离线体验").performClick()
+        ui.onNodeWithText("暂停").performClick()
+        val strip = ui.onNodeWithTag("activityStrip")
+        val open = ui.onNodeWithText("查看输出")
+        val output = ui.onNodeWithText("预期 50 秒", substring = true)
+        ui.mainClock.autoAdvance = false
+        try {
+            strip.performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            open.assertIsDisplayed().performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            val first = output.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            ui.onNodeWithText("收起输出").performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            output.assertDoesNotExist()
+            open.assertIsDisplayed().performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            assertEquals(first, output.fetchSemanticsNode().boundsInRoot)
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(first, output.fetchSemanticsNode().boundsInRoot)
+            strip.performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            output.assertDoesNotExist()
+            ui.onNodeWithText("收起输出").assertDoesNotExist()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun offlineListPreviewsMarkdownAndKeepsSelectionSeparateFromPlayback() {
         fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.onNodeWithText("离线体验").performClick()
@@ -556,6 +587,8 @@ class ThemeUiTest {
         assertEquals(previewBounds, preview.fetchSemanticsNode().boundsInRoot)
         preview.performClick()
         assertEquals(thread.id, previewed)
+        ui.onNodeWithText("正在加载预览…").assertIsDisplayed()
+        ui.onNodeWithText("关闭").performClick()
         // Tap the top margin, outside the painted checkbox.
         check.assertIsOn().performTouchInput { click(Offset(center.x, 2f)) }
         check.assertDoesNotExist()

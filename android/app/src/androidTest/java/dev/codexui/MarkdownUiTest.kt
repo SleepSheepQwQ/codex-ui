@@ -79,13 +79,23 @@ class MarkdownUiTest {
         assertTrue(table.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].value() > 0)
         ui.onNodeWithText("方案三").assertIsDisplayed()
         ui.onNodeWithText("50 秒").assertIsDisplayed()
-        ui.runOnIdle { rendered.value = false }
-        table.assertDoesNotExist()
-        ui.onNodeWithText(source).assertIsDisplayed()
-        ui.onNodeWithContentDescription("复制原文").assertIsDisplayed()
-        ui.runOnIdle { rendered.value = true }
-        waitFor("倒计时")
-        table.assertIsDisplayed()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle { rendered.value = false }
+            ui.mainClock.advanceTimeByFrame()
+            table.assertDoesNotExist()
+            ui.onNodeWithText(source).assertIsDisplayed()
+            ui.onNodeWithContentDescription("复制原文").assertIsDisplayed()
+            // The already parsed reply is cached. Switching back must not
+            // leave the raw text around or require another animation frame.
+            ui.runOnIdle { rendered.value = true }
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithText(source).assertDoesNotExist()
+            ui.onNodeWithText("倒计时").assertIsDisplayed()
+            table.assertIsDisplayed()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
     }
 
     @Test fun narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes() {

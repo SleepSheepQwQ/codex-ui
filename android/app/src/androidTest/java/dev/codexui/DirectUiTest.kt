@@ -398,6 +398,47 @@ class DirectUiTest {
     }
 
     @Test
+    fun previewOpensBeforeDataAndIgnoresLateResponses() {
+        navigate("对话列表")
+        val title = text("只读预览 · 最近 3 个回合")
+        ui.mainClock.autoAdvance = false
+        try {
+            text("预览").performSemanticsAction(SemanticsActions.OnClick)
+            ui.mainClock.advanceTimeByFrame()
+            title.assertIsDisplayed()
+            text("正在加载预览…").assertIsDisplayed()
+            text("暂无消息").assertDoesNotExist()
+            text("关闭").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            title.assertDoesNotExist()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", """{"data":[]}""")
+        awaitState { it.ready }
+        title.assertDoesNotExist()
+        text("Device history").assertIsDisplayed()
+
+        text("预览").performClick()
+        server.reject("thread/read")
+        awaitState { it.ready }
+        text("正在加载预览…").assertDoesNotExist()
+        text("预览读取失败，请关闭后重试。").assertIsDisplayed()
+        text("关闭").performClick()
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", """{"data":[]}""")
+        awaitState { it.ready }
+        text("暂无消息").assertIsDisplayed()
+        text("关闭").performClick()
+        icon("返回对话").performClick()
+        ui.onNodeWithTag("composer").assertTextContains("hello")
+        assertNull(model.state.value.threadId)
+        server.assertIdle()
+    }
+
+    @Test
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},

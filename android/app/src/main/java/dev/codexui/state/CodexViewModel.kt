@@ -26,6 +26,7 @@ import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.SocketState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -259,11 +260,21 @@ class CodexViewModel(
         }
     }
 
-    fun previewThread(thread: ThreadSummary, onLoaded: (ConversationState) -> Unit) {
+    fun previewThread(thread: ThreadSummary, onLoaded: (Result<ConversationState>) -> Unit) {
+        if (!state.value.ready) {
+            onLoaded(Result.failure(IllegalStateException("会话尚未就绪")))
+            return
+        }
         submit {
-            val snapshot = chat.open(thread.id, preview = true)
-            check(state.value.allThreads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
-            onLoaded(CodexReducer.reduce(ConversationState(), snapshot))
+            val result: Result<ConversationState> = try {
+                val snapshot = chat.open(thread.id, preview = true)
+                check(state.value.allThreads.any { it.id == thread.id }) { "会话已移除，请重新选择" }
+                Result.success(CodexReducer.reduce(ConversationState(), snapshot))
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Result.failure(e)
+            }
+            onLoaded(result)
         }
     }
 

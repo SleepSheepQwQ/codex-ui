@@ -1,6 +1,8 @@
 package dev.codexui.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,7 +93,7 @@ private val FlatShapes = Shapes(
     extraLarge = Square,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CodexUiTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -101,6 +103,7 @@ fun CodexUiTheme(content: @Composable () -> Unit) {
         val ink = MaterialTheme.colorScheme.onSurface
         CompositionLocalProvider(
             LocalRippleConfiguration provides null,
+            LocalOverscrollConfiguration provides null,
             LocalIndication provides remember(ink) { PressColor(ink) },
             content = content,
         )

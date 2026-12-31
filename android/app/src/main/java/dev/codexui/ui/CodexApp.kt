@@ -293,7 +293,6 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     }
                 }
                 if (state.creatingThread) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
                 }
                 state.connectionMessage?.let { message ->
@@ -421,13 +420,19 @@ internal data class HistoryState(
     }
 }
 
+// A response only updates the request that opened its own dialog. Dismissing
+// or leaving history drops that request, even when reopening the same thread.
+private class PreviewRequest {
+    var result by mutableStateOf<Result<ConversationState>?>(null)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ThreadList(
     state: HistoryState,
     onRefresh: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
-    onPreview: (ThreadSummary, (ConversationState) -> Unit) -> Unit,
+    onPreview: (ThreadSummary, (Result<ConversationState>) -> Unit) -> Unit,
     onCheck: (Set<String>) -> Unit,
     onProcessChecked: ((ThreadOperation, Set<String>) -> Unit)? = null,
     onConfigure: ((String?, ThreadChoice) -> Unit)? = null,
@@ -439,7 +444,7 @@ internal fun ThreadList(
     // Three targets, list/title insets and button padding, plus space for
     // roughly six title characters and the two-character preview label.
     val compact = maxWidth < maxOf(touchTarget(), 48.dp) * 3 + 64.dp + em * 8
-    var preview by remember { mutableStateOf<ConversationState?>(null) }
+    var preview by remember { mutableStateOf<PreviewRequest?>(null) }
     var configuring by remember { mutableStateOf<ThreadSummary?>(null) }
     var draftChoice by remember { mutableStateOf<ThreadChoice?>(null) }
     var actionsExpanded by remember { mutableStateOf(false) }
@@ -449,7 +454,7 @@ internal fun ThreadList(
     val actionsEnabled = state.ready && !state.loadingThreads && !state.batchRunning
 
     Sized(Element.DIALOG) {
-        preview?.let { snapshot ->
+        preview?.let { request ->
             AlertDialog(
                 onDismissRequest = { preview = null },
                 title = {
@@ -457,8 +462,14 @@ internal fun ThreadList(
                     Text("只读预览 · 最近 3 个回合")
                 },
                 text = {
-                    if (snapshot.items.isEmpty()) Text("暂无消息")
-                    else Sized(null) { Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) } }
+                    val result = request.result
+                    val snapshot = result?.getOrNull()
+                    when {
+                        result == null -> Text("正在加载预览…")
+                        snapshot == null -> Text("预览读取失败，请关闭后重试。", color = MaterialTheme.colorScheme.error)
+                        snapshot.items.isEmpty() -> Text("暂无消息")
+                        else -> Sized(null) { Column(Modifier.heightIn(max = 420.dp)) { Conversation(snapshot) } }
+                    }
                 },
                 confirmButton = { TextButton(onClick = { preview = null }) { Text("关闭") } },
             )
@@ -541,8 +552,15 @@ internal fun ThreadList(
                 Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
             )
         }
-        if (!state.creatingThread && (state.loadingThreads || state.submitting || state.batchRunning)) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+        val progress = when {
+            state.creatingThread -> null // Shown above the page.
+            state.batchRunning -> "正在批量处理会话…"
+            state.loadingThreads -> "正在加载会话…"
+            state.submitting && preview == null -> "正在处理请求…"
+            else -> null
+        }
+        if (progress != null) {
+            Text(progress, Modifier.padding(horizontal = 12.dp, vertical = 3.dp), style = MaterialTheme.typography.bodySmall)
         }
         LazyColumn(
             modifier = Modifier
@@ -615,7 +633,13 @@ internal fun ThreadList(
             val row: @Composable (ThreadSummary, Boolean) -> Unit = { thread, isNew ->
                 val selected = thread.id == state.threadId
                 val checked = thread.id in state.checkedThreads
-                val showPreview = { onPreview(thread) { preview = it } }
+                val showPreview = {
+                    if (state.ready && preview == null) {
+                        val request = PreviewRequest()
+                        preview = request
+                        onPreview(thread) { request.result = it }
+                    }
+                }
                 val toggle = {
                     onCheck(if (checked) state.checkedThreads - thread.id else state.checkedThreads + thread.id)
                 }

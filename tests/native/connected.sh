@@ -28,6 +28,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
     "drawerRoundTripKeepsOutputOpenWhileReplyArrives",
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
+    "previewOpensBeforeDataAndIgnoresLateResponses",
     "compactComposerKeepsInputAndTurnActionsReachable",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
     "sideDrawerRoutesPagesAndBackPreservesDraftAndRequests",
@@ -38,6 +39,7 @@ required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpe
 required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
 required.add(("dev.codexui.ThemeUiTest", "offlineDemoKeepsOutputAndRestoresDraft"))
+required.add(("dev.codexui.ThemeUiTest", "processAndOutputToggleOnConsecutiveFrames"))
 required.add(("dev.codexui.ThemeUiTest", "offlineListPreviewsMarkdownAndKeepsSelectionSeparateFromPlayback"))
 required.add(("dev.codexui.ThemeUiTest", "menuNavigatesAndDismissesOnTheFirstFrame"))
 required.add(("dev.codexui.ThemeUiTest", "menuBackRestoresFocusAndLeavesSlashSuggestionsOpen"))
