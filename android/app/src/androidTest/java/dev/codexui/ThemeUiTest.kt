@@ -31,6 +31,8 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
@@ -49,6 +51,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -58,6 +61,7 @@ import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
 import dev.codexui.state.toggleThreadCheck
 import dev.codexui.ui.CodexUiTheme
+import dev.codexui.ui.AppContent
 import dev.codexui.ui.CodexApp
 import dev.codexui.ui.HistoryState
 import dev.codexui.ui.Notice
@@ -94,7 +98,9 @@ class ThemeUiTest {
             }
         }
         ui.onNodeWithTag("composer").performTextReplacement("offline draft")
-        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithContentDescription("打开菜单").performClick()
+        ui.onNodeWithTag("drawerList").performScrollToKey("SETTINGS")
+        ui.onNodeWithTag("drawer:设置").performClick()
         ui.onNodeWithText("模型：未连接").assertIsNotEnabled()
         ui.onNodeWithText("推理强度：未连接").assertIsNotEnabled()
         ui.onNodeWithTag("endpoint").assertDoesNotExist()
@@ -155,6 +161,19 @@ class ThemeUiTest {
                 checkText("输入消息", if (dark) Color(0xFF171C1F) else background)
                 ui.onNodeWithText("连接").assertIsEnabled()
                 checkText("连接", if (dark) Color(0xFFB9CFDE) else Color(0xFF425362))
+                ui.onNodeWithContentDescription("连接状态：未连接").assertIsDisplayed()
+                ui.onNodeWithContentDescription("打开菜单").performClick()
+                ui.onNodeWithText("未连接 · 连接后可新建和查看对话").assertIsDisplayed()
+                ui.onNodeWithTag("drawer:新建对话").assertIsNotEnabled().assertIsNotSelected()
+                ui.onNodeWithTag("drawer:对话列表").assertIsNotEnabled()
+                ui.onNodeWithTag("drawer:连接管理").assertIsEnabled()
+                ui.onNodeWithTag("drawer:设置").assertIsEnabled().performClick()
+                ui.onNodeWithText("显示与布局").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithContentDescription("打开菜单").performClick()
+                ui.onNodeWithTag("drawer:设置").assertIsSelected()
+                ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+                ui.onNodeWithContentDescription("返回对话").performClick()
+                ui.onNodeWithText("连接").assertIsEnabled()
             }
         } finally {
             modes.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
@@ -179,6 +198,56 @@ class ThemeUiTest {
         }
         assertEquals("Light status bar", expected, status)
         assertEquals("Light navigation bar", expected, navigation)
+    }
+
+    @Test
+    fun drawerItemsRespectIndependentScaleAndTouchTargets() {
+        val scale = mutableStateOf(DisplayScale())
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    DisplayLayout(scale.value) { AppContent(viewModel(), openDisplay = {}) }
+                }
+            }
+        }
+        ui.onNodeWithContentDescription("打开菜单").performClick()
+        fun height(label: String) = ui.onNodeWithTag("drawer:$label")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot.height
+        val settings = height("设置")
+        val history = height("对话列表")
+        val first = ui.onNodeWithTag("drawer:新建对话").fetchSemanticsNode().boundsInRoot
+        val next = ui.onNodeWithTag("drawer:对话列表").fetchSemanticsNode().boundsInRoot
+        assertEquals(first.top, next.top, 1f)
+        assertTrue(first.right < next.left)
+        ui.runOnIdle { scale.value = DisplayScale.decode(mapOf("SETTINGS_BUTTON" to 130)) }
+        assertTrue(height("设置") > settings)
+        assertEquals(history, height("对话列表"), 1f)
+        ui.runOnIdle { scale.value = DisplayScale().withControls(80).withLocal(Element.SETTINGS_BUTTON, 80) }
+        assertTrue(height("设置") >= 48f * ui.activity.resources.displayMetrics.density - 1f)
+        ui.onNodeWithTag("drawer:设置").performClick()
+        ui.onNodeWithText("显示与布局").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun shortDrawerScrollsToPluginsAtLargeScale() {
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    Box(Modifier.width(280.dp).height(240.dp)) {
+                        val system = Density(LocalDensity.current.density, fontScale = 1.6f)
+                        CompositionLocalProvider(LocalDensity provides system) {
+                            DisplayLayout(DisplayScale().withControls(130)) {
+                                AppContent(viewModel(), openDisplay = {})
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithContentDescription("打开菜单").performClick()
+        ui.onNodeWithTag("drawerList").performScrollToKey("PLUGINS")
+        ui.onNodeWithTag("drawer:插件").assertIsDisplayed().assertIsEnabled().performClick()
+        ui.onNodeWithText("插件脚本").assertIsDisplayed()
     }
 
     @Test

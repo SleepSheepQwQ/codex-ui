@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
@@ -19,19 +21,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginDefaults
+import dev.codexui.plugin.ShortcutSlot
 import dev.codexui.ui.ScaledMenu
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
+import dev.codexui.ui.settings.touchHeight
 
 // Keep script source only in memory. Every action that could replace the
 // active draft, including either back button, goes through the same guard.
-internal class PluginEdits {
-    var selectedId by mutableStateOf<String?>(null)
+internal class PluginEdits(initialId: String? = null) {
+    var selectedId by mutableStateOf(initialId)
     var draft by mutableStateOf<PluginDefinition?>(null)
     var pending by mutableStateOf<(() -> Unit)?>(null)
         private set
@@ -140,6 +146,21 @@ internal fun PluginEditor(
             label = { Text("插件名称") },
         )
         TriggerPicker(draft.trigger) { edit(draft.copy(trigger = it)) }
+        Text("快捷入口 · 保存并启用后显示，点击只打开脚本", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (slot in ShortcutSlot.entries) {
+                val checked = slot.key in draft.shortcuts
+                Row(
+                    Modifier.testTag("shortcut:${slot.key}").toggleable(checked, role = Role.Checkbox) {
+                        edit(draft.copy(shortcuts = if (it) draft.shortcuts + slot.key else draft.shortcuts - slot.key))
+                    }.touchHeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked, onCheckedChange = null)
+                    Text(slot.title)
+                }
+            }
+        }
         Sized(Element.SCRIPT) {
             OutlinedTextField(
                 value = draft.code,

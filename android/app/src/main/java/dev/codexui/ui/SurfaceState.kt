@@ -32,13 +32,14 @@ internal data class ShellState(
     val resumeFailed: Boolean,
     val deliveryUncertain: Boolean,
     val selecting: Boolean,
+    val batchRunning: Boolean,
     val requests: List<ServerRequest>,
 )
 
 internal fun ConversationState.shellState() = ShellState(
     endpoint, threadId, connection, connectionMessage, ready, pendingChoice,
     pendingChoice && loadingModels, creatingThread, resumeFailed, deliveryUncertain,
-    checkedThreads.isNotEmpty() && !batchRunning, requests,
+    checkedThreads.isNotEmpty() && !batchRunning, batchRunning, requests,
 )
 
 internal data class ComposerState(val busy: Boolean, val canSend: Boolean, val canInterrupt: Boolean)

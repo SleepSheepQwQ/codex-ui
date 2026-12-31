@@ -219,6 +219,7 @@ internal class OutputIndex(private val onScan: ((Int) -> Unit)? = null) {
         val rolling: RollingOutput? = null,
     )
     private val splits = mutableMapOf<String, Split>()
+    private var scratch: RollingOutput.Scratch? = null
     private var retained: Set<String>? = null
 
     // Inspect the live index without flattening text or retaining its snapshots.
@@ -231,7 +232,7 @@ internal class OutputIndex(private val onScan: ((Int) -> Unit)? = null) {
         splits.values.sumOf { it.rolling?.blockCount ?: 0 },
         splits.values.sumOf { it.rolling?.lineBytes ?: 0 },
         splits.values.sumOf { it.rolling?.rangeBytes(it.ranges) ?: 0 },
-        splits.values.sumOf { it.rolling?.scratchBytes ?: 0 },
+        scratch?.bytes ?: 0,
     )
 
     fun ranges(id: String, text: StreamText): List<IntRange> {
@@ -245,10 +246,11 @@ internal class OutputIndex(private val onScan: ((Int) -> Unit)? = null) {
         // Cutting through a surrogate pair leaves the window one unit short.
         // Length selects the algorithm, never proves that text is unchanged.
         if ((!append || old.rolling != null) &&
-            text.length >= MAX_TOOL_OUTPUT - 1 && old.text.length >= MAX_TOOL_OUTPUT - 1
+            text.length in (MAX_TOOL_OUTPUT - 1)..Short.MAX_VALUE.toInt() && old.text.length >= MAX_TOOL_OUTPUT - 1
         ) {
             val rolling = old.rolling ?: RollingOutput()
-            return rolling.split(text, old.ranges, onScan).also { splits[id] = Split(text, it, rolling) }
+            val buffers = scratch ?: RollingOutput.Scratch().also { scratch = it }
+            return rolling.split(text, old.ranges, buffers, onScan).also { splits[id] = Split(text, it, rolling) }
         }
         val previous = old.ranges as? PersistentList<IntRange> ?: persistentListOf()
         return splitOutput(text, previous, append, onScan).also { splits[id] = Split(text, it) }
@@ -257,6 +259,7 @@ internal class OutputIndex(private val onScan: ((Int) -> Unit)? = null) {
     fun retain(open: Set<String>) {
         if (retained === open) return
         splits.keys.retainAll(open)
+        if (scratch != null && splits.values.none { it.rolling != null }) scratch = null
         retained = open
     }
 }

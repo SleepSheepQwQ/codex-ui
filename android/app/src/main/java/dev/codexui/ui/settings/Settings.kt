@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,10 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.ModelOption
+import dev.codexui.plugin.PluginLink
 import dev.codexui.ui.ScaledMenu
 import dev.codexui.ui.SettingsState
 import dev.codexui.ui.countCommit
@@ -95,6 +100,8 @@ internal fun SettingsHome(
     state: SettingsState,
     enabledPlugins: Int,
     runningPlugins: Int,
+    shortcuts: List<PluginLink>,
+    openPlugin: (String) -> Unit,
     selectModel: (String) -> Unit,
     selectEffort: (String) -> Unit,
 ) = Sized(Element.SETTINGS) {
@@ -128,6 +135,19 @@ internal fun SettingsHome(
         Category(SettingsPage.CONNECTION.title, state.connection.label) { navigate(SettingsPage.CONNECTION) }
         val activity = if (runningPlugins == 0) "空闲" else "运行中 $runningPlugins"
         Category(SettingsPage.PLUGINS.title, "已启用 $enabledPlugins · $activity") { navigate(SettingsPage.PLUGINS) }
+        if (shortcuts.isNotEmpty()) {
+            Text("插件快捷入口", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(shortcuts, key = { it.id }) { link ->
+                    OutlinedButton(
+                        onClick = { openPlugin(link.id) },
+                        modifier = Modifier.testTag("settingsPlugin:${link.id}").touchHeight().widthIn(max = 200.dp),
+                    ) {
+                        Text(link.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }
 

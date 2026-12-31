@@ -433,8 +433,13 @@ class OutputIndexTest {
                 }
             }
             val all = index.rollingStorage()
-            assertEquals(if (dense) OutputIndex.Storage(60, 1_968_000, 150_000, 245_760)
-                else OutputIndex.Storage(60, 123_360, 15_000, 15_360), all)
+            // Each log owns its exact ranges and line offsets. Temporary
+            // work arrays are shared across all 30 logs, not counted per ID.
+            // First block starts at offset 1 and retains its original line
+            // index; the second block contains all 20 new characters.
+            val lines = (flat.count { it == '\n' } + 20 / line.length) * 30 * Short.SIZE_BYTES
+            assertEquals(if (dense) OutputIndex.Storage(60, lines, 75_000, 36_864)
+                else OutputIndex.Storage(60, lines, 7_500, 2_304), all)
             val saved = index.ranges("log1", texts.getValue("log1"))
             for (id in ids) {
                 val text = texts.getValue(id)

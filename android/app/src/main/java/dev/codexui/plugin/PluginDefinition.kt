@@ -14,7 +14,23 @@ data class PluginDefinition(
     val enabled: Boolean = false,
     val code: String = "",
     val builtIn: Boolean = false,
+    // String keys allow older hosts to ignore unfamiliar surfaces without
+    // invalidating the user's entire serialized collection of scripts.
+    val shortcuts: Set<String> = emptySet(),
 )
+
+internal enum class ShortcutSlot(val key: String, val title: String) {
+    DRAWER("drawer", "侧栏"),
+    SETTINGS("settings", "设置首页"),
+}
+
+internal data class PluginLink(val id: String, val title: String)
+
+internal fun List<PluginDefinition>.links(slot: ShortcutSlot): List<PluginLink> =
+    asSequence().filter { it.enabled && it.id.isNotBlank() && slot.key in it.shortcuts }
+        .distinctBy { it.id }
+        .map { PluginLink(it.id, it.name.trim().ifBlank { "未命名插件" }) }
+        .toList()
 
 object PluginDefaults {
     val triggers = listOf(

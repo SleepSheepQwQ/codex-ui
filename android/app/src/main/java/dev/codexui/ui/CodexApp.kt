@@ -27,12 +27,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -41,6 +39,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +60,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -85,6 +86,9 @@ import dev.codexui.domain.ModelOption
 import dev.codexui.domain.ThreadChoice
 import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.plugin.ShortcutSlot
+import dev.codexui.plugin.links
+import kotlinx.coroutines.launch
 import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
@@ -151,211 +155,243 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val homeScroll = rememberScrollState()
     val chatViewport = rememberConversationViewport(state.endpoint, state.threadId)
     var details by rememberSaveable { mutableStateOf(true) }
-    val edits = remember(page) { PluginEdits() }
+    var direct by rememberSaveable { mutableStateOf(false) }
+    var pluginId by rememberSaveable { mutableStateOf<String?>(null) }
+    val edits = remember(page, pluginId) { PluginEdits(pluginId) }
     var history by rememberSaveable { mutableStateOf(false) }
     val connected = state.connection == ConnectionStatus.CONNECTED
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val menu: @Composable () -> Unit = {
+        AppIcon(Element.DRAWER, Icons.Default.Menu, "打开菜单") { scope.launch { drawer.open() } }
+    }
+    val selected = when (page) {
+        SettingsPage.PLUGINS -> DrawerAction.PLUGINS
+        SettingsPage.CONNECTION -> DrawerAction.CONNECTION
+        SettingsPage.HOME, SettingsPage.PERMISSIONS -> DrawerAction.SETTINGS
+        null -> if (history) DrawerAction.HISTORY else null
+    }
+    val navigate: (DrawerAction, String?) -> Unit = { action, id ->
+        scope.launch { drawer.close() }
+        edits.change {
+            if (history && state.selecting && action != DrawerAction.HISTORY) viewModel.checkThreads(emptySet())
+            history = action == DrawerAction.HISTORY
+            direct = action == DrawerAction.PLUGINS || action == DrawerAction.CONNECTION
+            pluginId = id
+            page = when (action) {
+                DrawerAction.PLUGINS -> SettingsPage.PLUGINS
+                DrawerAction.CONNECTION -> SettingsPage.CONNECTION
+                DrawerAction.SETTINGS -> SettingsPage.HOME
+                else -> null
+            }
+            if (action == DrawerAction.PLUGINS) edits.selectedId = id
+            if (action == DrawerAction.NEW) viewModel.newThread()
+        }
+    }
     // A local function reference can compare equal across pages even when its
     // captured PluginEdits has changed. Give BackHandler the current lambda.
     val goBack: () -> Unit = {
         when {
-            page == SettingsPage.PLUGINS -> edits.change { page = SettingsPage.HOME }
-            page != null -> page = if (page == SettingsPage.HOME) null else SettingsPage.HOME
+            drawer.isOpen || drawer.targetValue == DrawerValue.Open -> scope.launch { drawer.close() }
+            page != null -> edits.change {
+                page = if (direct || page == SettingsPage.HOME) null else SettingsPage.HOME
+                pluginId = null
+                direct = false
+            }
             history && state.selecting -> viewModel.checkThreads(emptySet())
             else -> history = false
         }
     }
-    BackHandler(settings || history, onBack = goBack)
+    BackHandler(settings || history || drawer.isOpen || drawer.targetValue == DrawerValue.Open, onBack = goBack)
 
-    Scaffold(
-        topBar = {
-            if (!settings && !history) {
-                val header by viewModel.state.surface(ConversationState::chatHeader)
-                ChatTopBar(header) { compact ->
-                    AppIcon(Element.HISTORY, Icons.Default.List, "历史会话", state.ready, compact) { history = true }
-                    AppIcon(Element.NEW, Icons.Default.Add, "新建会话", state.ready && !state.pendingChoice,
-                        compact, viewModel::newThread)
-                    AppIcon(Element.SETTINGS_BUTTON, Icons.Default.Settings, "设置", compact = compact) {
-                        page = SettingsPage.HOME
-                    }
-                }
-            } else CenterAlignedTopAppBar(
-                title = {
-                    Sized(Element.TITLE) {
-                        Text(page?.title ?: "历史会话",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = { Sized(Element.STATUS) { StatusDot(state.connection) } },
-                actions = {
-                    if (settings) {
-                        AppIcon(Element.BACK, Icons.AutoMirrored.Filled.ArrowBack,
-                            if (page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = goBack)
-                    } else {
-                        AppIcon(Element.BACK, Icons.Default.Close, if (state.selecting) "退出多选" else "返回对话", onClick = goBack)
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            if (!settings && !history) {
-                val controls by viewModel.state.surface(ConversationState::composerState)
-                Composer(
-                    draft = draft,
-                    busy = controls.busy,
-                    enabled = controls.canSend || (controls.canInterrupt && draft.isBlank()),
-                    onDraftChange = { draft = it },
-                    onSend = {
-                        if (controls.busy && draft.isBlank()) {
-                            viewModel.interrupt()
+    AdaptiveDrawer(drawer, state, selected, viewModel.plugins, navigate) {
+        Scaffold(
+            topBar = {
+                if (!settings && !history) {
+                    val header by viewModel.state.surface(ConversationState::chatHeader)
+                    ChatTopBar(header, menu)
+                } else CenterAlignedTopAppBar(
+                    title = {
+                        Sized(Element.TITLE) {
+                            Text(page?.title ?: "历史会话",
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    navigationIcon = menu,
+                    actions = {
+                        Sized(Element.STATUS) { StatusDot(state.connection) }
+                        if (settings) {
+                            AppIcon(Element.BACK, Icons.AutoMirrored.Filled.ArrowBack,
+                                if (direct || page == SettingsPage.HOME) "返回对话" else "返回设置", onClick = goBack)
                         } else {
-                            val sent = draft
-                            viewModel.send(sent) { if (draft == sent) draft = "" }
+                            AppIcon(Element.BACK, Icons.Default.Close, if (state.selecting) "退出多选" else "返回对话", onClick = goBack)
                         }
                     },
                 )
-            }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            val connectionBar: @Composable () -> Unit = {
-                ConnectionBar(
-                    endpoint = endpoint,
-                    bearerToken = bearerToken,
-                    state = state,
-                    onEndpointChange = { endpoint = it },
-                    onTokenChange = { bearerToken = it },
-                    onConnect = {
-                        viewModel.connect(endpoint, bearerToken)
-                        bearerToken = ""
-                    },
-                    onDisconnect = {
-                        viewModel.disconnect()
-                        history = false
-                        bearerToken = ""
-                    },
-                )
-            }
-            if (!connected && !settings) {
-                Column(Modifier.verticalScroll(rememberScrollState())) { connectionBar() }
-            }
-            val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
-            if (connected && state.pendingChoice) {
-                if (state.loadingModels) Notice("正在恢复会话模型…", NoticeTone.INFO, noticePadding)
-                else Notice("尚未核对保存的模型，请重新加载。", NoticeTone.WARNING, noticePadding) {
-                    TextButton(onClick = viewModel::refreshModels) { Text("重试") }
+            },
+            bottomBar = {
+                if (!settings && !history) {
+                    val controls by viewModel.state.surface(ConversationState::composerState)
+                    Composer(
+                        draft = draft,
+                        busy = controls.busy,
+                        enabled = controls.canSend || (controls.canInterrupt && draft.isBlank()),
+                        onDraftChange = { draft = it },
+                        onSend = {
+                            if (controls.busy && draft.isBlank()) {
+                                viewModel.interrupt()
+                            } else {
+                                val sent = draft
+                                viewModel.send(sent) { if (draft == sent) draft = "" }
+                            }
+                        },
+                    )
                 }
-            }
-            if (state.creatingThread) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
-            }
-            state.connectionMessage?.let { message ->
-                // Request failures can arrive while the socket is still connected.
-                val tone = when (state.connection) {
-                    ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
-                    ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> NoticeTone.INFO
-                    else -> NoticeTone.ERROR
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                val connectionBar: @Composable () -> Unit = {
+                    ConnectionBar(
+                        endpoint = endpoint,
+                        bearerToken = bearerToken,
+                        state = state,
+                        onEndpointChange = { endpoint = it },
+                        onTokenChange = { bearerToken = it },
+                        onConnect = {
+                            viewModel.connect(endpoint, bearerToken)
+                            bearerToken = ""
+                        },
+                        onDisconnect = {
+                            viewModel.disconnect()
+                            history = false
+                            bearerToken = ""
+                        },
+                    )
                 }
-                Notice(message, tone, noticePadding)
-            }
-            if (connected && state.resumeFailed && !settings) {
-                Notice(
-                    "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
-                    NoticeTone.WARNING,
-                    noticePadding,
-                ) {
-                    TextButton(
-                        enabled = state.ready,
-                        onClick = { history = true; viewModel.refreshThreads() },
-                    ) { Text("选择会话") }
+                if (!connected && !settings) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { connectionBar() }
                 }
-            }
-            if (state.deliveryUncertain) {
-                Notice(
-                    "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
-                    NoticeTone.WARNING,
-                    noticePadding,
-                ) {
-                    if (connected && !state.resumeFailed) {
-                        TextButton(onClick = viewModel::confirmDeliveryChecked, enabled = state.ready) {
-                            Text("已核对")
-                        }
+                val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                if (connected && state.pendingChoice) {
+                    if (state.loadingModels) Notice("正在恢复会话模型…", NoticeTone.INFO, noticePadding)
+                    else Notice("尚未核对保存的模型，请重新加载。", NoticeTone.WARNING, noticePadding) {
+                        TextButton(onClick = viewModel::refreshModels) { Text("重试") }
                     }
                 }
-            }
-            if (connected && state.requests.isNotEmpty()) {
-                RequestDialog(
-                    requests = state.requests,
-                    onDecision = viewModel::respond,
-                    onAnswer = viewModel::answer,
-                    currentThreadId = state.threadId,
-                )
-            }
-            when {
-                settings -> {
-                    when (page) {
-                        SettingsPage.HOME -> {
-                            val home by viewModel.state.surface(ConversationState::settingsState)
-                            val plugins by viewModel.plugins.collectAsStateWithLifecycle()
-                            val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
-                            SettingsHome(
-                                homeScroll, details, { details = !details }, { page = it }, openDisplay, home,
-                                enabledPlugins = plugins.count { it.enabled },
-                                runningPlugins = running.size,
-                                selectModel = viewModel::selectModel,
-                                selectEffort = viewModel::selectEffort,
-                            )
-                        }
-                        SettingsPage.CONNECTION -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                            connectionBar()
-                        }
-                        SettingsPage.PERMISSIONS -> Sized(Element.SETTINGS) {
-                            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("审批模式：待核对")
-                                Text("沙箱范围：待核对")
-                                Text("当前版本沿用后端策略，暂不支持在这里修改权限。收到审批请求时，请逐次核对。")
+                if (state.creatingThread) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("正在新建对话…", modifier = noticePadding, style = MaterialTheme.typography.bodySmall)
+                }
+                state.connectionMessage?.let { message ->
+                    // Request failures can arrive while the socket is still connected.
+                    val tone = when (state.connection) {
+                        ConnectionStatus.CONNECTING, ConnectionStatus.INITIALIZING,
+                        ConnectionStatus.RECONNECTING, ConnectionStatus.RESTORING -> NoticeTone.INFO
+                        else -> NoticeTone.ERROR
+                    }
+                    Notice(message, tone, noticePadding)
+                }
+                if (connected && state.resumeFailed && !settings) {
+                    Notice(
+                        "原会话恢复失败，草稿仍保留。请手动选择会话或新建。",
+                        NoticeTone.WARNING,
+                        noticePadding,
+                    ) {
+                        TextButton(
+                            enabled = state.ready,
+                            onClick = { history = true; viewModel.refreshThreads() },
+                        ) { Text("选择会话") }
+                    }
+                }
+                if (state.deliveryUncertain) {
+                    Notice(
+                        "上次发送结果未知，未自动重发。请先核对会话记录，避免重复发送。",
+                        NoticeTone.WARNING,
+                        noticePadding,
+                    ) {
+                        if (connected && !state.resumeFailed) {
+                            TextButton(onClick = viewModel::confirmDeliveryChecked, enabled = state.ready) {
+                                Text("已核对")
                             }
                         }
-                        SettingsPage.PLUGINS -> {
-                            val plugins by viewModel.plugins.collectAsStateWithLifecycle()
-                            val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
-                            val logs by viewModel.pluginLogs.collectAsStateWithLifecycle()
-                            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PluginEditor(
-                                    edits, plugins, running, logs,
-                                    onAdd = viewModel::addPlugin,
-                                    onReset = viewModel::resetPlugins,
-                                    onSave = viewModel::savePlugin,
-                                    onDelete = viewModel::deletePlugin,
-                                    onRun = viewModel::runPlugin,
-                                    onStop = viewModel::stopPlugin,
+                    }
+                }
+                if (connected && state.requests.isNotEmpty()) {
+                    RequestDialog(
+                        requests = state.requests,
+                        onDecision = viewModel::respond,
+                        onAnswer = viewModel::answer,
+                        currentThreadId = state.threadId,
+                    )
+                }
+                when {
+                    settings -> {
+                        when (page) {
+                            SettingsPage.HOME -> {
+                                val home by viewModel.state.surface(ConversationState::settingsState)
+                                val plugins by viewModel.plugins.collectAsStateWithLifecycle()
+                                val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
+                                SettingsHome(
+                                    homeScroll, details, { details = !details }, { page = it }, openDisplay, home,
+                                    enabledPlugins = plugins.count { it.enabled },
+                                    runningPlugins = running.size,
+                                    shortcuts = remember(plugins) { plugins.links(ShortcutSlot.SETTINGS) },
+                                    openPlugin = { id -> pluginId = id; page = SettingsPage.PLUGINS },
+                                    selectModel = viewModel::selectModel,
+                                    selectEffort = viewModel::selectEffort,
                                 )
                             }
+                            SettingsPage.CONNECTION -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                                connectionBar()
+                            }
+                            SettingsPage.PERMISSIONS -> Sized(Element.SETTINGS) {
+                                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("审批模式：待核对")
+                                    Text("沙箱范围：待核对")
+                                    Text("当前版本沿用后端策略，暂不支持在这里修改权限。收到审批请求时，请逐次核对。")
+                                }
+                            }
+                            SettingsPage.PLUGINS -> {
+                                val plugins by viewModel.plugins.collectAsStateWithLifecycle()
+                                val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
+                                val logs by viewModel.pluginLogs.collectAsStateWithLifecycle()
+                                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PluginEditor(
+                                        edits, plugins, running, logs,
+                                        onAdd = viewModel::addPlugin,
+                                        onReset = viewModel::resetPlugins,
+                                        onSave = viewModel::savePlugin,
+                                        onDelete = viewModel::deletePlugin,
+                                        onRun = viewModel::runPlugin,
+                                        onStop = viewModel::stopPlugin,
+                                    )
+                                }
+                            }
+                            null -> Unit
                         }
-                        null -> Unit
                     }
-                }
-                history && connected -> ThreadList(
-                    state = viewModel.state.surface(HistoryState.Companion::from).value,
-                    onRefresh = viewModel::refreshThreads,
-                    onMore = viewModel::moreThreads,
-                    onPreview = viewModel::previewThread,
-                    onCheck = viewModel::checkThreads,
-                    onToggleCheck = viewModel::toggleThreadCheck,
-                    onProcessChecked = viewModel::processChecked,
-                    onConfigure = viewModel::configureThread,
-                    onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
-                )
-                else -> {
-                    val live by viewModel.state.collectAsStateWithLifecycle()
-                    if (live.endpoint == state.endpoint && live.threadId == state.threadId) {
-                        Conversation(live, onOlder = viewModel::olderTurns, viewport = chatViewport)
+                    history && connected -> ThreadList(
+                        state = viewModel.state.surface(HistoryState.Companion::from).value,
+                        onRefresh = viewModel::refreshThreads,
+                        onMore = viewModel::moreThreads,
+                        onPreview = viewModel::previewThread,
+                        onCheck = viewModel::checkThreads,
+                        onToggleCheck = viewModel::toggleThreadCheck,
+                        onProcessChecked = viewModel::processChecked,
+                        onConfigure = viewModel::configureThread,
+                        onSelect = remember(viewModel) { { thread: ThreadSummary -> viewModel.resumeThread(thread) { history = false } } },
+                    )
+                    else -> {
+                        val live by viewModel.state.collectAsStateWithLifecycle()
+                        if (live.endpoint == state.endpoint && live.threadId == state.threadId) {
+                            Conversation(live, onOlder = viewModel::olderTurns, viewport = chatViewport)
+                        }
                     }
                 }
             }
@@ -881,25 +917,23 @@ private fun ConnectionBar(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatTopBar(header: ChatHeader, actions: @Composable (Boolean) -> Unit) {
+private fun ChatTopBar(header: ChatHeader, menu: @Composable () -> Unit) {
     countCommit("top")
     Surface {
         BoxWithConstraints(
             Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
         ) {
-            // In a small window reserve three physical touch targets. Put the
-            // metadata below them so the execution state is never ellipsized away.
+            // Put metadata below the title when the menu would crowd it out.
             val em = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() }
-            val compact = maxWidth < maxOf(touchTarget(), 48.dp) * 3 + em * 17
+            val compact = maxWidth < maxOf(touchTarget(), 48.dp) + em * 21
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    menu()
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Sized(Element.STATUS) {
-                                StatusDot(header.connection, Modifier.padding(end = 8.dp).semantics {
-                                    if (compact) contentDescription = header.connection.label
-                                })
+                                StatusDot(header.connection, Modifier.padding(end = 8.dp))
                             }
                             Sized(Element.TITLE) {
                                 Text(header.title, Modifier.weight(1f, fill = false).testTag("chatTitle"),
@@ -913,7 +947,6 @@ private fun ChatTopBar(header: ChatHeader, actions: @Composable (Boolean) -> Uni
                         }
                         if (!compact) ChatDetails(header)
                     }
-                    actions(compact)
                 }
                 if (compact) ChatDetails(header)
             }
@@ -934,6 +967,7 @@ private fun StatusDot(status: ConnectionStatus, modifier: Modifier = Modifier.pa
         color = color,
         shape = RectangleShape,
         modifier = modifier
+            .semantics { contentDescription = "连接状态：${status.label}" }
             .width(10.dp)
             .height(10.dp),
     ) {}

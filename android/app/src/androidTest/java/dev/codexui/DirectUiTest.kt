@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.FrameMetrics
 import android.view.MotionEvent
 import android.view.View
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -36,7 +38,9 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -138,6 +142,101 @@ class DirectUiTest {
     }
     private fun compose(message: String) =
         ui.onNodeWithTag("composer").performTextReplacement(message)
+    private fun drawer(label: String) = ui.onNodeWithTag("drawer:$label")
+    private fun openDrawer() {
+        icon("打开菜单").performClick()
+    }
+    private fun navigate(label: String) {
+        openDrawer()
+        drawer(label).assertIsEnabled().performClick()
+    }
+
+    @Test
+    fun drawerRoundTripKeepsOutputOpenWhileReplyArrives() {
+        startTurn()
+        fun output(delta: String) = server.send("""{"method":"item/commandExecution/outputDelta","params":{
+            "threadId":"t","turnId":"r","itemId":"cmd","delta":"$delta"}}""")
+        output("before")
+        awaitState { it.items.values.singleOrNull()?.output == "before" }
+        ui.onNodeWithTag("activityStrip").performClick()
+        text("查看输出").performClick()
+        text("before").assertIsDisplayed()
+
+        navigate("设置")
+        text("显示与布局").performScrollTo().assertIsDisplayed()
+        server.sendFixture("delta")
+        output(" after")
+        awaitState { it.lastAgentText == "hello" && it.items.values.first().output == "before after" }
+        icon("返回对话").performClick()
+        rendered("hello")
+        text("收起输出").assertIsDisplayed()
+        text("before after").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
+    fun sideDrawerRoutesPagesAndBackPreservesDraftAndRequests() {
+        compose("draft")
+        val input = ui.onNodeWithTag("composer")
+        input.performClick().assertIsFocused()
+        icon("连接状态：已连接").assertIsDisplayed()
+        openDrawer()
+        ui.onNodeWithTag("drawerList").assertIsDisplayed()
+        drawer("连接管理").assertIsDisplayed()
+        // The focused editor can also expose a separate cursor-handle root.
+        ui.onNode(isRoot() and hasAnyDescendant(hasTestTag("drawer")))
+            .performTouchInput { click(Offset(width - 4f, center.y)) }
+        drawer("连接管理").assertDoesNotExist()
+        input.assertIsFocused().assertTextContains("draft")
+        server.assertIdle()
+
+        openDrawer()
+        drawer("连接管理").assertIsDisplayed().performClick()
+        text("断开连接").assertIsDisplayed()
+        openDrawer()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        drawer("设置").assertDoesNotExist()
+        text("断开连接").assertIsDisplayed()
+
+        openDrawer()
+        drawer("设置").performClick()
+        text("显示与布局").performScrollTo().assertIsDisplayed()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("composer").assertTextContains("draft")
+
+        compose("hello")
+        startTurn()
+        server.sendFixture("approval")
+        awaitState { it.requests.size == 1 }
+        // Only questions have a "later" button. Back dismisses this dialog
+        // without submitting a decision and leaves the request inline.
+        text("pwd").assertIsDisplayed()
+        // Compose can be idle before Android has transferred input to the
+        // dialog window. Send Back exactly once, then wait for focus to return.
+        val activity = ui.activity
+        ui.waitUntil(10_000) { ui.runOnUiThread { !activity.hasWindowFocus() } }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(10_000) { ui.runOnUiThread { activity.hasWindowFocus() } }
+        ui.waitForIdle()
+        text("pwd").assertDoesNotExist()
+        text("命令审批 · 1 项待处理").assertIsDisplayed()
+        server.assertIdle()
+        openDrawer()
+        drawer("插件").assertIsDisplayed()
+        server.sendFixture("delta")
+        awaitState { it.lastAgentText == "hello" }
+        drawer("插件").performClick()
+        text("插件脚本").assertIsDisplayed()
+        text("命令审批 · 1 项待处理").assertIsDisplayed()
+
+        icon("返回对话").performClick()
+        input.assertIsDisplayed()
+        rendered("hello")
+        text("命令审批 · 1 项待处理").assertIsDisplayed().performClick()
+        text("pwd").assertIsDisplayed()
+        assertEquals(1, model.state.value.requests.size)
+        server.assertIdle()
+    }
 
     @Before
     fun connect() {
@@ -186,7 +285,7 @@ class DirectUiTest {
 
     @Test
     fun chatReadingSampleInBothThemes() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("Device history").performClick()
         server.reply("thread/resume", """{"thread":{"id":"t"},"model":"m","reasoningEffort":"high"}""")
         val lines = listOf(
@@ -246,12 +345,12 @@ class DirectUiTest {
     @Test
     fun newThreadsRemainVisibleBeforeIndexing() {
         for (id in listOf("A", "B")) {
-            icon("新建会话").performClick()
+            navigate("新建对话")
             server.reply("thread/start", """{"thread":{"id":"$id","name":"Local $id","cwd":"/example"}}""")
             server.reply("thread/list", """{"data":[{"id":"t","name":"Device history"}]}""")
             awaitState { it.ready && !it.loadingThreads && it.threadId == id }
         }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("Device history").assertIsDisplayed()
         ui.onNodeWithTag("threadTitle:B").assertIsDisplayed()
         ui.onNodeWithTag("threadTitle:A").assertIsDisplayed()
@@ -274,7 +373,7 @@ class DirectUiTest {
         server.reply("thread/turns/list", """{"data":[]}""")
         server.loadLists()
         awaitState { it.ready && it.models.isNotEmpty() && !it.loadingThreads }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("新建对话 · 2").assertIsDisplayed()
         ui.onNodeWithTag("threadTitle:A").performTouchInput { longClick() }
         ui.onNodeWithTag("threadCheck:A").assertIsOn()
@@ -306,7 +405,7 @@ class DirectUiTest {
 
     @Test
     fun longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         val rows = (1..200).joinToString(",") { """{"id":"row-$it","cwd":"/example"}""" }
@@ -380,7 +479,7 @@ class DirectUiTest {
                 }
             }
         }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         server.reply("thread/list", """{"data":[{"id":"A"},{"id":"B"},{"id":"C"}]}""")
@@ -417,7 +516,7 @@ class DirectUiTest {
 
     @Test
     fun crossSectionSelectionStaysPutDuringChatDeltas() {
-        icon("新建会话").performClick()
+        navigate("新建对话")
         server.reply("thread/start", """{"thread":{"id":"fresh","name":"Pending"}}""")
         val rows = (1..99).joinToString(",") { """{"id":"row-$it"}""" }
         server.reply("thread/list", """{"data":[{"id":"t","name":"Indexed"},$rows],"nextCursor":"more"}""")
@@ -425,7 +524,7 @@ class DirectUiTest {
         icon("发送").performClick()
         server.reply("turn/start", """{"turn":{"id":"r","status":"inProgress"}}""")
         awaitState { it.ready && it.turnId == "r" }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         val pending = ui.onNodeWithTag("threadTitle:fresh")
         val indexed = ui.onNodeWithTag("threadTitle:t")
         assertTrue(indexed.fetchSemanticsNode().boundsInRoot.height >= 48f * ui.activity.resources.displayMetrics.density - 1f)
@@ -552,7 +651,7 @@ class DirectUiTest {
             assertEquals(expected, strip.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         }
 
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("Device history").performClick()
         server.reply("thread/resume", """{"thread":{"id":"t"},"model":"m","reasoningEffort":"high"}""")
         server.reply("thread/turns/list", history("inProgress", "first"))
@@ -560,7 +659,7 @@ class DirectUiTest {
         strip.performClick()
         text("查看输出").performClick()
         text("first").assertIsDisplayed()
-        icon("设置").performClick()
+        navigate("设置")
         server.send("""{"method":"item/commandExecution/outputDelta","params":{
             "threadId":"t","turnId":"r","itemId":"cmd","delta":" second"}}""")
         server.sendFixture("delta")
@@ -575,7 +674,7 @@ class DirectUiTest {
         ui.onNodeWithTag("chatDetails").assertTextContains("m · high · 上下文 25%")
 
         // The same thread in a read-only dialog is a different reading surface.
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history("completed", "preview"))
@@ -590,7 +689,7 @@ class DirectUiTest {
         text("first second").assertIsDisplayed()
 
         // Reuse both IDs in a different thread. Neither toggle may carry over.
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         server.reply("thread/list", """{"data":[{"id":"other","name":"Second"}]}""")
@@ -626,7 +725,7 @@ class DirectUiTest {
             text("命令 · 进行中").assertIsDisplayed()
             strip.performClick()
         }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
@@ -659,7 +758,7 @@ class DirectUiTest {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
             {"id":"reply","type":"agentMessage","text":"saved **reply**"}]}],"nextCursor":"older"}"""
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("预览").performClick()
         server.reply("thread/read", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", history)
@@ -690,7 +789,7 @@ class DirectUiTest {
         server.reply("thread/turns/list", """{"data":[{"id":"older","status":"completed","items":[
             {"id":"reply","type":"agentMessage","text":"# Older reply"}]}]}""")
         awaitState { it.historyCursor == null && it.items.size == 3 }
-        ui.onNode(hasScrollToIndexAction()).performScrollToKey(dev.codexui.domain.StreamItem.keyFor("older", "reply"))
+        ui.onNodeWithTag("conversation").performScrollToKey(dev.codexui.domain.StreamItem.keyFor("older", "reply"))
         rendered("Older reply")
         ui.onNodeWithTag("composer").assertTextContains("hello")
         server.assertIdle()
@@ -699,7 +798,7 @@ class DirectUiTest {
     @Test
     fun narrowChatKeepsTitleActionsAndWrappedMessagesAboveTheComposer() {
         val question = "请检查这里的长消息能否正常换行。".repeat(2)
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("Device history").performClick()
         server.reply("thread/resume", """{"thread":{"id":"t"}}""")
         server.reply("thread/turns/list", """{"data":[{"id":"r","status":"interrupted","items":[
@@ -725,13 +824,9 @@ class DirectUiTest {
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val status = ui.onNodeWithTag("chatExecution").assertTextContains("已中断")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        var end = title.right
         val target = ui.activity.resources.displayMetrics.density * 48f
-        for (label in listOf("历史会话", "新建会话", "设置")) {
-            val bounds = icon(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertTrue(bounds.left >= end && bounds.width >= target - 1 && bounds.height >= target - 1)
-            end = bounds.right
-        }
+        val bounds = icon("打开菜单").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.right <= title.left && bounds.width >= target - 1 && bounds.height >= target - 1)
         val user = icon("你").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val reply = text("正文可选取。").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val copy = icon("复制原文").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -785,7 +880,7 @@ class DirectUiTest {
     fun displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting() {
         val store = ui.activity.getSharedPreferences("display_scale", Context.MODE_PRIVATE)
         fun open() {
-            icon("设置").performClick()
+            navigate("设置")
             category("显示与布局")
         }
         fun setScale(tag: String, value: Float) {
@@ -827,7 +922,7 @@ class DirectUiTest {
         server.reply("thread/start", """{"thread":{"id":"plugin","name":" "}}""")
         server.reject("thread/list")
         awaitState { it.ready && !it.loadingThreads && it.connectionMessage != null }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         text("新建对话 · 2").assertIsDisplayed()
         text("已就绪 · 0").assertIsDisplayed()
         text("暂无历史会话").assertDoesNotExist()
@@ -838,8 +933,42 @@ class DirectUiTest {
     }
 
     @Test
+    fun pluginShortcutsAreOptInAndNeverRunOnNavigation() {
+        val script = PluginDefinition("test-link", "示例入口", enabled = true, code = "return 42;")
+        ui.runOnIdle { model.savePlugin(script) }
+        navigate("插件")
+        text("示例入口 · manual").performScrollTo().performClick()
+        for (slot in listOf("drawer", "settings")) {
+            ui.onNodeWithTag("shortcut:$slot").performScrollTo().assertIsOff().performClick().assertIsOn()
+        }
+        text("保存").performScrollTo().performClick()
+        val saved = SharedPreferencesPluginStore(ui.activity).load().single { it.id == script.id }
+        assertEquals(setOf("drawer", "settings"), saved.shortcuts)
+        back()
+        openDrawer()
+        ui.onNodeWithTag("drawerPlugin:test-link").assertIsDisplayed().performClick()
+        val editor = ui.onNodeWithTag("pluginCode")
+        editor.performScrollTo().assertTextContains(script.code).performTextReplacement("return 99;")
+        navigate("设置")
+        text("继续编辑").performClick()
+        editor.assertTextContains("return 99;")
+        navigate("设置")
+        text("丢弃修改").performClick()
+        ui.onNodeWithTag("settingsPlugin:test-link").performScrollTo().performClick()
+        editor.performScrollTo().assertTextContains(script.code)
+        icon("返回设置").performClick()
+        ui.runOnIdle { model.savePlugin(saved.copy(enabled = false)) }
+        ui.onNodeWithTag("settingsPlugin:test-link").assertDoesNotExist()
+        openDrawer()
+        ui.onNodeWithTag("drawerPlugin:test-link").assertDoesNotExist()
+        assertTrue(model.pluginLogs.value.isEmpty())
+        assertTrue(model.runningPlugins.value.isEmpty())
+        server.assertIdle()
+    }
+
+    @Test
     fun selectModelSaveAndRunPlugin() {
-        icon("设置").performClick()
+        navigate("设置")
         text("模型：base").performClick()
         text("m").performClick()
         text("推理强度：low").performClick()
@@ -866,11 +995,11 @@ class DirectUiTest {
 
     @Test
     fun settingsRechecksSavedChoiceOnSameEndpointBeforeShowingIt() {
-        icon("新建会话").performClick()
+        navigate("新建对话")
         server.reply("thread/start", """{"thread":{"id":"t","cwd":"/example"},"model":"base"}""")
         server.reply("thread/list", """{"data":[{"id":"t"}]}""")
         awaitState { it.ready && it.threadId == "t" && !it.loadingThreads }
-        icon("设置").performClick()
+        navigate("设置")
         text("模型：base").performClick()
         text("m").performClick()
         text("推理强度：low").performClick()
@@ -908,7 +1037,7 @@ class DirectUiTest {
         text("base · — · 上下文 2%").assertIsDisplayed()
         text("进行中").assertIsDisplayed()
         text("累计 Token：420").assertDoesNotExist()
-        icon("设置").performClick()
+        navigate("设置")
         text("模型：base").assertIsDisplayed()
         text("推理强度：无可选档位").assertIsDisplayed().assertIsNotEnabled()
         text("上下文：120 / 5000").assertIsDisplayed()
@@ -947,7 +1076,7 @@ class DirectUiTest {
     @Test
     fun scriptDraftRequiresConfirmationOnSwitchAndBothBackActions() {
         val before = model.plugins.value
-        icon("设置").performClick()
+        navigate("设置")
         category("脚本与插件")
         val editor = ui.onNodeWithTag("pluginCode")
         val script = "return 12345;"
@@ -994,14 +1123,14 @@ class DirectUiTest {
                 "item":{"id":"i$n","type":"agentMessage","text":"reply-$n"}}}""")
         }
         awaitState { it.items.size == 20 }
-        val chat = ui.onNode(hasScrollToIndexAction())
+        val chat = ui.onNodeWithTag("conversation")
         chat.performScrollToIndex(10)
         // The keyboard closes in settings, resizing the window. The reversed
         // chat anchors rows to the viewport bottom, not the screen origin.
         fun anchoredBounds() = text("reply-10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             .translate(Offset(0f, -chat.fetchSemanticsNode().boundsInRoot.bottom))
         val before = anchoredBounds()
-        icon("设置").performClick()
+        navigate("设置")
         val enabled = model.plugins.value.count { it.enabled }
         text("已启用 $enabled · 空闲").performScrollTo().assertIsDisplayed()
         val script = PluginDefinition("mock-wait", "mock", code = "await api.sleep(30000);")
@@ -1025,14 +1154,14 @@ class DirectUiTest {
         ui.onNodeWithTag("activityStrip").assertDoesNotExist()
         assertTrue(icon("复制原文").fetchSemanticsNode().boundsInRoot.top >=
             text("原文").fetchSemanticsNode().boundsInRoot.bottom)
-        icon("设置").performClick()
+        navigate("设置")
         category("显示与布局")
         ui.onNodeWithTag("markdownToggle").assertIsOn().performClick().assertIsOff()
         ui.onNodeWithTag("saveScale").performClick()
         icon("返回对话").performClick()
         text("**原文**").assertIsDisplayed()
         icon("复制原文").assertIsEnabled()
-        icon("设置").performClick()
+        navigate("设置")
         category("显示与布局")
         ui.onNodeWithTag("markdownToggle").assertIsOff().performClick()
         ui.onNodeWithTag("saveScale").performClick()
@@ -1118,6 +1247,7 @@ class DirectUiTest {
                 val sorted = ui.runOnIdle { frames.sorted() }
                 fun p(q: Int) = sorted[(sorted.size * q - 1) / 100] / 1000
                 val commits = ui.runOnIdle { counts.toMap() }
+                assertEquals("Closed drawer must not recompose during streaming", 0, commits["drawer"] ?: 0)
                 val live = model.state.value.items.values
                 assertEquals((1..200).map { "row-$it$suffix" }, live.map { it.text })
                 results += "surface=$area round=$round deltas=$deltas root=${commits["root"] ?: 0} " +
@@ -1127,7 +1257,7 @@ class DirectUiTest {
             }
         }
         sample("top", "conversation", true)
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         val rows = (1..200).joinToString(",") {
@@ -1146,7 +1276,7 @@ class DirectUiTest {
         sample("preview", "conversation", true)
         text("关闭").performClick()
         icon("返回对话").performClick()
-        icon("设置").performClick()
+        navigate("设置")
         sample("settings", "settingsHome", false)
         category("连接管理")
         back()
@@ -1207,7 +1337,7 @@ class DirectUiTest {
         ui.runOnIdle { model.runPlugin(script) }
         compose("draft during computation")
         ui.onNodeWithTag("composer").assertTextContains("draft during computation")
-        icon("设置").performClick()
+        navigate("设置")
         text("脚本与插件").performScrollTo().assertIsDisplayed()
         assertTrue(script.id in model.runningPlugins.value)
         ui.runOnIdle { model.stopPlugin(script.id) }
@@ -1240,7 +1370,7 @@ class DirectUiTest {
                 }
             }
             awaitState { it.lastAgentText == "row-${batch.last()}-end" }
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            ui.onNodeWithTag("conversation").performScrollToIndex(0)
             // Reducer completion can precede the throttled Markdown render.
             rendered("row-${batch.last()}-end")
         }
@@ -1258,7 +1388,7 @@ class DirectUiTest {
         assertEquals(expected.keys.toList(), ids)
         assertEquals(0, invalid)
         for (index in listOf(1, 100, 200)) {
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(expected.size - index)
+            ui.onNodeWithTag("conversation").performScrollToIndex(expected.size - index)
             text("row-$index-end").assertIsDisplayed()
         }
     }
@@ -1319,8 +1449,9 @@ class DirectUiTest {
         text("pwd").assertIsDisplayed()
         text("拒绝").performClick()
         server.expectFixture("commandDeclined")
-        awaitState { it.requests.isEmpty() }
-        icon("中断").performClick()
+        awaitState { it.requests.isEmpty() && it.ready }
+        icon("中断").assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         val interrupt = server.reply("turn/interrupt", "{}")
         assertEquals("t", interrupt.getValue("threadId").jsonPrimitive.content)
         assertEquals("r", interrupt.getValue("turnId").jsonPrimitive.content)
@@ -1334,7 +1465,7 @@ class DirectUiTest {
 
     @Test
     fun deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("刷新").performClick()
         server.reply("thread/list", """{"data":[{"id":"t"},{"id":"first"},{"id":"second"}]}""")
@@ -1380,7 +1511,7 @@ class DirectUiTest {
 
     @Test
     fun historySupportsPerThreadConfigurationAndBatchArchive() {
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话菜单").performClick()
         text("配置").performClick()
         text("模型：base").assertIsDisplayed()
@@ -1411,7 +1542,7 @@ class DirectUiTest {
         assertEquals("high", sent.getValue("effort").jsonPrimitive.content)
         server.sendFixture("completed")
         awaitState { it.ready && it.lastTurnStatus == "completed" }
-        icon("历史会话").performClick()
+        navigate("对话列表")
         icon("会话操作").performClick()
         text("全选").performClick()
         icon("会话操作").performClick()

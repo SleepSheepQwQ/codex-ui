@@ -57,6 +57,9 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "crossSectionSelectionStaysPutDuringChatDeltas",
     "streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput",
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
+    "drawerRoundTripKeepsOutputOpenWhileReplyArrives",
+    "sideDrawerRoutesPagesAndBackPreservesDraftAndRequests",
+    "pluginShortcutsAreOptInAndNeverRunOnNavigation",
     "expandedOutputSurvivesNavigationButStaysLocalToTheActiveChat",
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
     "toolFailuresMatchInPreviewResumeAndLiveCorrections",
@@ -71,6 +74,8 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "implicitAndPluginStartsSurviveEmptyAndFailedRefreshes",
 )}
 required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
+required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
+required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 required.add(("dev.codexui.ThemeUiTest", "narrowActivityHighlightsOnlyTheFailedResultInBothThemes"))
 required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpectedMessages"))
 required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
