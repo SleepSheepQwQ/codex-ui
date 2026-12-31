@@ -43,6 +43,11 @@ internal class RollingOutput {
     private var spare = ArrayList<Lines>()
     private var ends = IntArray(64)
 
+    val blockCount get() = chunks.size
+    val lineBytes get() = chunks.sumOf { it.offsets.size } * Int.SIZE_BYTES
+    val scratchBytes get() = ends.size * Int.SIZE_BYTES
+    fun rangeBytes(ranges: List<IntRange>) = ((ranges as? Ranges)?.ends?.size ?: 0) * Int.SIZE_BYTES
+
     fun split(text: StreamText, previous: List<IntRange>, onScan: ((Int) -> Unit)?): List<IntRange> {
         var count = 0
         var start = 0

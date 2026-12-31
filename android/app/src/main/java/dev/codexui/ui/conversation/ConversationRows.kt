@@ -221,6 +221,19 @@ internal class OutputIndex(private val onScan: ((Int) -> Unit)? = null) {
     private val splits = mutableMapOf<String, Split>()
     private var retained: Set<String>? = null
 
+    // Inspect the live index without flattening text or retaining its snapshots.
+    // Counts primitive array capacity, not a heap estimate.
+    data class Storage(val blocks: Int, val lineBytes: Int, val rangeBytes: Int, val scratchBytes: Int) {
+        val arrayBytes get() = lineBytes + rangeBytes + scratchBytes
+    }
+
+    fun rollingStorage() = Storage(
+        splits.values.sumOf { it.rolling?.blockCount ?: 0 },
+        splits.values.sumOf { it.rolling?.lineBytes ?: 0 },
+        splits.values.sumOf { it.rolling?.rangeBytes(it.ranges) ?: 0 },
+        splits.values.sumOf { it.rolling?.scratchBytes ?: 0 },
+    )
+
     fun ranges(id: String, text: StreamText): List<IntRange> {
         val old = splits[id]
         if (old == null) return splitOutput(text, onScan = onScan).also {

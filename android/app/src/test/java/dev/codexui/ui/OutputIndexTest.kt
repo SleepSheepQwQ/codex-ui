@@ -409,6 +409,53 @@ class OutputIndexTest {
         for (key in open) assertEquals(log + ".".repeat(20), items.getValue(key).output)
     }
 
+    @Test fun thirtyRollingLogsReleaseTheirIndexesAfterCopyFoldAndSwitch() {
+        val empty = OutputIndex.Storage(0, 0, 0, 0)
+        for (line in listOf("trace 1234567890123\n", "a\n")) {
+            val dense = line == "a\n"
+            val ids = (1..30).map { "log$it" }.toSet()
+            val index = OutputIndex()
+            val texts = ids.associateWith { StreamText.of(line.repeat(MAX_TOOL_OUTPUT / line.length)) }
+                .toMutableMap()
+            val flat = texts.getValue("log1").toString()
+            for ((id, text) in texts) index.ranges(id, text)
+            index.retain(ids)
+            var expected = flat
+            repeat(20) { tick ->
+                val delta = line[tick % line.length].toString()
+                expected = expected.drop(1) + delta
+                val ranges = reference(expected)
+                for (id in ids) {
+                    val text = texts.getValue(id).append(delta, MAX_TOOL_OUTPUT)
+                    texts[id] = text
+                    assertEquals(ranges, index.ranges(id, text))
+                    assertFalse(text.isMaterialized)
+                }
+            }
+            val all = index.rollingStorage()
+            assertEquals(if (dense) OutputIndex.Storage(60, 1_968_000, 150_000, 245_760)
+                else OutputIndex.Storage(60, 123_360, 15_000, 15_360), all)
+            val saved = index.ranges("log1", texts.getValue("log1"))
+            for (id in ids) {
+                val text = texts.getValue(id)
+                assertEquals(expected, text.toString())
+                val next = text.append("!", MAX_TOOL_OUTPUT)
+                assertEquals(reference(expected.drop(1) + "!"), index.ranges(id, next))
+                assertFalse(next.isMaterialized)
+            }
+            assertEquals(60, index.rollingStorage().blocks)
+            index.retain(setOf("log1"))
+            assertEquals(2, index.rollingStorage().blocks)
+            index.retain(emptySet())
+            assertEquals(empty, index.rollingStorage())
+            // A different conversation can reuse the same tool ID.
+            val other = StreamText.of("new")
+            assertEquals(reference("new"), index.ranges("log1", other))
+            assertEquals(empty, index.rollingStorage())
+            assertEquals(reference(expected), saved)
+        }
+    }
+
     @Test fun rollingWindowsRescanOnlyNewStorageAndKeepEarlierRangesImmutable() {
         for (line in listOf("abcdefghij", "trace 1234567890123\n", "a\n")) {
             var flat = line.repeat(MAX_TOOL_OUTPUT / line.length)
