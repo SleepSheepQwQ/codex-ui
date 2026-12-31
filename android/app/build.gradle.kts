@@ -16,8 +16,8 @@ android {
         applicationId = "dev.codexui"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.1"
+        versionCode = 25
+        versionName = "1.1.24"
         manifestPlaceholders["appLabel"] = "Codex UI"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,11 +27,14 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (previewDebug == "true" || previewDebug == "layout") {
-                val layout = previewDebug == "layout"
-                applicationIdSuffix = if (layout) ".preview.layout" else ".preview"
+            if (previewDebug in listOf("true", "layout", "demo")) {
+                applicationIdSuffix = if (previewDebug == "true") ".preview" else ".preview.$previewDebug"
                 versionNameSuffix = "-preview"
-                manifestPlaceholders["appLabel"] = if (layout) "Codex UI Layout" else "Codex UI Preview"
+                manifestPlaceholders["appLabel"] = when (previewDebug) {
+                    "demo" -> "Codex UI Demo"
+                    "layout" -> "Codex UI Layout"
+                    else -> "Codex UI Preview"
+                }
             }
         }
         release {

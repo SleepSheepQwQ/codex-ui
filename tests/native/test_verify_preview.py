@@ -7,8 +7,8 @@ from unittest.mock import call, patch
 from verify_preview import BEGIN, END, verify
 
 APP = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.codexui.preview.layout">
-    <application android:label="Codex UI Layout">
+    package="dev.codexui.preview.demo">
+    <application android:label="Codex UI Demo">
         <activity android:name="dev.codexui.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -18,8 +18,8 @@ APP = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
     </application>
 </manifest>"""
 TEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.codexui.preview.layout.test">
-    <instrumentation android:targetPackage="dev.codexui.preview.layout"/>
+    package="dev.codexui.preview.demo.test">
+    <instrumentation android:targetPackage="dev.codexui.preview.demo"/>
 </manifest>"""
 CERT = f"{BEGIN}\nYWJj\n{END}\n"
 OTHER = f"{BEGIN}\nZGVm\n{END}\n"
@@ -56,15 +56,15 @@ class PreviewTest(unittest.TestCase):
             self.check_pair(APP, TEST, CERT, subprocess.CalledProcessError(1, "apksigner", CERT))
 
     def test_wrong_app_or_split_launcher_filter(self):
-        for app in (APP.replace(".preview.layout", ""), APP.replace(".layout", ""),
-                    APP.replace(" UI Layout", " UI Preview"),
+        for app in (APP.replace(".preview.demo", ""), APP.replace(".demo", ""),
+                    APP.replace(".demo", ".layout"), APP.replace(" UI Demo", " UI Layout"),
                     APP.replace("true", "false"), APP.replace("MainActivity", "OtherActivity"),
                     APP.replace("<category", "</intent-filter><intent-filter><category")):
             with self.subTest(app=app), self.assertRaises(SystemExit):
                 self.check_pair(app, TEST)
 
     def test_wrong_or_ambiguous_instrumentation(self):
-        for tests in (TEST.replace(".test", ".other"), TEST.replace('.layout"', '"'),
+        for tests in (TEST.replace(".test", ".other"), TEST.replace('.demo"', '"'),
                       TEST.replace("<instrumentation", "<instrumentation/><instrumentation")):
             with self.subTest(tests=tests), self.assertRaises(SystemExit):
                 self.check_pair(APP, tests)

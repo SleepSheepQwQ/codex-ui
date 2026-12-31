@@ -105,10 +105,12 @@ npm start            # http://127.0.0.1:8787
 ## Android APK
 
 **与原版并行安装：** 解压 CI 的 `codex-ui-preview`，先运行 `sha256sum -c SHA256SUMS`，
-只安装 `codex-ui-preview.apk`（本分支为 Codex UI Layout，`dev.codexui.preview.layout`）。
-原版和之前的 Codex UI Preview（`dev.codexui.preview`）均可保留，三者数据独立。
+只安装 `codex-ui-preview.apk`（本分支为 Codex UI Demo，`dev.codexui.preview.demo`）。
+原版、Codex UI Preview 和 Codex UI Layout 均可保留，数据独立。
 `codex-ui-preview-test.apk` 仅供仪器测试，必须与应用来自同一次构建。
 不同 CI 构建可能使用不同调试签名；不能直接覆盖时不要卸载有数据的应用。
+
+**先试一轮，不用配置后端：** 在未连接的首页点「离线体验」。点「暂停」，展开「命令 → 查看输出」，再点「继续」，观察输出追加和正文出现。可以中断、重新播放，或点右上角齿轮调整显示。按返回退出，首页草稿仍在。示例为本地回放，不发送消息、不执行命令、不调用插件，不写入会话历史。
 
 **布局试用：** 点左上角菜单打开抽屉。离线时也能进入「设置 → 显示与布局」调整全局比例或单个元素，点保存应用。点遮罩或按返回关闭抽屉，打开菜单本身不会连接或新建对话。回复下的窄条可展开推理、命令和文件变更。在「对话列表」长按标题开启多选，按返回退出多选。
 

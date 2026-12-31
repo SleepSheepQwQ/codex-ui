@@ -5,7 +5,7 @@ cd android
 adb logcat -c
 metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
-gradle -PcodexPreview=layout connectedDebugAndroidTest --no-daemon
+gradle -PcodexPreview=demo connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
@@ -36,6 +36,7 @@ required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
 required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpectedMessages"))
 required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
+required.add(("dev.codexui.ThemeUiTest", "offlineDemoKeepsOutputAndRestoresDraft"))
 required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
 required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):

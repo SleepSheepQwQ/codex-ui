@@ -33,6 +33,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -78,14 +80,46 @@ class ThemeUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     @Test
+    fun offlineDemoKeepsOutputAndRestoresDraft() {
+        ui.onNodeWithTag("composer").performTextReplacement("原来的草稿")
+        ui.onNodeWithText("离线体验").performClick()
+        ui.onNodeWithTag("composer").assertDoesNotExist()
+        ui.onNodeWithText("暂停").performClick()
+        ui.onNodeWithTag("activityStrip").performClick()
+        ui.onNodeWithText("查看输出").performClick()
+        ui.onNodeWithText("预期 50 秒", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("中断").performClick()
+        ui.onNodeWithText("回合已中断").assertIsDisplayed()
+        ui.onNodeWithText("重新播放").performClick()
+        ui.onNodeWithText("暂停").performClick()
+        ui.onNodeWithText("继续").performClick()
+        ui.mainClock.advanceTimeBy(15_000)
+        ui.onNodeWithText("重新播放").assertIsDisplayed()
+        ui.onNodeWithText("再次测试", substring = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("显示与布局").performClick()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("收起输出").assertIsDisplayed()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithTag("composer").assertTextContains("原来的草稿")
+        ui.onNodeWithContentDescription("发送").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("连接状态：未连接").assertIsDisplayed()
+        ui.onNodeWithTag("activityStrip").assertDoesNotExist()
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 31)
     fun previewWindowAndControlsFollowNightMode() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         // Never override the regular app's mode or the device-wide preference.
-        assumeTrue(context.packageName in setOf("dev.codexui.preview", "dev.codexui.preview.layout"))
+        val labels = mapOf(
+            "dev.codexui.preview" to "Codex UI Preview",
+            "dev.codexui.preview.layout" to "Codex UI Layout",
+            "dev.codexui.preview.demo" to "Codex UI Demo",
+        )
+        assumeTrue(context.packageName in labels)
         assertEquals("${context.packageName}.test", instrumentation.context.packageName)
-        val label = if (context.packageName.endsWith(".layout")) "Codex UI Layout" else "Codex UI Preview"
+        val label = labels.getValue(context.packageName)
         assertEquals(label, context.applicationInfo.loadLabel(context.packageManager).toString())
         val modes = checkNotNull(context.getSystemService(UiModeManager::class.java))
         try {

@@ -161,6 +161,13 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val connected = state.connection == ConnectionStatus.CONNECTED
+    val canDemo = (state.connection == ConnectionStatus.DISCONNECTED || state.connection == ConnectionStatus.ERROR) &&
+        state.threadId == null && !state.deliveryUncertain
+    var showDemo by rememberSaveable(canDemo) { mutableStateOf(false) }
+    if (canDemo && showDemo) {
+        OfflineDemo(openDisplay, exit = { showDemo = false })
+        return
+    }
     fun goBack() {
         if (drawerState.isOpen) {
             scope.launch { drawerState.close() }
@@ -326,7 +333,15 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     .padding(padding),
             ) {
                 if (!connected && destination == AppDestination.CHAT) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) { connectionBar() }
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        connectionBar()
+                        if (canDemo) {
+                            OutlinedButton(
+                                onClick = { showDemo = true },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            ) { Text("离线体验") }
+                        }
+                    }
                 }
                 val noticePadding = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
                 if (connected && state.pendingChoice) {
