@@ -144,6 +144,40 @@ error
 
 ## 直连版功能规格与验证记录
 
+### D23 主线程更新和窗口阶段分开计时（2026-12-31 UTC）
+
+`5c0c68b3fa09cae69b7324ffac71bdce82488c47` 只改性能测试、汇总和说明，交付沿用下方 `54fc545`。`git push origin HEAD:refs/heads/main` 触发 [CI #53029365047](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53029365047)，四项通过。协议 CLI `0.178.0`、12 份定义、24 条构造样例和 5 条脱敏帧；网页引擎 30/30、设置冒烟和模拟桥接通过。`gradle testDebugUnitTest assembleDebug --no-daemon` JVM 107/107。普通包 SHA-256 `20fee32d5ffc32f27e918b000a02947607f8e3ab8546c66cf8961dd44153140b`，本次 CI 的 `codex-ui-preview.apk` SHA-256 `078809339e87371de369a18ba54d914b4c041eadd52932dec8145c3016bf3900`，未另行交付。
+
+`bash tests/native/connected.sh`：[Android 14 模拟器](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53029365047/artifacts/18355613677) 功能 37/37、Perf 1/1。动画 1×，25 帧浮层回归通过。200 行、600 个增量 2,589 ms，缺失、重复、无效均为 0；历史 29 帧，P95 186,395 μs，报告丢失 0；长代码 120 个增量，解析 2 次共 15,867 μs，更新 299 ms。本地 `python3 -B -m unittest discover -s tests/native` 13/13，复核归档 SHA-256、CRC、两份 XML 和 `long-chat.txt`，重新汇总与 `stream-metrics.txt` 一致。
+
+约 60 Hz，负载同下。每批 30 条通知，逐批核对新增事件，每轮结束另核对保留的 500 条。时长单位 ms，批次与帧不一一对应，各阶段分位数不可相加。
+
+| 轮次 | 更新总计 / 单批 P95 / 最大 | 帧数 / >100 ms | 帧 P95 / P99 | 等待 / 布局 / 绘制 P95 | 分配（字节） / GC | 最大采样堆（字节） |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 88.419 / 7.588 / 8.339 | 17 / 3 | 150.241 / 150.241 | 123.823 / 42.888 / 13.209 | 44,941,312 / 1 | 48,295,032 |
+| 2 | 88.581 / 8.398 / 10.240 | 17 / 2 | 133.508 / 133.508 | 109.356 / 0.208 / 9.528 | 52,160,056 / 5 | 23,472,776 |
+| 3 | 91.013 / 10.879 / 13.054 | 16 / 1 | 100.164 / 100.164 | 76.846 / 28.598 / 7.601 | 45,252,608 / 5 | 22,184,600 |
+
+三轮丢失报告均为 0。每轮最慢帧在第 9 或第 10 个报告，启动延迟均超过 75 ms。下一步分开采样持续读底部和跳转回看，核对帧时间线；当前数据不能把延迟归因于某次跳转或状态更新，也不与上次运行直接比较速度。
+
+### D14 分段过程条与 D23 首组三轮基线（2026-12-31 UTC）
+
+`main` 的 `54fc5454e57754237f613f6a689085d3af13bb50`，1.1.28（29）。[CI #53027947995](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53027947995) 四项通过。此前 `93b9062` 的[首跑](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53026954487) 36/37，「推理」首段在 `ThemeUiTest.kt:185` 的 `hasVisualOverflow` 断言失败。本轮逐行检查实际行边界、末行可见字符、裁剪和省略，保留标签位置、数量变化、蓝红拆合与点击验证。
+
+- 协议 CLI `0.178.0`，12 份定义、24 条构造样例、5 条脱敏帧。网页引擎 30/30、设置冒烟与模拟桥接通过；网页 ZIP 校验通过，28 个文件与提交一致。`gradle testDebugUnitTest assembleDebug --no-daemon`：JVM 107/107，普通包 SHA-256 `767cef3efec42791b9a7b7b5c4cd197d974e3c6d03244a862fa53fced3a48d65`。
+- `bash tests/native/connected.sh`：[Android 14 报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53027947995/artifacts/18356446974) Instant 37/37，无跳过。三项动画倍率 1×，复核 25 张连续采样图，设置、编辑器、子菜单、编辑器、设置首见于第 1、5、16、17、21 帧。200 行、600 个增量用时 2,577 ms，缺失、重复、无效均为 0。历史 29 帧，P95 150,272 μs，报告丢失 0；长代码 120 个增量，解析 2 次共 12,431 μs，更新 314 ms。
+- `gradle -PcodexPreview=perf connectedPerformanceAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.LongChatBaselineTest`：独立 Perf 1/1，约 60 Hz，不可调试、未开启 R8。每轮 1,000 条回复、30 份展开日志、600 个增量，中途阅读第 500 条再回底部。按原始帧重算如下。每轮不足 20 帧，最近秩 P95 和 P99 都是该轮最大值；不能据此判定提速或推断真机体验。
+
+| 轮次 | 帧数 | P95 / P99（ms） | >100 ms | 分配（字节） | GC | 采样最大托管堆（字节） | 丢失报告 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 17 | 150.342 / 150.342 | 6 | 45,512,680 | 1 | 48,800,688 | 0 |
+| 2 | 16 | 100.164 / 100.164 | 1 | 52,271,384 | 6 | 18,915,184 | 0 |
+| 3 | 17 | 100.527 / 100.527 | 1 | 45,294,848 | 5 | 17,308,768 | 0 |
+
+`bash tests/native/package-preview.sh`：[Instant 应用和测试包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53027947995/artifacts/18356815453) 证书 SHA-256 `4549740eada7535c807329bf4c4bf0e39427f8eaeb1d057b9f497c482e682f6e`。分段下载，内存核对归档摘要、CRC、两包清单和应用版本。原包 `codex-ui-1.1.28-preview-54fc545.apk` 的落盘 SHA-256 为 `4a6b4c015737f0b943614231cda5c6446f7e6affedc17dac680a26820726ee4d`，与 CI 一致，不能覆盖异签的旧 Instant。
+
+**本机并行副本。** 经授权用 `rish` 安装 `codex-ui-1.1.28-preview-54fc545-segment.apk`（`dev.codexui.preview.segment`，Codex UI Segment）。这是已验 CI 原包的本地改名副本，独立签名，未重新编译。155 个 ZIP 条目仅清单和资源表变化，复核 v2 签名、CRC、原生库对齐和安装入口，安装前后 SHA-256 均为 `dda9976487af9d077ebfc45e4efb8388bb3a0f33b50c4df53d62371f433e7f83`。保留异签的 Instant；未启动应用、联调、发布或做真机交互验收。模拟器结果仅对应原构建。
+
 ### D35 正常倍率下的浮层窗口检查（2026-12-31 UTC）
 
 `main` 的 `ff74284209047c052161d1bbfede7cf97172383f`，1.1.26（27）。Git HTTPS 握手中断后，经 `gh api` 核对相同的文件树、父提交与提交哈希，非强制快进 `main` 触发 [CI #53010511045](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045)。只改仪器测试、模拟器配置与验收脚本，不改应用逻辑。

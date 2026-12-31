@@ -104,13 +104,13 @@ npm start            # http://127.0.0.1:8787
 
 ## Android APK
 
-**与原版并行安装：** [1.1.26-preview 试用包与校验值](docs/NATIVE_REWRITE_COORDINATION.md#当前试用包)。解压 CI 的 `codex-ui-preview`，运行 `sha256sum -c SHA256SUMS`，
+**与原版并行安装：** [1.1.28-preview 试用包与校验值](docs/NATIVE_REWRITE_COORDINATION.md#当前试用包)。解压 CI 的 `codex-ui-preview`，运行 `sha256sum -c SHA256SUMS`，
 只安装 `codex-ui-preview.apk`。本轮为 Codex UI Instant（`dev.codexui.preview.instant`），
 可与原版、Codex UI Preview、Layout、Demo 和 Markdown 共存，各自保存数据。
 `codex-ui-preview-test.apk` 仅供仪器测试，必须与应用来自同一次构建。
 不同 CI 构建可能使用不同调试签名；不能直接覆盖时不要卸载有数据的应用。
 
-**先试一轮，不用配置后端：** 在未连接的首页点「离线体验」。点「暂停」，展开「命令 → 查看输出」，再点「继续」，观察输出追加和正文出现。可以中断、重新播放，或点右上角齿轮调整显示。按返回退出，首页草稿仍在。示例为本地回放，不发送消息、不执行命令、不调用插件，不写入会话历史。
+**先试一轮，不用配置后端：** 在未连接的首页点「离线体验」。点「暂停」，展开「命令 → 查看输出」，再点「继续」。出现「文件变更」时，它排在「命令」左侧。点「文件变更」只切换这一段，右侧箭头控制全部。按返回退出，首页草稿仍在。示例为本地回放，不发送消息、不执行命令、不调用插件，不写入会话历史。
 
 **试 Markdown：** 点离线体验右上角的列表图标，选「Markdown · 代码与表格」。代码和宽表格可分别横滑，点复制图标可复制整条回复原文或单个代码块。真实对话、历史和只读预览也默认排版 Codex 回复；用户消息和工具输出保留原文。到「显示与布局」取消「渲染 Markdown」并保存即可切回原文。外部网页须确认完整地址才会打开，图片只显示替代文字。
 

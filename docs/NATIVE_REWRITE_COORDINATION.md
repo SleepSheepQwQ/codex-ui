@@ -18,7 +18,7 @@
 
 **版本与证据分开记录。** 本页以 `main` 为交付基线，汇总两条线的计划，不整体合并 `dev`。`[ ]` 未开始 · `[~]` 部分实现或待验收 · `[!]` 受阻 · `[x]` 有完整证据后移入[验收归档](NATIVE_REWRITE_ARCHIVE.md)。
 
-- **主线试用包 `ff74284`：** 1.1.26-preview（27）含 D35 导航、浮层、控件、内容四批改造，以及 `c55b031` 的蓝红过程条和斜杠命令。[试用步骤](#当前试用包) · [安装与连接](../README.zh-CN.md)
+- **主线试用包 `54fc545`：** 1.1.28-preview（29）含 D14 最新分段靠左、独立开合、D35 四批改造和斜杠命令。另用独立 Perf 构建采集 D23 基线。[试用步骤](#当前试用包) · [安装与连接](../README.zh-CN.md)
 - **旧版对照 `4356ee3`：** 1.1.25-preview（Markdown）保留 D12–D16 离线示例、横滑表格、D26 短句直显与解析缓存，未包含上述新改动。
 - **实验分支 `6a51eff`：** 原生开发任务统一在本页维护，候选实现及对照数据见[实验记录](https://github.com/SleepSheepQwQ/codex-ui/blob/6a51effba9d503fb9ec178aa25ab3552fd3c2e22/docs/NATIVE_REWRITE_ARCHIVE.md)。仅移植适用行为，在主线重新验证，不沿用旧版视觉或验收结果。
 
@@ -48,6 +48,8 @@
 ## 逐项改造
 
 ### P0 · D14 过程条最新在左、分段展开 `[~]`
+
+**模拟器已过，真机待验。** `54fc545` 通过 37 项功能回归，包括回看旧项时追加、数量 9 → 10、蓝红分合、窄屏大字、局部点击和右侧总开关。首轮长会话数据见[验收记录](NATIVE_REWRITE_ARCHIVE.md#d14-分段过程条与-d23-首组三轮基线2026-12-31-utc)。
 
 **默认从左往右读「最新 → 最旧」。** 例如依次发生推理、网页搜索、两次命令，过程条显示「命令 ×2、网页搜索、推理」。最新一段固定在左边，向左滑右侧区域可回看更早的步骤。先按执行顺序合并相邻同类、同色项目，再倒序展示分段；展开明细和原始事件仍按执行顺序。新类别到达、同类数量增加、失败变红或修正重新分段时，第一帧就显示最新类别和数量。不播放滚动动画，不移动聊天列表，不自动展开过程或输出。
 
@@ -191,9 +193,9 @@
 
 ## 当前试用包
 
-**本轮构建：** [下载 Codex UI Instant `ff74284`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045/artifacts/18348288093)，`1.1.26-preview`（27）。[CI #53010511045](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53010511045) 四项通过，JVM 105/105、Android 14 模拟器 34/34。应用 APK 的 SHA-256：`fcde9444c4fcf7a1d8e3a21f66ee6ca72e7b1a67b9e39dcf191a11e410afceef`。
+**本轮构建：** [下载 Codex UI Instant `54fc545`](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53027947995/artifacts/18356815453)，`1.1.28-preview`（29）。[CI #53027947995](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53027947995) 四项通过，JVM 107/107、Android 14 模拟器功能 37/37、独立 Perf 1/1。应用 APK 的 SHA-256：`4a6b4c015737f0b943614231cda5c6446f7e6affedc17dac680a26820726ee4d`。
 
-**试用包：** 下载目录里的 `codex-ui-1.1.26-preview-ff74284.apk` 即应用。Codex UI Instant（`dev.codexui.preview.instant`）与普通版、D11 预览版、Layout、Demo、Markdown 数据独立。如果自行下载 CI 归档，解压后运行 `sha256sum -c SHA256SUMS`，只安装 `codex-ui-preview.apk`，`-test.apk` 仅供配套仪器测试。不同批次可能异签，不要卸载有数据的版本。
+**试用包：** `codex-ui-1.1.28-preview-54fc545.apk` 即 CI 原包。Codex UI Instant（`dev.codexui.preview.instant`）与普通版、D11 预览版、Layout、Demo、Markdown 数据独立。解压 CI 归档后运行 `sha256sum -c SHA256SUMS`，只安装 `codex-ui-preview.apk`，`-test.apk` 仅供配套仪器测试。此包与之前的 Instant 1.1.26、1.1.27 异签，不能覆盖安装，不要卸载有数据的版本。
 
 **先试 D16：** 「离线体验 → 右上角列表图标 → Markdown · 代码与表格」。横滑长代码和宽表，确认表头跟随各列滑动。用回复右上角复制整条 Markdown，用代码区按钮仅复制代码。关闭预览，点齿轮取消「渲染 Markdown」并保存，再打开同一示例对照原文。重新勾选并保存即可恢复排版。
 
