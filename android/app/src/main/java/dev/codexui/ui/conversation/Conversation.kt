@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
@@ -42,13 +44,18 @@ import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 
 @Composable
-fun Conversation(state: ConversationState, onOlder: (() -> Unit)? = null) = key(state.threadId) {
+fun Conversation(
+    state: ConversationState,
+    onOlder: (() -> Unit)? = null,
+    scroll: LazyListState? = null,
+) = key(state.threadId) {
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     // The lazy row key changes when a tool-only row moves under a new reply.
     val visibleOutputs = remember { mutableStateMapOf<String, Boolean>() }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("conversation"),
+        state = scroll ?: rememberLazyListState(),
         contentPadding = PaddingValues(12.dp),
         reverseLayout = true,
         verticalArrangement = Arrangement.spacedBy(8.dp),

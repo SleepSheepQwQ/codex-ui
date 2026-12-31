@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.FrameMetrics
+import android.view.KeyEvent
 import android.view.Window
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -13,17 +14,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -37,6 +39,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.codexui.domain.ConversationState
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.SharedPreferencesPluginStore
@@ -447,12 +450,22 @@ class DirectUiTest {
     @Test
     fun sideDrawerRoutesPagesAndBackPreservesDraftAndRequests() {
         compose("draft")
+        val input = ui.onNodeWithTag("composer")
+        input.performClick().assertIsFocused()
+        openDrawer()
+        drawer("连接管理").assertIsDisplayed()
+        ui.onRoot().performTouchInput { click(Offset(width - 4f, center.y)) }
+        drawer("连接管理").assertIsNotDisplayed()
+        input.assertIsFocused().assertTextContains("draft")
+        server.assertIdle()
+
         openDrawer()
         drawer("连接管理").assertIsDisplayed().performClick()
         text("断开连接").assertIsDisplayed()
         openDrawer()
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         drawer("设置").assertIsNotDisplayed()
+        text("断开连接").assertIsDisplayed()
 
         openDrawer()
         drawer("设置").performClick()
@@ -464,18 +477,27 @@ class DirectUiTest {
         startTurn()
         server.sendFixture("approval")
         awaitState { it.requests.size == 1 }
-        text("稍后").performClick()
+        // Only questions have a "later" button. Back dismisses this dialog
+        // without submitting a decision and leaves the request inline.
+        text("pwd").assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
+        text("pwd").assertDoesNotExist()
         text("命令审批 · 1 项待处理").assertIsDisplayed()
         openDrawer()
+        drawer("插件").assertIsDisplayed()
+        server.sendFixture("delta")
+        awaitState { it.lastAgentText == "hello" }
         drawer("插件").performClick()
         text("插件脚本").assertIsDisplayed()
         text("命令审批 · 1 项待处理").assertIsDisplayed()
 
-        // The approval dialog remains attached to the active session while
-        // switching back to chat.
         icon("返回对话").performClick()
-        text("命令审批 · 1 项待处理").assertIsDisplayed()
-        ui.onNodeWithTag("composer").assertIsDisplayed()
+        input.assertIsDisplayed()
+        text("hello").assertIsDisplayed()
+        text("命令审批 · 1 项待处理").assertIsDisplayed().performClick()
+        text("pwd").assertIsDisplayed()
+        assertEquals(1, model.state.value.requests.size)
         server.assertIdle()
     }
 
@@ -529,6 +551,7 @@ class DirectUiTest {
     @Test
     fun streamAndScroll() {
         startTurn()
+        val chat = ui.onNodeWithTag("conversation")
         val expected = (1..200).associate { "i$it" to "row-$it-end" }
         val started = SystemClock.elapsedRealtime()
         var deltas = 0
@@ -548,7 +571,7 @@ class DirectUiTest {
                 }
             }
             awaitState { it.lastAgentText == "row-${batch.last()}-end" }
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            chat.performScrollToIndex(0)
             text("row-${batch.last()}-end").assertIsDisplayed()
         }
         server.send("""{"method":"turn/completed","params":{"threadId":"t",
@@ -565,8 +588,18 @@ class DirectUiTest {
         assertEquals(expected.keys.toList(), ids)
         assertEquals(0, invalid)
         for (index in listOf(1, 100, 200)) {
-            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(expected.size - index)
+            chat.performScrollToIndex(expected.size - index)
             text("row-$index-end").assertIsDisplayed()
+            if (index == 100) {
+                // Reverse layout anchors to the bottom, which can move when the IME closes.
+                fun offset() = chat.fetchSemanticsNode().boundsInRoot.bottom -
+                    text("row-100-end").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom
+                val before = offset()
+                navigate("设置")
+                text("显示与布局").assertIsDisplayed()
+                icon("返回对话").performClick()
+                assertEquals(before, offset(), 1f)
+            }
         }
     }
 
@@ -614,8 +647,11 @@ class DirectUiTest {
         text("pwd").assertIsDisplayed()
         text("拒绝").performClick()
         server.expectFixture("commandDeclined")
-        awaitState { it.requests.isEmpty() }
-        icon("中断").performClick()
+        awaitState { it.requests.isEmpty() && it.ready }
+        // The IME can still be moving the composer after the dialog closes.
+        // compactComposerKeepsInputAndTurnActionsReachable checks physical taps.
+        icon("中断").assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         val interrupt = server.reply("turn/interrupt", "{}")
         assertEquals("t", interrupt.getValue("threadId").jsonPrimitive.content)
         assertEquals("r", interrupt.getValue("turnId").jsonPrimitive.content)

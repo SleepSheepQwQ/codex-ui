@@ -9,6 +9,7 @@ import android.view.WindowInsetsController
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,8 @@ import androidx.compose.ui.test.DarkMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -37,11 +40,13 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -49,6 +54,7 @@ import dev.codexui.domain.ConnectionStatus
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.ui.AppContent
 import dev.codexui.ui.CodexUiTheme
 import dev.codexui.ui.HistoryState
 import dev.codexui.ui.Notice
@@ -99,6 +105,18 @@ class ThemeUiTest {
                 checkText("输入消息", if (dark) Color(0xFF171C1F) else background)
                 ui.onNodeWithText("连接").assertIsEnabled()
                 checkText("连接", if (dark) Color(0xFFB9CFDE) else Color(0xFF425362))
+                ui.onNodeWithContentDescription("打开菜单").performClick()
+                ui.onNodeWithTag("drawer:新建对话").assertIsNotEnabled()
+                ui.onNodeWithTag("drawer:对话列表").assertIsNotEnabled()
+                ui.onNodeWithTag("drawer:连接管理").assertIsEnabled()
+                checkText("连接管理", if (dark) Color(0xFF171C1F) else background)
+                ui.onNodeWithTag("drawer:设置").assertIsEnabled().performClick()
+                ui.onNodeWithText("显示与布局").assertIsDisplayed()
+                ui.onNodeWithContentDescription("打开菜单").performClick()
+                ui.onNodeWithTag("drawer:设置").assertIsSelected()
+                ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+                ui.onNodeWithContentDescription("返回对话").performClick()
+                ui.onNodeWithText("连接").assertIsEnabled()
             }
         } finally {
             modes.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
@@ -123,6 +141,28 @@ class ThemeUiTest {
         }
         assertEquals("Light status bar", expected, status)
         assertEquals("Light navigation bar", expected, navigation)
+    }
+
+    @Test
+    fun shortDrawerScrollsToPluginsAtLargeScale() {
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    Box(Modifier.width(280.dp).height(240.dp)) {
+                        val system = Density(LocalDensity.current.density, fontScale = 1.6f)
+                        CompositionLocalProvider(LocalDensity provides system) {
+                            DisplayLayout(DisplayScale().withControls(130)) {
+                                AppContent(viewModel(), openDisplay = {})
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithContentDescription("打开菜单").performClick()
+        ui.onNodeWithTag("drawerList").performScrollToKey("PLUGINS")
+        ui.onNodeWithTag("drawer:插件").assertIsDisplayed().assertIsEnabled().performClick()
+        ui.onNodeWithText("插件脚本").assertIsDisplayed()
     }
 
     @Test

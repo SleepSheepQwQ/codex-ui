@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,6 +63,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -152,6 +154,8 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
     var destination by rememberSaveable { mutableStateOf(AppDestination.CHAT) }
+    // Keep the active chat's position across pages, never across threads or into previews.
+    val chatScroll = key(state.threadId) { rememberLazyListState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val connected = state.connection == ConnectionStatus.CONNECTED
@@ -165,28 +169,27 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             destination = AppDestination.CHAT
         }
     }
-    BackHandler(drawerState.isOpen, onBack = ::goBack)
-    BackHandler(!drawerState.isOpen &&
-        (destination != AppDestination.CHAT ||
-            (destination == AppDestination.HISTORY && state.checkedThreads.isNotEmpty())),
-        onBack = ::goBack,
-    )
+    BackHandler(drawerState.isOpen || destination != AppDestination.CHAT, onBack = ::goBack)
 
-    val drawerEntries = listOf(
-        DrawerEntry("新建对话", Icons.Default.Add, AppDestination.CHAT),
-        DrawerEntry("对话列表", Icons.Default.List, AppDestination.HISTORY),
-        DrawerEntry("连接管理", Icons.Default.Link, AppDestination.CONNECTION),
-        DrawerEntry("设置", Icons.Default.Settings, AppDestination.SETTINGS),
-        DrawerEntry("插件", Icons.Default.Extension, AppDestination.PLUGINS),
-    )
+    val drawerEntries = remember {
+        listOf(
+            DrawerEntry("新建对话", Icons.Default.Add, AppDestination.CHAT),
+            DrawerEntry("对话列表", Icons.Default.List, AppDestination.HISTORY),
+            DrawerEntry("连接管理", Icons.Default.Link, AppDestination.CONNECTION),
+            DrawerEntry("设置", Icons.Default.Settings, AppDestination.SETTINGS),
+            DrawerEntry("插件", Icons.Default.Extension, AppDestination.PLUGINS),
+        )
+    }
     val title = when (destination) {
         AppDestination.HISTORY -> "历史会话"
         AppDestination.CONNECTION -> "连接管理"
         AppDestination.SETTINGS -> "设置"
         AppDestination.PLUGINS -> "插件"
         AppDestination.CHAT -> state.threadId?.let { id ->
-            state.allThreads.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
-                ?: "会话 · ${id.takeLast(8)}"
+            remember(id, state.newThreads, state.threads) {
+                state.allThreads.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
+                    ?: "会话 · ${id.takeLast(8)}"
+            }
         } ?: "Codex UI"
     }
     val connectionBar: @Composable () -> Unit = {
@@ -206,20 +209,11 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             },
         )
     }
-    fun navigate(next: AppDestination) {
-        destination = next
-        scope.launch { drawerState.close() }
-    }
     fun handleDrawerClick(entry: DrawerEntry) {
-        when {
-            entry.destination == AppDestination.CHAT -> {
-                navigate(AppDestination.CHAT)
-                if (state.ready && !state.pendingChoice) viewModel.newThread()
-            }
-            entry.destination == AppDestination.HISTORY -> {
-                navigate(AppDestination.HISTORY)
-            }
-            else -> navigate(entry.destination)
+        destination = entry.destination
+        scope.launch { drawerState.close() }
+        if (entry.destination == AppDestination.CHAT && state.ready && !state.pendingChoice) {
+            viewModel.newThread()
         }
     }
 
@@ -227,13 +221,17 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
+                drawerShape = RectangleShape,
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                // Reserve a dismissible scrim even below the standard 360 dp sheet width.
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 360.dp)
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth(0.9f)
                     .testTag("drawer"),
             ) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 16.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 16.dp)
+                        .testTag("drawerList"),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     item {
@@ -253,9 +251,11 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                             label = { Text(entry.label) },
                             icon = { Icon(entry.icon, contentDescription = null) },
                             selected = destination == entry.destination,
+                            shape = RectangleShape,
                             onClick = { if (enabled) handleDrawerClick(entry) },
                             modifier = Modifier
                                 .testTag("drawer:${entry.label}")
+                                .touchHeight()
                                 .alpha(if (enabled) 1f else 0.38f)
                                 .then(if (enabled) Modifier else Modifier.semantics { disabled() }),
                         )
@@ -377,19 +377,9 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     }
                     AppDestination.SETTINGS -> Settings(
                         openDisplay = openDisplay,
-                        connectionBar = null,
                         state = state,
-                        plugins = plugins,
-                        pluginLogs = pluginLogs,
                         selectModel = viewModel::selectModel,
                         selectEffort = viewModel::selectEffort,
-                        onAddPlugin = viewModel::addPlugin,
-                        onResetPlugins = viewModel::resetPlugins,
-                        onSavePlugin = viewModel::savePlugin,
-                        onDeletePlugin = viewModel::deletePlugin,
-                        onRunPlugin = viewModel::runPlugin,
-                        onStopPlugin = viewModel::stopPlugin,
-                        showPlugins = false,
                     )
                     AppDestination.PLUGINS -> PluginPage(
                         plugins = plugins,
@@ -417,7 +407,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     ) else Notice("连接 app-server 后才能查看历史会话。", NoticeTone.INFO, noticePadding)
                     AppDestination.CHAT -> {
                         Sized(Element.USAGE) { UsageSummary(state) }
-                        Conversation(state, onOlder = viewModel::olderTurns)
+                        Conversation(state, onOlder = viewModel::olderTurns, scroll = chatScroll)
                     }
                 }
             }

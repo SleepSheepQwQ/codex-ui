@@ -28,12 +28,14 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
     "compactComposerKeepsInputAndTurnActionsReachable",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
+    "sideDrawerRoutesPagesAndBackPreservesDraftAndRequests",
     "implicitAndPluginStartsSurviveEmptyAndFailedRefreshes",
 )}
 required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
 required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpectedMessages"))
 required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
+required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
         key = (case.get("classname"), case.get("name"))
