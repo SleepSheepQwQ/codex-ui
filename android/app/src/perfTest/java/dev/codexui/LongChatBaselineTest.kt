@@ -95,6 +95,7 @@ class LongChatBaselineTest {
                 }
                 // Check all rows in order, not just the last visible suffix.
                 assertEquals(expected, state.value.items.values.toList())
+                assertEquals(batches.flatten().takeLast(500).map { it.event }, state.value.events)
                 ui.runOnIdle {
                     assertEquals(1000, reading.scroll.layoutInfo.totalItemsCount)
                     assertEquals(mapOf(logs.first().key to ActivityExpansion.All), reading.expanded.toMap())
@@ -107,12 +108,16 @@ class LongChatBaselineTest {
     }
 
     private fun measure(window: Window): String {
-        val frames = mutableListOf<Long>()
+        val updates = LongArray(batches.size)
+        val frames = mutableListOf<FrameMetrics>()
         var dropped = 0
         val listener = Window.OnFrameMetricsAvailableListener { _, frame, missed ->
             dropped += missed
             val ns = frame.getMetric(FrameMetrics.TOTAL_DURATION)
-            if (ns > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) frames.add(ns)
+            if (ns > 0 && frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L) {
+                // The callback reuses its object. Keep all stages aligned by frame.
+                frames.add(FrameMetrics(frame))
+            }
         }
         val runtime = Runtime.getRuntime()
         var maxHeap = 0L
@@ -124,10 +129,18 @@ class LongChatBaselineTest {
                     // Leave the tail for four batches. Updates must not steal the reading position.
                     if (index == 8) reading.scroll.requestScrollToItem(500)
                     if (index == 12) reading.scroll.requestScrollToItem(0)
+                    // Wall time inside the main-thread callback, excluding the test
+                    // clock, scroll requests and waiting for recomposition/draw.
+                    val started = System.nanoTime()
                     for (delta in batch) state.value = CodexReducer.reduce(state.value, delta)
+                    updates[index] = System.nanoTime() - started
                 }
                 ui.runOnIdle {
                     maxHeap = maxOf(maxHeap, runtime.totalMemory() - runtime.freeMemory())
+                    // Verify every event before it can roll out of the 500-slot history.
+                    val events = state.value.events
+                    assertEquals(minOf(500, (index + 1) * logs.size), events.size)
+                    for (i in batch.indices) assertEquals(batch[i].event, events[events.size - batch.size + i])
                     val expectedIndex = if (index in 8..11) 500 else 0
                     val scroll = reading.scroll
                     assertEquals(expectedIndex, scroll.firstVisibleItemIndex)
@@ -145,8 +158,11 @@ class LongChatBaselineTest {
         val end = Debug.getRuntimeStats()
         fun change(name: String) = end.getValue(name).toLong() - start.getValue(name).toLong()
         return ui.runOnUiThread {
+            fun samples(metric: Int) = frames.joinToString(",") { it.getMetric(metric).toString() }
             "allocatedBytes=${change("art.gc.bytes-allocated")} gc=${change("art.gc.gc-count")} " +
-                "maxSampledHeapBytes=$maxHeap droppedReports=$dropped frameNs=${frames.joinToString(",")}"
+                "maxSampledHeapBytes=$maxHeap droppedReports=$dropped updateNs=${updates.joinToString(",")} " +
+                "frameNs=${samples(FrameMetrics.TOTAL_DURATION)} waitNs=${samples(FrameMetrics.UNKNOWN_DELAY_DURATION)} " +
+                "layoutNs=${samples(FrameMetrics.LAYOUT_MEASURE_DURATION)} drawNs=${samples(FrameMetrics.DRAW_DURATION)}"
         }
     }
 }
