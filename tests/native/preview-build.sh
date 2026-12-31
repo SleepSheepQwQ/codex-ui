@@ -9,7 +9,7 @@ case "${1:-}" in
     cd android
     (
       result=0
-      gradle -PcodexPreview=perf assemblePerformance assemblePerformanceAndroidTest --daemon || result=$?
+      gradle -PcodexPreview=perf assemblePerformance assemblePerformanceAndroidTest --build-cache --daemon || result=$?
       echo "$result" > "$build_dir/result.tmp"
       mv "$build_dir/result.tmp" "$build_dir/result"
     ) </dev/null > "$build_dir/gradle.log" 2>&1 &

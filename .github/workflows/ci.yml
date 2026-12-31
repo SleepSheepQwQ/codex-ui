@@ -107,9 +107,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          # Only main and dev can seed subsequent builds. PRs and tags only read.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
       - name: Assemble debug APK
         working-directory: android
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+        run: gradle testDebugUnitTest --rerun assembleDebug --build-cache --no-daemon
       - &test_report
         name: Check native transport test coverage
         if: always()
@@ -160,7 +162,8 @@ jobs:
       - *gradle
       - name: Run JVM unit tests only
         working-directory: android
-        run: gradle testDebugUnitTest --no-daemon
+        # Reuse compilation outputs, never a previous test result.
+        run: gradle testDebugUnitTest --rerun --build-cache --no-daemon
       - *test_report
 
   emulator:
@@ -178,13 +181,8 @@ jobs:
           persist-credentials: false
       - name: Test preview manifest and signing checks
         run: python3 -B tests/native/test_verify_preview.py
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+      - *java
+      - *gradle
       - name: Enable KVM on the hosted runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

@@ -16,7 +16,7 @@ if [[ ${1:-single} == compare ]]; then
         pushd android >/dev/null
         echo "Performance pass $pass"
         adb logcat -c
-        gradle -PcodexPreview=perf "${task[@]}" --daemon \
+        gradle -PcodexPreview=perf "${task[@]}" --rerun --build-cache --daemon \
           '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ChatPerformanceTest#thousandRepliesWithThirtyStreamingLogs,dev.codexui.MarkdownUiTest#longCodeStreamCoalescesWhileReadingEarlierLines,dev.codexui.ListRendererTest#plainTextScroll' \
           || comparison_status=$?
         adb logcat -d -v raw CodexUiMarkdown:I CodexUiChat:I "*:S" | tee "$evidence/metrics.txt"
@@ -44,7 +44,7 @@ if [[ ${1:-single} == quick ]]; then
     excluded='dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ListRendererTest#plainTextScroll'
     runner_args+=("-Pandroid.testInstrumentationRunnerArguments.notClass=$excluded")
 fi
-gradle -PcodexPreview=perf connectedPerformanceAndroidTest --daemon "${runner_args[@]}"
+gradle -PcodexPreview=perf connectedPerformanceAndroidTest --rerun --build-cache --daemon "${runner_args[@]}"
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
