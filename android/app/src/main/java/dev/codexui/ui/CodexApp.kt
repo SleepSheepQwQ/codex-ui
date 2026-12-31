@@ -69,11 +69,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -250,9 +253,11 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                             label = { Text(entry.label) },
                             icon = { Icon(entry.icon, contentDescription = null) },
                             selected = destination == entry.destination,
-                            enabled = enabled,
-                            onClick = { handleDrawerClick(entry) },
-                            modifier = Modifier.testTag("drawer:${entry.label}"),
+                            onClick = { if (enabled) handleDrawerClick(entry) },
+                            modifier = Modifier
+                                .testTag("drawer:${entry.label}")
+                                .alpha(if (enabled) 1f else 0.38f)
+                                .then(if (enabled) Modifier else Modifier.semantics { disabled() }),
                         )
                     }
                 }
