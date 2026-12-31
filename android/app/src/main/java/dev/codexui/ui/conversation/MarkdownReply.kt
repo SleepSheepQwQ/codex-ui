@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.StreamItem
+import dev.codexui.ui.InstantAlertDialog
 import dev.codexui.ui.controls.IconButton
 import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.settings.touchTarget
@@ -194,12 +194,9 @@ private fun CodeBlock(language: String, code: String) {
 private fun ConfirmLink(url: String, close: () -> Unit) {
     val handler = LocalUriHandler.current
     val context = LocalContext.current
-    AlertDialog(
+    InstantAlertDialog(
         onDismissRequest = close,
-        title = {
-            dev.codexui.ui.DisableDialogWindowAnimation()
-            Text("打开外部链接？")
-        },
+        title = { Text("打开外部链接？") },
         text = {
             SelectionContainer { Text(url, Modifier.verticalScroll(rememberScrollState())) }
         },

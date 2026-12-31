@@ -2,17 +2,23 @@
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
 cd android
+[[ ${GITHUB_ACTIONS:-} == true && $(adb get-serialno) =~ ^emulator-[0-9]+$ ]]
+recording=$(adb shell mktemp /data/local/tmp/d35.XXXXXXXX | tr -d '\r')
+[[ $recording =~ ^/data/local/tmp/d35\.[a-zA-Z0-9]+$ ]]
 adb logcat -c
 metrics() {
     {
         adb shell dumpsys window -a | tr -d '\r' | grep -F 'Animation settings:'
-        adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I "*:S"
+        adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I CodexUiFrames:I "*:S"
     } | tee stream-metrics.txt
 }
 trap metrics EXIT
-gradle -PcodexPreview=instant connectedDebugAndroidTest --no-daemon
+gradle -PcodexPreview=instant "-Pandroid.testInstrumentationRunnerArguments.d35Frames=$recording" \
+    connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
+adb pull "$recording" d35.frames
+python3 -B ../tests/native/overlay_frames.py d35.frames stream-metrics.txt overlay-frames
 # API 34 WindowManager reports both the configured scales and any global override.
 grep -Eq '^ *Animation settings: disabled=false window=1\.0 transition=1\.0 animator=1\.0$' stream-metrics.txt
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
@@ -54,6 +60,7 @@ required.add(("dev.codexui.ThemeUiTest", "floatingMenusAndDialogsAreVisibleAtThe
 required.add(("dev.codexui.ThemeUiTest", "controlsKeepFirstFramePaintAndGeometry"))
 required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
 required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
+required.add(("dev.codexui.OverlayFrameTest", "nestedMenuAndDialogRestoreTheUnderlyingPage"))
 required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
 required.add(("dev.codexui.MarkdownUiTest", "wideTableScrollsTogetherAndRawModePreservesTheSource"))

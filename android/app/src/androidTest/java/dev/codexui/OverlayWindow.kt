@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 internal fun AndroidComposeTestRule<*, MainActivity>.assertInstantWindow(
     content: SemanticsNodeInteraction,
     parent: View? = null,
+    requireSecure: Boolean = false,
 ): View {
     val node = content.assertIsDisplayed().fetchSemanticsNode()
     return runOnUiThread {
@@ -25,6 +26,12 @@ internal fun AndroidComposeTestRule<*, MainActivity>.assertInstantWindow(
         assertTrue("Overlay window is detached", root.isAttachedToWindow)
         val params = root.layoutParams as WindowManager.LayoutParams
         assertEquals("Overlay requests a window animation", 0, params.windowAnimations)
+        assertEquals("System dim layer may animate independently", 0,
+            params.flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        if (requireSecure) {
+            assertTrue("Secret question must keep FLAG_SECURE",
+                params.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
         root
     }
 }

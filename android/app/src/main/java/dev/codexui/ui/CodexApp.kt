@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -455,12 +454,9 @@ internal fun ThreadList(
 
     Sized(Element.DIALOG) {
         preview?.let { request ->
-            AlertDialog(
+            InstantAlertDialog(
                 onDismissRequest = { preview = null },
-                title = {
-                    DisableDialogWindowAnimation()
-                    Text("只读预览 · 最近 3 个回合")
-                },
+                title = { Text("只读预览 · 最近 3 个回合") },
                 text = {
                     val result = request.result
                     val snapshot = result?.getOrNull()
@@ -476,15 +472,12 @@ internal fun ThreadList(
         }
         if (onConfigure != null) configuring?.let { thread ->
             val choice = draftChoice
-            AlertDialog(
+            InstantAlertDialog(
                 onDismissRequest = {
                     configuring = null
                     draftChoice = null
                 },
-                title = {
-                    DisableDialogWindowAnimation()
-                    Text("会话配置")
-                },
+                title = { Text("会话配置") },
                 text = {
                     if (choice == null) {
                         Text("暂无可用模型")
@@ -521,12 +514,9 @@ internal fun ThreadList(
         }
         if (onProcessChecked != null) deleteTargets?.let { targets ->
             val unchanged = targets == state.checkedThreads
-            AlertDialog(
+            InstantAlertDialog(
                 onDismissRequest = { deleteTargets = null },
-                title = {
-                    DisableDialogWindowAnimation()
-                    Text("永久删除会话？")
-                },
+                title = { Text("永久删除会话？") },
                 text = {
                     Text(if (unchanged) "将删除已选的 ${targets.size} 个会话及其历史，且无法恢复。"
                         else "所选会话已变化，请取消后重新核对。")

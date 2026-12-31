@@ -646,7 +646,13 @@ class DirectUiTest {
         input.assertIsDisplayed()
         text("hello").assertIsDisplayed()
         text("命令审批 · 1 项待处理").assertIsDisplayed().performClick()
-        text("pwd").assertIsDisplayed()
+        val reopened = ui.assertInstantWindow(text("pwd"))
+        text("pwd").performTouchInput { click() }
+        text("拒绝").assertIsDisplayed()
+        ui.onNodeWithTag("dialogScrim").performTouchInput { click(Offset(5f, center.y)) }
+        text("pwd").assertDoesNotExist()
+        ui.assertWindowRemoved(reopened)
+        text("命令审批 · 1 项待处理").assertIsDisplayed()
         assertEquals(1, model.state.value.requests.size)
         server.assertIdle()
     }
@@ -785,7 +791,7 @@ class DirectUiTest {
         awaitState { it.ready }
         server.sendFixture("questions")
         awaitState { it.requests.size == 1 }
-        val questions = ui.assertInstantWindow(text("提交"))
+        val questions = ui.assertInstantWindow(text("提交"), requireSecure = true)
         text("提交").assertIsNotEnabled()
         text("B\nSecond").performScrollTo().performClick()
         text("提交").assertIsNotEnabled()

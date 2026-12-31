@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -171,12 +170,9 @@ private fun CommandSuggestions(
 
 @Composable
 internal fun CommandDialog(command: SlashCommand, state: ConversationState, connection: String, close: () -> Unit) {
-    AlertDialog(
+    InstantAlertDialog(
         onDismissRequest = close,
-        title = {
-            DisableDialogWindowAnimation()
-            Text(if (command == SlashCommand.HELP) "斜杠命令" else "会话状态")
-        },
+        title = { Text(if (command == SlashCommand.HELP) "斜杠命令" else "会话状态") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (command == SlashCommand.HELP) {

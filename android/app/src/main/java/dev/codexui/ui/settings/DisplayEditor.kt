@@ -35,11 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.codexui.domain.StreamItem
-import dev.codexui.ui.DisableDialogWindowAnimation
 import dev.codexui.ui.InstantDropdownMenu
+import dev.codexui.ui.InstantEditorDialog
 import dev.codexui.ui.controls.Button
 import dev.codexui.ui.controls.Checkbox
 import dev.codexui.ui.controls.DropdownMenuItem
@@ -58,9 +56,8 @@ internal fun DisplayEditor(
 ) {
     var selected by remember { mutableStateOf(Element.REPLY) }
     var menu by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        DisableDialogWindowAnimation()
-        Surface(Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth()) {
+    InstantEditorDialog(onDismissRequest = onCancel) { frame ->
+        Surface(frame.widthIn(max = 520.dp).fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     Text("显示与布局", style = MaterialTheme.typography.titleLarge)

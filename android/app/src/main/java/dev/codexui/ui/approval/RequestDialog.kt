@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +23,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import dev.codexui.domain.COMMAND_APPROVAL
 import dev.codexui.domain.FILE_APPROVAL
@@ -36,9 +34,9 @@ import dev.codexui.domain.blocking
 import dev.codexui.domain.canApprove
 import dev.codexui.domain.questions
 import dev.codexui.domain.text
+import dev.codexui.ui.InstantAlertDialog
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
-import dev.codexui.ui.DisableDialogWindowAnimation
 import dev.codexui.ui.controls.OutlinedButton
 import dev.codexui.ui.controls.OutlinedTextField
 import dev.codexui.ui.controls.TextButton
@@ -89,16 +87,10 @@ private fun RequestDetails(
     } else {
         // Never put answers (including isSecret) into saved state or event logs.
         val answers = remember { mutableStateMapOf<String, String>() }
-        AlertDialog(
+        InstantAlertDialog(
             onDismissRequest = { open = false },
-            properties = DialogProperties(
-                securePolicy = if (questions.any { it.secret }) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
-            ),
-            shape = RectangleShape,
-            title = {
-                DisableDialogWindowAnimation()
-                Text("$title · $count 项待处理")
-            },
+            securePolicy = if (questions.any { it.secret }) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            title = { Text("$title · $count 项待处理") },
             text = {
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
