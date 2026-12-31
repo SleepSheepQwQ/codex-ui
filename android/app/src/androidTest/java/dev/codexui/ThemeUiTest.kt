@@ -182,7 +182,19 @@ class ThemeUiTest {
             ui.onNodeWithTag("activitySegment:$index").performSemanticsAction(
                 SemanticsActions.GetTextLayoutResult
             ) { it(results) }
-            assertTrue(!results.single().hasVisualOverflow)
+            // Foundation 1.7.4 rebuilds the semantics MultiParagraph at the
+            // parent's maxWidth, paired with the original, tighter layoutSize.
+            // Check the actual line extents, not that paragraph's box width.
+            val layout = results.single()
+            assertEquals(text, layout.layoutInput.text.text)
+            assertTrue("$text exceeds ${layout.size}", !layout.didOverflowHeight)
+            assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+            for (line in 0 until layout.lineCount) {
+                val left = layout.getLineLeft(line)
+                val right = layout.getLineRight(line)
+                assertTrue("$text line $line: $left..$right in ${layout.size}",
+                    !layout.isLineEllipsized(line) && left >= -1f && right <= layout.size.width + 1f)
+            }
         }
         full(0, "推理")
         full(1, "网页搜索")

@@ -25,6 +25,10 @@ android {
     // Use the same schema-checked frames as the JVM tests, never in the shipped APK.
     sourceSets.getByName("androidTest").assets.srcDir("src/test/resources")
 
+    if (previewDebug == "perf") {
+        testBuildType = "performance"
+        sourceSets.getByName("androidTest").java.srcDir("src/perfTest/java")
+    }
     buildTypes {
         getByName("debug") {
             if (previewDebug in listOf("true", "layout", "demo", "markdown", "instant")) {
@@ -41,6 +45,17 @@ android {
         }
         release {
             isMinifyEnabled = false
+        }
+        // Only the isolated emulator baseline uses this release-like target.
+        // Keep the tested Instant pair and its signing/packaging path unchanged.
+        if (previewDebug == "perf") create("performance") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".preview.perf"
+            versionNameSuffix = "-preview"
+            manifestPlaceholders["appLabel"] = "Codex UI Perf"
         }
     }
     buildFeatures {

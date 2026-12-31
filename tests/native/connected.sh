@@ -78,3 +78,10 @@ for report in Path("app/build/outputs/androidTest-results/connected").rglob("TES
 if required:
     raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
 PY
+
+# Keep the complete Instant run and its APK pair intact. Sample only the
+# isolated, non-debuggable Perf target; no comparison or speed gate here.
+python3 -B ../tests/native/test_long_chat.py
+gradle -PcodexPreview=perf connectedPerformanceAndroidTest --no-daemon \
+    '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.LongChatBaselineTest'
+python3 -B ../tests/native/long_chat.py | tee -a stream-metrics.txt
