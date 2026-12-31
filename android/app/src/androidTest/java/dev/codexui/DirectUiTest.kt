@@ -480,10 +480,16 @@ class DirectUiTest {
         // Only questions have a "later" button. Back dismisses this dialog
         // without submitting a decision and leaves the request inline.
         text("pwd").assertIsDisplayed()
+        // Compose can be idle before Android has transferred input to the
+        // dialog window. Send Back exactly once, then wait for focus to return.
+        val activity = ui.activity
+        ui.waitUntil(10_000) { ui.runOnUiThread { !activity.hasWindowFocus() } }
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(10_000) { ui.runOnUiThread { activity.hasWindowFocus() } }
         ui.waitForIdle()
         text("pwd").assertDoesNotExist()
         text("命令审批 · 1 项待处理").assertIsDisplayed()
+        server.assertIdle()
         openDrawer()
         drawer("插件").assertIsDisplayed()
         server.sendFixture("delta")
