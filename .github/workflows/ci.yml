@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      ui_scope:
+        description: "界面定向：JVM + 指定范围；快验或完整验证优先"
+        type: choice
+        default: none
+        options: [none, history, markdown, tools, navigation]
       quick_ui:
         description: "界面快验：JVM + 模拟器功能回归，不跑三项耗时采样、不交付 APK"
         type: boolean
@@ -170,17 +175,24 @@ jobs:
     name: android-compose-device
     if: >-
       github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' ||
-      inputs.quick_ui || inputs.full_validation || inputs.compare_performance
+      inputs.quick_ui || inputs.full_validation || inputs.compare_performance ||
+      (inputs.ui_scope && inputs.ui_scope != 'none')
     env:
-      QUICK_UI: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.quick_ui && !inputs.full_validation && !inputs.compare_performance }}
+      UI_MODE: >-
+        ${{ inputs.compare_performance && 'compare' ||
+            (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+             !inputs.full_validation && (inputs.quick_ui && 'quick' || inputs.ui_scope)) ||
+            'single' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test preview manifest and signing checks
-        run: python3 -B tests/native/test_verify_preview.py
+      - name: Check preview verification and UI test inventory
+        run: |
+          python3 -B tests/native/test_verify_preview.py
+          python3 -B tests/native/test_ui_suites.py
       - *java
       - *gradle
       - name: Enable KVM on the hosted runner
@@ -201,15 +213,15 @@ jobs:
           disable-spellchecker: true
           script: |
             bash tests/native/preview-build.sh join
-            bash tests/native/connected.sh ${{ inputs.compare_performance && 'compare' || env.QUICK_UI == 'true' && 'quick' || 'single' }}
+            bash tests/native/connected.sh "$UI_MODE"
       - name: Show preview compiler output on failure
         if: failure() && env.CODEX_PREVIEW_BUILD != ''
         run: tail -n 100 "$CODEX_PREVIEW_BUILD/gradle.log"
       - name: Verify and package the tested preview APKs
-        if: env.QUICK_UI != 'true'
+        if: *full_validation
         run: bash tests/native/package-preview.sh
       - uses: actions/upload-artifact@v4
-        if: env.QUICK_UI != 'true'
+        if: *full_validation
         with:
           name: codex-ui-preview
           path: dist/preview/

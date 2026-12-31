@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
-case "${1:-single}" in
-    single|quick|compare) ;;
-    *) echo "Expected single, quick or compare" >&2; exit 2 ;;
-esac
+mode=${1:-single}
+runner_filter=$(python3 -B tests/native/ui_suites.py filter "$mode")
 comparison_status=0
-if [[ ${1:-single} == compare ]]; then
+if [[ $mode == compare ]]; then
     # Compare identical focused runs, never a filtered run against the full suite.
     for pass in 1-baseline 2-current 3-current 4-baseline; do
         task=(connectedPerformanceAndroidTest)
@@ -36,95 +34,20 @@ cd android
 adb logcat -c
 metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I CodexUiChat:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
-# The same list drives both the Android runner and the evidence checker.
-# Functional checks (including log anchors and 600 streaming deltas) stay on.
-excluded=''
 runner_args=()
-if [[ ${1:-single} == quick ]]; then
-    excluded='dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ListRendererTest#plainTextScroll'
-    runner_args+=("-Pandroid.testInstrumentationRunnerArguments.notClass=$excluded")
-fi
+if [[ -n $runner_filter ]]; then runner_args+=("$runner_filter"); fi
 gradle -PcodexPreview=perf connectedPerformanceAndroidTest --rerun --build-cache --daemon "${runner_args[@]}"
 trap - EXIT
 metrics
-grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
-# History scrolling runs in both suites. Require a sample, not a speed threshold.
-grep -Eq '^rows=200 frames=[1-9][0-9]* p95Us=[1-9][0-9]* droppedReports=[0-9]+$' stream-metrics.txt
-grep -Eq '^codeDeltas=120 parses=[1-9][0-9]* parseUs=[1-9][0-9]* elapsedMs=[0-9]+$' stream-metrics.txt
-grep -Eq '^stressRows=1000 open=30 deltas=600 blocks=[1-9][0-9]* visible=([1-9]|[12][0-9])$' stream-metrics.txt
-python3 - "$excluded" <<'PY'
+python3 -B ../tests/native/ui_suites.py verify "$mode"
+case "$mode" in
+    single|quick|compare) ;;
+    *) exit 0 ;; # Focused runs do not include the screenshot and storage suites.
+esac
+python3 - "$mode" <<'PY'
 import sys
 from pathlib import Path
-from xml.etree import ElementTree
 
-required = {("dev.codexui.DirectUiTest", name) for name in (
-    "chatReadingSampleInBothThemes",
-    "streamAcrossSurfaces", "scriptComputationKeepsInputAndStopAvailable",
-    "streamAndScroll", "selectModelSaveAndRunPlugin",
-    "resumeAfterRestartKeepsDraft", "steerAnswerDeclineAndInterrupt",
-    "historySupportsPerThreadConfigurationAndBatchArchive",
-    "deletionRequiresCurrentSelectionAndRetainsOnlyFailedRows",
-    "newThreadsRemainVisibleBeforeIndexing",
-    "longPressSelectsWithoutOpeningAndScrollingKeepsTheSameIds",
-    "sameFrameHistoryActionsPreserveEveryToggle",
-    "crossSectionSelectionStaysPutDuringChatDeltas",
-    "streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput",
-    "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
-    "drawerRoundTripKeepsOutputOpenWhileReplyArrives",
-    "sideDrawerRoutesPagesAndBackPreservesDraftAndRequests",
-    "pluginShortcutsAreOptInAndNeverRunOnNavigation",
-    "expandedOutputSurvivesNavigationButStaysLocalToTheActiveChat",
-    "previewAndResumeShowFailedTurnWithoutSharingExpansion",
-    "toolFailuresMatchInPreviewResumeAndLiveCorrections",
-    "compactComposerKeepsInputAndTurnActionsReachable",
-    "narrowChatKeepsTitleActionsAndWrappedMessagesAboveTheComposer",
-    "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
-    "settingsKeepsDraftLiveUsageAndApprovalsAcrossPages",
-    "settingsRechecksSavedChoiceOnSameEndpointBeforeShowingIt",
-    "settingsKeepsChatScrollAndTracksOnlyActivePluginJobs",
-    "scriptDraftRequiresConfirmationOnSwitchAndBothBackActions",
-    "rawReplyPreferenceChangesOnlyPresentation",
-    "implicitAndPluginStartsSurviveEmptyAndFailedRefreshes",
-)}
-required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
-required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
-required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
-required.add(("dev.codexui.ThemeUiTest", "narrowActivityHighlightsOnlyTheFailedResultInBothThemes"))
-required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpectedMessages"))
-required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
-required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
-required.add(("dev.codexui.ThemeUiTest", "offlineSettingsScrollAndReturnWithoutOpeningAConnection"))
-required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
-required.add(("dev.codexui.MarkdownUiTest", "plainRepliesSkipParsingUntilMarkupAndResetOnCorrection"))
-required.add(("dev.codexui.MarkdownUiTest", "longPressCopiesSelectedWordWithoutReplacingTheWholeReplyAction"))
-required.add(("dev.codexui.MarkdownUiTest", "continuousOutputScalesAndCopiesOneWordAcrossTwoBlocks"))
-required.add(("dev.codexui.MarkdownUiTest", "toolCopyTracksTheVisibleItemAndWarnsBeforeCopyingATruncatedTail"))
-required.add(("dev.codexui.MarkdownUiTest", "scaledOutputActionsStaySeparateInBothThemes"))
-required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
-required.add(("dev.codexui.ChatPerformanceTest", "expandedLogsAndLongChatFrameSamples"))
-required.add(("dev.codexui.ChatPerformanceTest", "openLogsKeepTheirAnchorAndRefreshAfterFolding"))
-required.add(("dev.codexui.ChatPerformanceTest", "thousandRepliesWithThirtyStreamingLogs"))
-required.add(("dev.codexui.StreamStorageTest", "compareSnapshotUpdates"))
-required.add(("dev.codexui.StreamStorageTest", "compareHistoryPages"))
-required.add(("dev.codexui.StreamStorageTest", "compareHistorySelection"))
-required.add(("dev.codexui.StreamStorageTest", "compareStreamText"))
-required.add(("dev.codexui.StreamStorageTest", "queuedBurstLetsMainRunBeforeDrain"))
-required.add(("dev.codexui.ListRendererTest", "plainTextScroll"))
-excluded = {tuple(name.split("#")) for name in sys.argv[1].split(",") if name}
-if not excluded <= required:
-    raise SystemExit(f"Unknown exclusions: {excluded - required}")
-required -= excluded
-for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
-    for case in ElementTree.parse(report).iter("testcase"):
-        key = (case.get("classname"), case.get("name"))
-        if key in excluded:
-            raise SystemExit(f"Runner ignored quick filter: {key}")
-        if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
-            raise SystemExit(f"Compose test did not pass: {key}")
-        print(f"{case.get('name')}: {case.get('time')}s")
-        required.discard(key)
-if required:
-    raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
 for theme in ("light", "dark"):
     name = f"chat-{theme}.png"
     images = list(Path("app/build/outputs/connected_android_test_additional_output").rglob(name))
@@ -134,7 +57,7 @@ for theme in ("light", "dark"):
 # performance.py checks all chat, renderer and surface rounds in full runs.
 # Storage, paging, selection and dispatch still run in quick mode.
 chat = []
-if not excluded:
+if sys.argv[1] != "quick":
     samples, = Path("app/build/outputs/connected_android_test_additional_output").rglob("chat-frames.txt")
     chat = samples.read_text().splitlines()
 
@@ -202,7 +125,7 @@ with Path("stream-metrics.txt").open("a") as metrics:
         print(line)
         print(line, file=metrics)
 PY
-if [[ -n $excluded ]]; then
+if [[ $mode == quick ]]; then
     echo "Quick UI regression passed; full frame samples and APK packaging not requested."
     exit 0
 fi
@@ -210,4 +133,4 @@ if (( comparison_status )); then
     echo "No matched samples: comparison instrumentation failed" >&2
     exit "$comparison_status"
 fi
-python3 -B ../tests/native/performance.py "${1:-single}" | tee -a stream-metrics.txt
+python3 -B ../tests/native/performance.py "$mode" | tee -a stream-metrics.txt
