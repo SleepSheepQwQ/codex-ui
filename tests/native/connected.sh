@@ -40,6 +40,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput",
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
     "drawerRoundTripKeepsOutputOpenWhileReplyArrives",
+    "toolResultsMatchInPreviewResumeAndLiveCorrections",
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
     "previewOpensBeforeDataAndIgnoresLateResponses",
     "compactComposerKeepsInputAndTurnActionsReachable",

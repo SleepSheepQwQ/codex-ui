@@ -1,11 +1,16 @@
 package dev.codexui.ui
 
+import dev.codexui.domain.CodexAction
+import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.ConversationState
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.ThreadSummary
+import dev.codexui.state.CodexReducer
 import dev.codexui.ui.conversation.ActivityExpansion
 import dev.codexui.ui.conversation.activitySegments
 import dev.codexui.ui.conversation.conversationRows
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -74,6 +79,59 @@ class ConversationRowsTest {
             listOf("推理 ×2", "命令", "命令 ×2", "命令", "文件变更"),
             segments.map { it.text },
         )
+    }
+
+    @Test fun mixedResultsKeepProgressAndDescribeEachColorSegment() {
+        // Restoring an active turn sets completed=false even on finished tools.
+        val tools = listOf("completed", "inProgress", "error", "DECLINED", "interrupted", "canceled", "cancelled")
+            .mapIndexed { i, status -> StreamItem("$i", "commandExecution", turnId = "t", status = status) }
+        val row = conversationRows(tools).single()
+        assertEquals("1 项失败 · 1 项已拒绝 · 1 项已中断 · 2 项已取消 · 1 项进行中", row.activityNotice)
+        val segments = activitySegments(tools)
+        assertEquals(listOf(false, true), segments.map { it.failed })
+        assertEquals("命令 ×2 · 1 项进行中 · 1 项已完成", segments.first().description)
+        assertEquals("命令 ×5 · 1 项失败 · 1 项已拒绝 · 1 项已中断 · 2 项已取消", segments.last().description)
+    }
+
+    @Test fun sealedStepsWithoutAnExplicitResultAreNotSuccesses() {
+        val item = StreamItem("c", "commandExecution", completed = true)
+        for (status in listOf(null, "inProgress")) {
+            val steps = listOf(item.copy(status = status))
+            assertNull(conversationRows(steps).single().activityNotice)
+            assertEquals("命令 · 已结束", activitySegments(steps).single().description)
+        }
+        assertEquals("命令 · 已完成", activitySegments(listOf(item.copy(status = "completed"))).single().description)
+        assertEquals("命令 · 进行中", activitySegments(listOf(item.copy(completed = false))).single().description)
+    }
+
+    @Test fun duplicateAndCorrectedToolResultsMatchHistoryWithoutChangingTheTurn() {
+        fun command(id: String, status: String) =
+            """{"id":"$id","type":"commandExecution","status":"$status"}"""
+        fun ConversationState.finish(item: String): ConversationState {
+            val params = Json.parseToJsonElement("""{"turnId":"t","item":$item}""").jsonObject
+            return CodexReducer.reduce(this, CodexAction.Notification(CodexEvent("item/completed", params)))
+        }
+        fun ConversationState.row() = conversationRows(items.values).single()
+        val failed = command("a", "failed")
+        val second = command("b", "failed")
+        val fixed = command("a", "completed")
+        val repeated = ConversationState(turnId = "t").finish(failed).finish(failed)
+        assertEquals("1 项失败", repeated.row().activityNotice)
+        val both = repeated.finish(second)
+        assertEquals("2 项失败", both.row().activityNotice)
+        val corrected = both.finish(fixed)
+        assertEquals("1 项失败", corrected.row().activityNotice)
+        assertNull(corrected.lastTurnStatus)
+        val snapshot = Json.parseToJsonElement(
+            """{"id":"t","status":"completed","items":[$fixed,$second]}""",
+        ).jsonObject
+        val restored = CodexReducer.reduce(ConversationState(),
+            CodexAction.ThreadSelected("mock", turns = listOf(snapshot)))
+        assertEquals(corrected.row().activityNotice, restored.row().activityNotice)
+        val late = restored.finish(command("b", "completed"))
+        assertNull(late.row().activityNotice)
+        assertEquals("completed", late.finishedTurns["t"])
+        assertEquals("命令 ×2 · 已完成", activitySegments(late.row().activity).single().description)
     }
 
     @Test fun segmentExpansionTracksKeysThroughAppendsSplitsAndCorrections() {

@@ -323,7 +323,8 @@ class DirectUiTest {
         ui.onNodeWithTag("activitySegment:1").assertTextContains("命令")
         ui.onNodeWithTag("activitySegment:2").assertTextContains("推理")
         ui.onNodeWithContentDescription("命令 · 失败").assertIsDisplayed()
-        text("失败").assertIsDisplayed()
+        text("1 项失败").assertIsDisplayed()
+        text("回合失败").assertDoesNotExist()
         text("echo demo").assertDoesNotExist()
         val reply = text("hello!").fetchSemanticsNode().boundsInRoot
         assertTrue(strip.fetchSemanticsNode().boundsInRoot.top >= reply.bottom)
@@ -443,6 +444,53 @@ class DirectUiTest {
     }
 
     @Test
+    fun toolResultsMatchInPreviewResumeAndLiveCorrections() {
+        fun command(id: String, status: String) =
+            """{"id":"$id","type":"commandExecution","command":"run $id","status":"$status"}"""
+        val history = """{"data":[{"id":"r","status":"inProgress","items":[
+            ${command("a", "failed")},${command("b", "completed")},${command("c", "inProgress")}]}]}"""
+        fun checkMixed() {
+            rendered("1 项失败 · 1 项进行中")
+            text("回合失败").assertDoesNotExist()
+            icon("命令 ×2 · 1 项进行中 · 1 项已完成").assertIsDisplayed()
+            val toggle = ui.onNodeWithTag("activityToggleAll")
+            toggle.performClick()
+            text("命令 · 失败").assertIsDisplayed()
+            text("命令 · 已完成").assertIsDisplayed()
+            text("命令 · 进行中").assertIsDisplayed()
+            toggle.performClick()
+        }
+        navigate("对话列表")
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        checkMixed()
+        text("关闭").performClick()
+        assertNull(model.state.value.threadId)
+        text("Device history").performClick()
+        server.reply("thread/resume", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        awaitState { it.ready && it.turnId == "r" }
+        checkMixed()
+
+        fun complete(id: String, status: String) {
+            server.send("""{"method":"item/completed","params":{"threadId":"t","turnId":"r",
+                "item":${command(id, status)}}}""")
+        }
+        repeat(2) { complete("b", "failed") }
+        rendered("2 项失败 · 1 项进行中")
+        complete("a", "completed")
+        rendered("1 项失败 · 1 项进行中")
+        complete("b", "completed")
+        rendered("1 项进行中")
+        complete("c", "completed")
+        awaitState { it.items.values.all { item -> item.status == "completed" } }
+        text("1 项进行中").assertDoesNotExist()
+        icon("命令 ×3 · 已完成").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
@@ -469,7 +517,7 @@ class DirectUiTest {
         text("回合失败").assertIsDisplayed()
         text("demo").assertDoesNotExist()
         ui.onNodeWithTag("activitySegment:0").performClick()
-        text("命令 · completed").assertIsDisplayed()
+        text("命令 · 已完成").assertIsDisplayed()
         text("ok").assertDoesNotExist()
         ui.onNodeWithTag("composer").assertTextContains("hello")
 

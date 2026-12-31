@@ -192,13 +192,9 @@ internal fun ActivityStrip(
 ) = Sized(Element.ACTIVITY) {
     val colors = MaterialTheme.colorScheme
     val allOpen = segments.all(expansion::shows)
-    val status = when {
-        outcome == "failed" -> "回合失败"
-        outcome == "interrupted" -> "回合已中断"
-        row.activity.any { it.status?.equals("declined", ignoreCase = true) == true } -> "已拒绝"
-        row.activity.any { it.status?.equals("interrupted", ignoreCase = true) == true } -> "已中断"
-        row.activity.any { it.activityFailed } -> "失败"
-        row.activity.any { !it.completed } -> "进行中"
+    val turnNotice = when (outcome) {
+        "failed" -> "回合失败"
+        "interrupted" -> "回合已中断"
         else -> null
     }
     Surface(color = colors.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
@@ -208,7 +204,7 @@ internal fun ActivityStrip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // Group in execution order. Only the strip reads newest first, not the details.
-            ActivityLabels(segments.asReversed(), status, Modifier.weight(1f), expansion, onChange)
+            ActivityLabels(segments.asReversed(), row.activityNotice, turnNotice, Modifier.weight(1f), expansion, onChange)
             val action = if (allOpen) "收起过程" else "展开过程"
             Box(
                 Modifier.testTag("activityToggleAll").size(touchTarget())
@@ -238,7 +234,7 @@ private fun ActivityLabel(
         .sizeIn(minWidth = target, minHeight = target)
     Box(
         Modifier.testTag("activitySegment:$index").semantics(mergeDescendants = true) {
-            contentDescription = "${segment.text} · ${if (segment.failed) "失败" else "成功"}"
+            contentDescription = segment.description
             if (expandable) selected = expansion.shows(segment)
         }.then(interaction),
         contentAlignment = Alignment.Center,
@@ -256,12 +252,14 @@ private fun ActivityLabel(
 @Composable
 private fun ActivityLabels(
     segments: List<ActivitySegment>,
-    status: String?,
+    activityNotice: String?,
+    turnNotice: String?,
     modifier: Modifier,
     expansion: ActivityExpansion,
     onChange: (ActivityExpansion) -> Unit,
 ) {
     val hasHistory = segments.size > 1
+    val hasNotice = activityNotice != null || turnNotice != null
     val minHistory = touchTarget()
     // Reserve the newest label's actual width, even while browsing older steps.
     Layout(modifier = modifier, content = {
@@ -275,13 +273,16 @@ private fun ActivityLabels(
                 for (index in 1..segments.lastIndex) ActivityLabel(index, segments[index], expansion, onChange)
             }
         }
-        if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
+        if (hasNotice) Column {
+            if (activityNotice != null) Text(activityNotice, style = MaterialTheme.typography.labelSmall)
+            if (turnNotice != null) Text(turnNotice, style = MaterialTheme.typography.labelSmall)
+        }
     }) { children, constraints ->
         val width = constraints.maxWidth
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 2.dp.roundToPx()
         val latest = children.first().measure(loose)
-        val note = if (status != null) children.last().measure(loose) else null
+        val note = if (hasNotice) children.last().measure(loose) else null
         val room = width - latest.width
         val historyMin = if (hasHistory) minHistory.roundToPx() + gap else 0
         val noteSpace = if (note == null) 0 else note.width + 6.dp.roundToPx()
@@ -318,16 +319,17 @@ private fun ActivityDetail(
     visibleOutputs: MutableMap<String, Boolean>,
 ) = Sized(item.activityElement ?: Element.TOOLS) {
     val colors = MaterialTheme.colorScheme
-    val container = when (item.status) {
-        "failed" -> colors.errorContainer
-        "declined", "interrupted" -> colors.tertiaryContainer
+    val status = item.activityStatus
+    val container = when (status) {
+        ActivityStatus.FAILED -> colors.errorContainer
+        ActivityStatus.DECLINED, ActivityStatus.INTERRUPTED, ActivityStatus.CANCELLED -> colors.tertiaryContainer
         else -> colors.surfaceVariant
     }
     Surface(Modifier.fillMaxWidth(), color = container) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
             val label = if (item.activityElement != null) item.activityLabel else item.type
-            val status = item.status?.takeUnless { item.completed && it == "inProgress" }
-            Text(listOfNotNull(label, status).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+            val result = if (item.activityElement != null) status?.label ?: item.status else item.status
+            Text(listOfNotNull(label, result).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
             if (item.text.isNotEmpty()) SelectionContainer {
                 Text(item.text, style = MaterialTheme.typography.bodySmall,
                     fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)

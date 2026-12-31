@@ -219,7 +219,9 @@ class ThemeUiTest {
             full(0, "命令")
             ui.onNodeWithTag("activitySegment:1").assertTextContains("命令 ×9")
             ui.onNodeWithContentDescription("命令 · 失败").assertIsDisplayed()
+            ui.onNodeWithText("1 项失败").assertIsDisplayed()
             update(earlier + commands)
+            ui.onNodeWithText("1 项失败").assertDoesNotExist()
             ui.onNodeWithTag("activitySegment:17").assertDoesNotExist()
             full(0, "命令 ×10")
             ui.runOnUiThread { large.value = true }
@@ -299,6 +301,7 @@ class ThemeUiTest {
         ui.onNodeWithContentDescription("复制代码").assertIsDisplayed()
         ui.onNodeWithText("关闭").performClick()
         ui.onNodeWithTag("threadTitle:failure").performClick()
+        ui.onNodeWithText("1 项失败").assertIsDisplayed()
         ui.onNodeWithText("回合失败").assertIsDisplayed()
         ui.onNodeWithText("关闭").performClick()
         ui.onNodeWithTag("threadTitle:offline-demo").performTouchInput { longClick() }

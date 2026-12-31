@@ -20,6 +20,43 @@ internal val StreamItem.activityLabel: String
         else -> activityElement?.takeUnless { it == Element.TOOLS }?.label ?: "工具调用"
     }
 
+internal enum class ActivityStatus(val label: String, val problem: Boolean = false) {
+    FAILED("失败", true), DECLINED("已拒绝", true), INTERRUPTED("已中断", true), CANCELLED("已取消", true),
+    RUNNING("进行中"), COMPLETED("已完成"), ENDED("已结束"),
+}
+
+// An active history snapshot may already contain terminal tool results.
+// Conversely, sealing a turn ends unfinished steps without proving success.
+internal val StreamItem.activityStatus: ActivityStatus?
+    get() = when (status?.lowercase()) {
+        "failed", "error" -> ActivityStatus.FAILED
+        "declined" -> ActivityStatus.DECLINED
+        "interrupted" -> ActivityStatus.INTERRUPTED
+        "cancelled", "canceled" -> ActivityStatus.CANCELLED
+        "completed" -> ActivityStatus.COMPLETED
+        "inprogress", null -> if (completed) ActivityStatus.ENDED else ActivityStatus.RUNNING
+        else -> null
+    }
+
+// Count the current (turn, item) snapshots, not notifications. A correction
+// replaces the previous result even if it splits or rejoins a color segment.
+private fun List<StreamItem>.statusCounts(includeAll: Boolean): String? {
+    val counts = IntArray(ActivityStatus.entries.size)
+    for (item in this) {
+        val status = item.activityStatus ?: continue
+        if (includeAll || status.problem || status == ActivityStatus.RUNNING) counts[status.ordinal]++
+    }
+    return buildString {
+        for (status in ActivityStatus.entries) {
+            val count = counts[status.ordinal]
+            if (count == 0) continue
+            if (includeAll && count == this@statusCounts.size) return status.label
+            if (isNotEmpty()) append(" · ")
+            append(count).append(" 项").append(status.label)
+        }
+    }.ifEmpty { null }
+}
+
 internal data class ConversationRow(
     val message: StreamItem?,
     val activity: List<StreamItem> = emptyList(),
@@ -27,6 +64,7 @@ internal data class ConversationRow(
     val key get() = message?.key ?: "activity:${activity.first().key}"
     val summary get() = activity.groupingBy { it.activityLabel }.eachCount().entries
         .joinToString(" · ") { (label, count) -> if (count == 1) label else "$label ×$count" }
+    val activityNotice get() = activity.statusCounts(includeAll = false)
 }
 
 internal data class ActivitySegment(
@@ -36,6 +74,12 @@ internal data class ActivitySegment(
 ) {
     val count get() = items.size
     val text: String get() = if (count == 1) label else "$label ×$count"
+    val description: String
+        get() {
+            val results = if (count == 1) items.first().activityStatus?.label ?: items.first().status
+                else items.statusCounts(includeAll = true)
+            return if (results == null) text else "$text · $results"
+        }
     val expandable get() = items.any { it.type != "reasoning" && (it.text.isNotBlank() || it.output.isNotEmpty()) }
 }
 
@@ -62,12 +106,8 @@ internal data class ActivityExpansion(
     }
 }
 
-private val failedActivityStatuses = setOf(
-    "failed", "declined", "interrupted", "cancelled", "canceled", "error",
-)
-
-internal val StreamItem.activityFailed: Boolean
-    get() = status?.lowercase()?.let(failedActivityStatuses::contains) == true
+private val StreamItem.activityFailed: Boolean
+    get() = activityStatus?.problem == true
 
 /**
  * Compress adjacent activity items without losing their execution order.
