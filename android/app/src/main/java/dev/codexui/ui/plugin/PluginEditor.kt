@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginDefaults
 import dev.codexui.ui.ScaledMenu
+import dev.codexui.ui.drawerField
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 
@@ -93,7 +94,7 @@ fun PluginEditor(
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().drawerField(),
             singleLine = true,
             shape = RectangleShape,
             label = { Text("插件名称") },
@@ -103,7 +104,7 @@ fun PluginEditor(
             OutlinedTextField(
                 value = code,
                 onValueChange = { code = it },
-                modifier = Modifier.fillMaxWidth().testTag("pluginCode"),
+                modifier = Modifier.fillMaxWidth().testTag("pluginCode").drawerField(),
                 minLines = 8,
                 maxLines = 16,
                 shape = RectangleShape,

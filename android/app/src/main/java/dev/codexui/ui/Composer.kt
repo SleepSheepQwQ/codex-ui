@@ -108,7 +108,7 @@ internal fun Composer(
                     OutlinedTextField(
                         value = draft,
                         onValueChange = onDraftChange,
-                        modifier = Modifier.weight(1f).testTag("composer").touchHeight().then(keyboard),
+                        modifier = Modifier.weight(1f).testTag("composer").drawerField().touchHeight().then(keyboard),
                         minLines = 1,
                         maxLines = 4,
                         shape = RectangleShape,

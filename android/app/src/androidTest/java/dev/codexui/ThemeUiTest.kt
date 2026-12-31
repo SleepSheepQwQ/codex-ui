@@ -290,6 +290,12 @@ class ThemeUiTest {
         back()
         endpoint.assertIsFocused()
 
+        val token = ui.onNodeWithTag("connectionToken")
+        token.performClick().assertIsFocused()
+        menu.performClick()
+        ui.onNodeWithTag("drawerScrim").performTouchInput { click() }
+        token.assertIsFocused()
+
         input.performTextReplacement("/help")
         ui.onNodeWithTag("commandMenu").assertIsDisplayed()
         menu.performClick()
@@ -327,9 +333,13 @@ class ThemeUiTest {
             ui.onNodeWithText("用户消息 · 100%").assertDoesNotExist()
             ui.onNodeWithText("取消").performClick()
             ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithTag("elementPicker").assertDoesNotExist()
+            ui.onNodeWithContentDescription("返回对话").performClick()
+            ui.mainClock.advanceTimeByFrame()
 
-            ui.onNodeWithTag("composer").performTextReplacement("/help")
-            ui.onNodeWithContentDescription("执行命令").performClick()
+            ui.onNodeWithTag("composer").assertIsDisplayed().performTextReplacement("/help")
+            ui.mainClock.advanceTimeByFrame()
+            ui.onNodeWithContentDescription("执行命令").assertIsEnabled().performClick()
             ui.mainClock.advanceTimeByFrame()
             ui.onNodeWithText("斜杠命令").assertIsDisplayed()
             ui.onNodeWithText("关闭").performClick()

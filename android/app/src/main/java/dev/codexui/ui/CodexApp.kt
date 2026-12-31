@@ -56,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.RectangleShape
@@ -134,8 +133,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     // Read-only previews own a separate state, even for the same thread.
     val chatReading = rememberConversationReadingState(state)
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
-    val pageFocus = remember { FocusRequester() }
-    var restorePageFocus by remember { mutableStateOf(false) }
+    val drawerFocus = remember(destination) { DrawerFocus() }
     val connected = state.connection == ConnectionStatus.CONNECTED
     val canDemo = state.canDemo
     var showDemo by rememberSaveable(canDemo) { mutableStateOf(false) }
@@ -144,11 +142,8 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         return
     }
     // Restore only on dismissal, after the modal focus group has left composition.
-    LaunchedEffect(drawerOpen) {
-        if (!drawerOpen && restorePageFocus) {
-            restorePageFocus = false
-            pageFocus.restoreFocusedChild()
-        }
+    LaunchedEffect(drawerOpen, drawerFocus) {
+        if (!drawerOpen) drawerFocus.restore()
     }
     fun goBack() {
         if (drawerOpen) {
@@ -219,15 +214,14 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     fun navigate(target: AppDestination) {
         // A second tap before the next frame must not start a second thread.
         if (!drawerOpen || !target.available(viewModel.state.value)) return
-        if (destination != target) restorePageFocus = false
         drawerOpen = false
         destination = target
         if (target == AppDestination.CHAT) viewModel.newThread()
     }
 
-    Box(Modifier.fillMaxSize()) {
+    DrawerHost(drawerFocus) {
         Scaffold(
-            modifier = Modifier.focusRequester(pageFocus).focusGroup()
+            modifier = Modifier.focusRequester(drawerFocus.page).focusGroup()
                 .then(if (drawerOpen) Modifier.clearAndSetSemantics {} else Modifier),
             topBar = {
                 CenterAlignedTopAppBar(
@@ -238,7 +232,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     },
                     navigationIcon = {
                         NavigationIcon(Element.DRAWER, Icons.Default.Menu, "打开菜单") {
-                            restorePageFocus = pageFocus.saveFocusedChild()
+                            drawerFocus.save()
                             drawerOpen = true
                         }
                     },
@@ -857,7 +851,7 @@ private fun ConnectionBar(
                 OutlinedTextField(
                     value = endpoint,
                     onValueChange = onEndpointChange,
-                    modifier = Modifier.weight(1f).testTag("endpoint"),
+                    modifier = Modifier.weight(1f).testTag("endpoint").drawerField(),
                     singleLine = true,
                     shape = RectangleShape,
                     label = { Text("app-server 地址") },
@@ -879,7 +873,7 @@ private fun ConnectionBar(
             OutlinedTextField(
                 value = bearerToken,
                 onValueChange = onTokenChange,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("connectionToken").drawerField(),
                 singleLine = true,
                 shape = RectangleShape,
                 label = { Text("WebSocket capability token（可选）") },

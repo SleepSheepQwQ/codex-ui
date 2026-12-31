@@ -26,15 +26,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -56,6 +60,54 @@ import dev.codexui.domain.ConversationState
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchTarget
+
+// Scaffold's direct focus child can be a scroll group, not the editor inside
+// it. Keep the exact field across a dismissal; never request a detached field.
+@OptIn(ExperimentalComposeUiApi::class)
+internal class DrawerFocus {
+    val page = FocusRequester()
+    var focused: FocusRequester? = null
+    private var saved: FocusRequester? = null
+    private var restoreGroup = false
+
+    fun save() {
+        saved = focused
+        restoreGroup = saved == null && page.saveFocusedChild()
+    }
+
+    fun restore() {
+        val field = saved
+        saved = null
+        if (field != null) field.requestFocus()
+        else if (restoreGroup) page.restoreFocusedChild()
+        restoreGroup = false
+    }
+
+    fun forget(field: FocusRequester) {
+        if (focused === field) focused = null
+        if (saved === field) saved = null
+    }
+}
+
+private val LocalDrawerFocus = staticCompositionLocalOf<DrawerFocus?> { null }
+
+@Composable
+internal fun DrawerHost(focus: DrawerFocus, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalDrawerFocus provides focus) {
+        Box(Modifier.fillMaxSize()) { content() }
+    }
+}
+
+@Composable
+internal fun Modifier.drawerField(): Modifier {
+    val focus = LocalDrawerFocus.current ?: return this
+    val field = remember { FocusRequester() }
+    DisposableEffect(focus, field) { onDispose { focus.forget(field) } }
+    return focusRequester(field).onFocusChanged {
+        if (it.isFocused) focus.focused = field
+        else if (focus.focused === field) focus.focused = null
+    }
+}
 
 internal enum class AppDestination(val label: String, val element: Element) {
     CHAT("新建对话", Element.NEW),
