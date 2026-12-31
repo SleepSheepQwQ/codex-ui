@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
+case "${1:-single}" in
+    single|quick|compare) ;;
+    *) echo "Expected single, quick or compare" >&2; exit 2 ;;
+esac
 comparison_status=0
 if [[ ${1:-single} == compare ]]; then
     # Compare identical focused runs, never a filtered run against the full suite.
@@ -32,15 +36,24 @@ cd android
 adb logcat -c
 metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I CodexUiChat:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
-gradle -PcodexPreview=perf connectedPerformanceAndroidTest --daemon
+# The same list drives both the Android runner and the evidence checker.
+# Functional checks (including log anchors and 600 streaming deltas) stay on.
+excluded=''
+runner_args=()
+if [[ ${1:-single} == quick ]]; then
+    excluded='dev.codexui.DirectUiTest#streamAcrossSurfaces,dev.codexui.ChatPerformanceTest#expandedLogsAndLongChatFrameSamples,dev.codexui.ListRendererTest#plainTextScroll'
+    runner_args+=("-Pandroid.testInstrumentationRunnerArguments.notClass=$excluded")
+fi
+gradle -PcodexPreview=perf connectedPerformanceAndroidTest --daemon "${runner_args[@]}"
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
-# Require actual frame reports, not a speed threshold on a shared emulator.
+# History scrolling runs in both suites. Require a sample, not a speed threshold.
 grep -Eq '^rows=200 frames=[1-9][0-9]* p95Us=[1-9][0-9]* droppedReports=[0-9]+$' stream-metrics.txt
 grep -Eq '^codeDeltas=120 parses=[1-9][0-9]* parseUs=[1-9][0-9]* elapsedMs=[0-9]+$' stream-metrics.txt
 grep -Eq '^stressRows=1000 open=30 deltas=600 blocks=[1-9][0-9]* visible=([1-9]|[12][0-9])$' stream-metrics.txt
-python3 - <<'PY'
+python3 - "$excluded" <<'PY'
+import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -97,15 +110,19 @@ required.add(("dev.codexui.StreamStorageTest", "compareHistorySelection"))
 required.add(("dev.codexui.StreamStorageTest", "compareStreamText"))
 required.add(("dev.codexui.StreamStorageTest", "queuedBurstLetsMainRunBeforeDrain"))
 required.add(("dev.codexui.ListRendererTest", "plainTextScroll"))
+excluded = {tuple(name.split("#")) for name in sys.argv[1].split(",") if name}
+if not excluded <= required:
+    raise SystemExit(f"Unknown exclusions: {excluded - required}")
+required -= excluded
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
         key = (case.get("classname"), case.get("name"))
-        if key not in required:
-            continue
+        if key in excluded:
+            raise SystemExit(f"Runner ignored quick filter: {key}")
         if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
             raise SystemExit(f"Compose test did not pass: {key}")
         print(f"{case.get('name')}: {case.get('time')}s")
-        required.remove(key)
+        required.discard(key)
 if required:
     raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
 for theme in ("light", "dark"):
@@ -114,25 +131,12 @@ for theme in ("light", "dark"):
     if len(images) != 1 or not images[0].read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         raise SystemExit(f"Missing chat screenshot: {name}")
 
-# Require every scenario and round, without imposing a timing threshold on CI.
-samples, = Path("app/build/outputs/connected_android_test_additional_output").rglob("chat-frames.txt")
-header, *lines = samples.read_text().splitlines()
-expected = {(case, r) for r in range(4) for case in ("open", "more", "output", "hide", "close")}
-expected.update(("scroll", r, n, d) for r in range(4) for n in (0, 10) for d in (0, 600))
-for line in lines:
-    fields = dict(pair.split("=") for pair in line.split())
-    key = (fields.pop("case"), int(fields.pop("round")))
-    values = {k: int(v) for k, v in fields.items()}
-    if key[0] == "scroll":
-        key += (values["open"], values["deltas"])
-        if not (values["frames"] >= 3 and 0 < values["p95Us"] <= values["p99Us"]
-                and 0 <= values["over100ms"] <= values["frames"]):
-            raise SystemExit(f"Invalid frame sample: {line}")
-    elif values["actionToCommitUs"] <= 0:
-        raise SystemExit(f"Invalid toggle sample: {line}")
-    expected.remove(key)
-if expected:
-    raise SystemExit(f"Missing chat samples: {sorted(expected)}")
+# performance.py checks all chat, renderer and surface rounds in full runs.
+# Storage, paging, selection and dispatch still run in quick mode.
+chat = []
+if not excluded:
+    samples, = Path("app/build/outputs/connected_android_test_additional_output").rglob("chat-frames.txt")
+    chat = samples.read_text().splitlines()
 
 storage, = Path("app/build/outputs/connected_android_test_additional_output").rglob("stream-storage.txt")
 measurements = storage.read_text().splitlines()
@@ -194,10 +198,14 @@ for line in edits:
 if expected:
     raise SystemExit(f"Missing text samples: {sorted(expected)}")
 with Path("stream-metrics.txt").open("a") as metrics:
-    for line in (header, *lines, *measurements, *pages, *toggles, *bursts, *edits):
+    for line in (*chat, *measurements, *pages, *toggles, *bursts, *edits):
         print(line)
         print(line, file=metrics)
 PY
+if [[ -n $excluded ]]; then
+    echo "Quick UI regression passed; full frame samples and APK packaging not requested."
+    exit 0
+fi
 if (( comparison_status )); then
     echo "No matched samples: comparison instrumentation failed" >&2
     exit "$comparison_status"

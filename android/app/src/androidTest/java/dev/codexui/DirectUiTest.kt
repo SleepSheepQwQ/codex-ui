@@ -85,6 +85,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -944,6 +945,7 @@ class DirectUiTest {
         text("保存").performScrollTo().performClick()
         val saved = SharedPreferencesPluginStore(ui.activity).load().single { it.id == script.id }
         assertEquals(setOf("drawer", "settings"), saved.shortcuts)
+        val links = model.plugins.value.drawerLinks
         back()
         openDrawer()
         ui.onNodeWithTag("drawerPlugin:test-link").assertIsDisplayed().performClick()
@@ -957,10 +959,23 @@ class DirectUiTest {
         ui.onNodeWithTag("settingsPlugin:test-link").performScrollTo().performClick()
         editor.performScrollTo().assertTextContains(script.code)
         icon("返回设置").performClick()
+        assertSame(links, model.plugins.value.drawerLinks)
+        ui.runOnIdle { model.savePlugin(saved.copy(name = "新名称", shortcuts = setOf("settings"))) }
+        ui.onNodeWithTag("settingsPlugin:test-link").performScrollTo().assertTextContains("新名称")
+        openDrawer()
+        ui.onNodeWithTag("drawerPlugin:test-link").assertDoesNotExist()
+        back()
         ui.runOnIdle { model.savePlugin(saved.copy(enabled = false)) }
         ui.onNodeWithTag("settingsPlugin:test-link").assertDoesNotExist()
         openDrawer()
         ui.onNodeWithTag("drawerPlugin:test-link").assertDoesNotExist()
+        ui.runOnIdle { model.savePlugin(saved.copy(shortcuts = setOf("drawer"))) }
+        ui.onNodeWithTag("drawerPlugin:test-link").assertIsDisplayed()
+        ui.runOnIdle { model.deletePlugin(script.id) }
+        ui.onNodeWithTag("drawerPlugin:test-link").assertDoesNotExist()
+        back()
+        ui.onNodeWithTag("settingsPlugin:test-link").assertDoesNotExist()
+        assertTrue(SharedPreferencesPluginStore(ui.activity).load().none { it.id == script.id })
         assertTrue(model.pluginLogs.value.isEmpty())
         assertTrue(model.runningPlugins.value.isEmpty())
         server.assertIdle()

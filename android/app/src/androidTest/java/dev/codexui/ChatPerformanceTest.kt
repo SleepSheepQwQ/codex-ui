@@ -21,7 +21,6 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
@@ -230,7 +229,7 @@ class ChatPerformanceTest {
             }
         }
         val strip = ui.onNode(hasTestTag("activityStrip"))
-        val list = ui.onNode(hasScrollToIndexAction())
+        val list = ui.onNode(hasTestTag("conversation") and hasScrollToIndexAction())
         fun toggleStrip() = strip.performSemanticsAction(SemanticsActions.OnClick) { check(it()) }
         toggleStrip()
         for (tool in listOf(first, second)) {
@@ -251,13 +250,35 @@ class ChatPerformanceTest {
         list.performScrollToKey("strip:${first.key}")
         toggleStrip()
         assertEquals(1, ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount })
+        val open = setOf(first.key, second.key)
+        assertEquals(open, ui.runOnIdle { viewport.visibleOutputs.keys.toSet() })
         val corrected = first.withToolOutput("修正后的输出")
         ui.runOnIdle { update(corrected, second) }
+        ui.waitForIdle()
+        val correctedKey = "output:0:${first.key}"
+        val neighborRanges = outputRanges(second.output)
+        val neighbor = neighborRanges.last()
+        val neighborKey = "output:${neighbor.first}:${second.key}"
+        val expectedCount = 4 + neighborRanges.size
         toggleStrip()
-        list.performScrollToKey("output:0:${first.key}")
-        ui.onNodeWithText(corrected.output).assertIsDisplayed()
-        assertEquals(4 + outputRanges(second.output).size, ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount })
-        assertEquals(setOf(first.key, second.key), ui.runOnIdle { viewport.visibleOutputs.keys.toSet() })
+        // Reopening should reveal the first tool and its corrected output
+        // without a test-driven scroll. A matching count alone is insufficient.
+        ui.waitUntil(5_000) {
+            ui.runOnUiThread {
+                val layout = viewport.scroll.layoutInfo
+                layout.totalItemsCount == expectedCount && layout.visibleItemsInfo.any { it.key == correctedKey }
+            }
+        }
+        val correctedNode = ui.onNode(hasTestTag(correctedKey) and hasText(corrected.output))
+        correctedNode.assertIsDisplayed()
+        // Exercise both key lookups after the new layout, including the
+        // neighbor whose temporary "more" suffix was also replaced.
+        list.performScrollToKey(neighborKey)
+        ui.onNode(hasTestTag(neighborKey) and hasText(second.output.substring(neighbor))).assertIsDisplayed()
+        list.performScrollToKey(correctedKey)
+        correctedNode.assertIsDisplayed()
+        assertEquals(expectedCount, ui.runOnIdle { viewport.scroll.layoutInfo.totalItemsCount })
+        assertEquals(open, ui.runOnIdle { viewport.visibleOutputs.keys.toSet() })
     }
 
     @Test fun thousandRepliesWithThirtyStreamingLogs() {

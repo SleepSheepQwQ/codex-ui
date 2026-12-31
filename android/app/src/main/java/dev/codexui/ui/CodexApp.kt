@@ -86,8 +86,6 @@ import dev.codexui.domain.ModelOption
 import dev.codexui.domain.ThreadChoice
 import dev.codexui.domain.ThreadOperation
 import dev.codexui.domain.ThreadSummary
-import dev.codexui.plugin.ShortcutSlot
-import dev.codexui.plugin.links
 import kotlinx.coroutines.launch
 import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
@@ -337,9 +335,9 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                                 val running by viewModel.runningPlugins.collectAsStateWithLifecycle()
                                 SettingsHome(
                                     homeScroll, details, { details = !details }, { page = it }, openDisplay, home,
-                                    enabledPlugins = plugins.count { it.enabled },
+                                    enabledPlugins = plugins.enabledCount,
                                     runningPlugins = running.size,
-                                    shortcuts = remember(plugins) { plugins.links(ShortcutSlot.SETTINGS) },
+                                    shortcuts = plugins.settingsLinks,
                                     openPlugin = { id -> pluginId = id; page = SettingsPage.PLUGINS },
                                     selectModel = viewModel::selectModel,
                                     selectEffort = viewModel::selectEffort,

@@ -7,8 +7,12 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      quick_ui:
+        description: "界面快验：JVM + 模拟器功能回归，不跑三项耗时采样、不交付 APK"
+        type: boolean
+        default: false
       full_validation:
-        description: "dev 手动运行默认仅 JVM 单测；勾选才运行完整验证"
+        description: "手动运行默认仅 JVM 单测；勾选才运行完整验证"
         type: boolean
         default: false
       compare_performance:
@@ -22,10 +26,11 @@ permissions:
 jobs:
   contract:
     name: app-server-contract
-    # Only manual dev runs default to unit tests. Never relax a PR or release.
+    # Manual checks on branches default to unit tests. Pushes, PRs
+    # and release tags always retain the full set of checks.
     if: &full_validation >-
       github.event_name != 'workflow_dispatch' ||
-      github.ref != 'refs/heads/dev' ||
+      github.ref_type != 'branch' ||
       inputs.full_validation || inputs.compare_performance
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -143,7 +148,7 @@ jobs:
     name: android-jvm-unit
     if: >-
       github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/dev' &&
+      github.ref_type == 'branch' &&
       !inputs.full_validation && !inputs.compare_performance
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -160,7 +165,11 @@ jobs:
 
   emulator:
     name: android-compose-device
-    if: *full_validation
+    if: >-
+      github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' ||
+      inputs.quick_ui || inputs.full_validation || inputs.compare_performance
+    env:
+      QUICK_UI: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.quick_ui && !inputs.full_validation && !inputs.compare_performance }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -194,13 +203,15 @@ jobs:
           disable-spellchecker: true
           script: |
             bash tests/native/preview-build.sh join
-            bash tests/native/connected.sh ${{ inputs.compare_performance && 'compare' || 'single' }}
+            bash tests/native/connected.sh ${{ inputs.compare_performance && 'compare' || env.QUICK_UI == 'true' && 'quick' || 'single' }}
       - name: Show preview compiler output on failure
         if: failure() && env.CODEX_PREVIEW_BUILD != ''
         run: tail -n 100 "$CODEX_PREVIEW_BUILD/gradle.log"
       - name: Verify and package the tested preview APKs
+        if: env.QUICK_UI != 'true'
         run: bash tests/native/package-preview.sh
       - uses: actions/upload-artifact@v4
+        if: env.QUICK_UI != 'true'
         with:
           name: codex-ui-preview
           path: dist/preview/

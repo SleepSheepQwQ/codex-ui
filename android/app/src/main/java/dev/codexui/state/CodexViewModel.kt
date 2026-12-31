@@ -17,6 +17,7 @@ import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
 import dev.codexui.domain.toPluginContext
 import dev.codexui.plugin.PluginCallPolicy
+import dev.codexui.plugin.PluginCatalog
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginEventHub
 import dev.codexui.plugin.PluginHost
@@ -100,8 +101,8 @@ class CodexViewModel(
     private var threadListJob: Job? = null
     private var historyJob: Job? = null
     private val runtime = PluginRuntime()
-    private val _plugins = MutableStateFlow(pluginStore.load())
-    val plugins: StateFlow<List<PluginDefinition>> = _plugins.asStateFlow()
+    private val _plugins = MutableStateFlow(PluginCatalog(pluginStore.load()))
+    val plugins: StateFlow<PluginCatalog> = _plugins.asStateFlow()
     private val _pluginLogs = MutableStateFlow<List<String>>(emptyList())
     val pluginLogs: StateFlow<List<String>> = _pluginLogs.asStateFlow()
     private val pluginEventHub = PluginEventHub()
@@ -183,7 +184,7 @@ class CodexViewModel(
     fun savePlugin(plugin: PluginDefinition) {
         val next = _plugins.value.map { if (it.id == plugin.id) plugin else it }
             .ifEmpty { listOf(plugin) }
-        _plugins.value = if (next.any { it.id == plugin.id }) next else next + plugin
+        _plugins.value = PluginCatalog(if (next.any { it.id == plugin.id }) next else next + plugin)
         pluginStore.save(_plugins.value)
     }
 
@@ -202,7 +203,7 @@ class CodexViewModel(
     fun deletePlugin(id: String) {
         stopPlugin(id)
         pluginData.remove(id)
-        _plugins.value = _plugins.value.filterNot { it.id == id }
+        _plugins.value = PluginCatalog(_plugins.value.filterNot { it.id == id })
         pluginStore.save(_plugins.value)
     }
 
@@ -210,7 +211,7 @@ class CodexViewModel(
         pluginJobs.keys.toList().forEach(::stopPlugin)
         pluginStop.clear()
         pluginData.clear()
-        _plugins.value = pluginStore.reset()
+        _plugins.value = PluginCatalog(pluginStore.reset())
     }
 
     fun runPlugin(plugin: PluginDefinition) {
@@ -356,9 +357,7 @@ class CodexViewModel(
     }
 
     private fun firePlugins(event: CodexEvent, cursor: Long) {
-        _plugins.value
-            .filter { it.enabled && it.trigger == event.method }
-            .forEach { startPlugin(it, event, cursor) }
+        for (plugin in _plugins.value.handlersFor(event.method)) startPlugin(plugin, event, cursor)
     }
 
     private fun startPlugin(

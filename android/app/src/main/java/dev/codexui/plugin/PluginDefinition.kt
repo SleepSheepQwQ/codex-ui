@@ -32,6 +32,22 @@ internal fun List<PluginDefinition>.links(slot: ShortcutSlot): List<PluginLink> 
         .map { PluginLink(it.id, it.name.trim().ifBlank { "未命名插件" }) }
         .toList()
 
+// Publish scripts and their indexes as one snapshot. Closing a surface drops
+// its subscription, not the index. Unvisited surfaces don't build any links.
+class PluginCatalog internal constructor(private val scripts: List<PluginDefinition>) : AbstractList<PluginDefinition>() {
+    override val size get() = scripts.size
+    override fun get(index: Int) = scripts[index]
+
+    internal val drawerLinks by lazy { scripts.links(ShortcutSlot.DRAWER) }
+    internal val settingsLinks by lazy { scripts.links(ShortcutSlot.SETTINGS) }
+    internal val enabledCount by lazy { scripts.count { it.enabled } }
+
+    // Group only configured triggers. Never cache incoming method names or
+    // events, and keep the original order even for plugins with equal names.
+    private val handlers by lazy { scripts.asSequence().filter { it.enabled }.groupBy { it.trigger } }
+    internal fun handlersFor(method: String): List<PluginDefinition> = handlers[method].orEmpty()
+}
+
 object PluginDefaults {
     val triggers = listOf(
         "manual",

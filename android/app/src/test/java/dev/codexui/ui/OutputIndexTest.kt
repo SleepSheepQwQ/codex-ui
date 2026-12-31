@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OutputIndexTest {
@@ -326,6 +327,38 @@ class OutputIndexTest {
         check(mapOf(b.key to b.withToolOutput("short")))
         check(left)
         check(left.withItem(a.withToolOutput("y".repeat(800))))
+    }
+
+    @Test fun reopeningTwoLogsAfterFoldTargetsCorrectedFirstBlockAndRestoresNeighbor() {
+        val first = StreamItem("a", "commandExecution", turnId = "t", output = "a".repeat(6000))
+        val second = StreamItem("b", "fileChange", turnId = "t", output = "b".repeat(3000))
+        val items = emptyMap<String, StreamItem>().withItem(first).withItem(second)
+        val rows = conversationRows(items.values).map(::ConversationRowKeys)
+        val index = OutputIndex()
+        fun layout(open: Boolean): VisibleOutputs {
+            val layout = ChatLayout(rows, mapOf(first.key to open))
+            return VisibleOutputs(layout, items.keys, index::ranges)
+        }
+        val visible = layout(true)
+        val updated = items.withItem(second.withToolOutput("more\n".repeat(32), append = true))
+        val before = visible.resolve(updated)
+        index.retain(visible.ids)
+        val folded = layout(false)
+        val corrected = items.withItem(first.withToolOutput("修正后的输出"))
+        assertEquals("strip:${first.key}", folded.resolve(updated).entries.single().key)
+        index.retain(folded.ids)
+        assertTrue(folded.resolve(corrected).ranges.isEmpty())
+
+        val reopened = layout(true).resolve(corrected)
+        val expected = reference(second.output).asReversed().map { "output:${it.first}:${second.key}" } +
+            listOf("tool:${second.key}", "output:0:${first.key}", "tool:${first.key}", "strip:${first.key}")
+        assertEquals(expected, reopened.entries.map { it.key })
+        val anchor = ToggleAnchor("strip:${first.key}", before.entries.lastIndex, 2)
+        val target = requireNotNull(anchor.resolve(reopened, 0))
+        val block = reopened.entries[target] as ChatEntry.Output
+        assertEquals("output:0:${first.key}", block.key)
+        assertEquals("修正后的输出", corrected.getValue(block.id).log.substring(block.range))
+        assertEquals(reference(updated.getValue(second.key).output), before.ranges[second.key])
     }
 
     @Test fun switchingAndFoldingDropsOldSplitsAndReopensTheLatestText() {

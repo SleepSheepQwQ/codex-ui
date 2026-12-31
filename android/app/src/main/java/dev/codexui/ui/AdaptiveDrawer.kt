@@ -46,9 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.codexui.domain.ConnectionStatus
-import dev.codexui.plugin.PluginDefinition
-import dev.codexui.plugin.ShortcutSlot
-import dev.codexui.plugin.links
+import dev.codexui.plugin.PluginCatalog
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.label
@@ -68,7 +66,7 @@ internal fun AdaptiveDrawer(
     drawer: DrawerState,
     state: ShellState,
     selected: DrawerAction?,
-    plugins: StateFlow<List<PluginDefinition>>,
+    plugins: StateFlow<PluginCatalog>,
     navigate: (DrawerAction, String?) -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -88,8 +86,8 @@ internal fun AdaptiveDrawer(
                     derivedStateOf { drawer.isOpen || drawer.targetValue == DrawerValue.Open || drawer.isAnimationRunning }
                 }
                 if (visible) {
-                    val definitions by plugins.collectAsStateWithLifecycle()
-                    val links = remember(definitions) { definitions.links(ShortcutSlot.DRAWER) }
+                    val catalog by plugins.collectAsStateWithLifecycle()
+                    val links = catalog.drawerLinks
                     countCommit("drawer")
                     val connected = state.connection == ConnectionStatus.CONNECTED
                     val em = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() }
