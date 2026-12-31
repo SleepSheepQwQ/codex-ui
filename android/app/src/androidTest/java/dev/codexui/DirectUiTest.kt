@@ -20,12 +20,14 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -454,7 +456,9 @@ class DirectUiTest {
         input.performClick().assertIsFocused()
         openDrawer()
         drawer("连接管理").assertIsDisplayed()
-        ui.onRoot().performTouchInput { click(Offset(width - 4f, center.y)) }
+        // The focused editor can also expose a separate cursor-handle root.
+        ui.onNode(isRoot() and hasAnyDescendant(hasTestTag("drawer")))
+            .performTouchInput { click(Offset(width - 4f, center.y)) }
         drawer("连接管理").assertIsNotDisplayed()
         input.assertIsFocused().assertTextContains("draft")
         server.assertIdle()
