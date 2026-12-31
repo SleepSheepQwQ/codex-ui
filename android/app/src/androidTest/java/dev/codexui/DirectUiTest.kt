@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -401,9 +402,11 @@ class DirectUiTest {
     fun previewOpensBeforeDataAndIgnoresLateResponses() {
         navigate("对话列表")
         val title = text("只读预览 · 最近 3 个回合")
+        // Finish entering history before freezing the clock for the preview tap.
+        val preview = text("预览").assertIsDisplayed().assertIsEnabled()
         ui.mainClock.autoAdvance = false
         try {
-            text("预览").performSemanticsAction(SemanticsActions.OnClick)
+            preview.performSemanticsAction(SemanticsActions.OnClick)
             ui.mainClock.advanceTimeByFrame()
             title.assertIsDisplayed()
             text("正在加载预览…").assertIsDisplayed()
@@ -604,11 +607,12 @@ class DirectUiTest {
         awaitState { it.requests.size == 1 }
         // Only questions have a "later" button. Back dismisses this dialog
         // without submitting a decision and leaves the request inline.
-        text("pwd").assertIsDisplayed()
-        // Compose can be idle before Android has transferred input to the
-        // dialog window. Send Back exactly once, then wait for focus to return.
+        val approval = text("pwd").assertIsDisplayed().fetchSemanticsNode()
+        val dialog = (approval.root as ViewRootForTest).view
+        // Activity focus can be lost before the dialog receives input. Target
+        // the actual window and still send just one system Back event.
         val activity = ui.activity
-        ui.waitUntil(10_000) { ui.runOnUiThread { !activity.hasWindowFocus() } }
+        ui.waitUntil(10_000) { ui.runOnUiThread { dialog.hasWindowFocus() && !activity.hasWindowFocus() } }
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         ui.waitUntil(10_000) { ui.runOnUiThread { activity.hasWindowFocus() } }
         ui.waitForIdle()
