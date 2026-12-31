@@ -464,15 +464,17 @@ class DirectUiTest {
         startTurn()
         server.sendFixture("approval")
         awaitState { it.requests.size == 1 }
+        text("稍后").performClick()
+        text("命令审批 · 1 项待处理").assertIsDisplayed()
         openDrawer()
         drawer("插件").performClick()
         text("插件脚本").assertIsDisplayed()
-        text("pwd").assertIsDisplayed()
+        text("命令审批 · 1 项待处理").assertIsDisplayed()
 
         // The approval dialog remains attached to the active session while
         // switching back to chat.
         icon("返回对话").performClick()
-        text("pwd").assertIsDisplayed()
+        text("命令审批 · 1 项待处理").assertIsDisplayed()
         ui.onNodeWithTag("composer").assertIsDisplayed()
         server.assertIdle()
     }
