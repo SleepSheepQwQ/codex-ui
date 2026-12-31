@@ -409,6 +409,85 @@ class OutputIndexTest {
         for (key in open) assertEquals(log + ".".repeat(20), items.getValue(key).output)
     }
 
+    @Test fun rollingWindowsRescanOnlyNewStorageAndKeepEarlierRangesImmutable() {
+        for (line in listOf("abcdefghij", "trace 1234567890123\n", "a\n")) {
+            var flat = line.repeat(MAX_TOOL_OUTPUT / line.length)
+            var text = StreamText.of(flat)
+            var scanned = 0
+            val index = OutputIndex { scanned += it }
+            val initial = index.ranges("log", text)
+            scanned = 0
+            var fullScan = 0
+            var changed = 0
+            var previous = initial
+            val saved = mutableListOf<Pair<List<IntRange>, String>>()
+            repeat(600) { tick ->
+                val delta = line[tick % line.length].toString()
+                text = text.append(delta, MAX_TOOL_OUTPUT)
+                flat = flat.drop(1) + delta
+                val expected = reference(flat)
+                fullScan += flat.length
+                val actual = index.ranges("log", text)
+                assertEquals(expected, actual)
+                assertFalse(text.isMaterialized)
+                changed += expected.indices.count { expected[it] != previous.getOrNull(it) }
+                if (line == "abcdefghij") assertSame(initial, actual)
+                if (tick == 0 || tick % 256 == 255 || tick == 256 || tick == 599) saved.add(actual to flat)
+                previous = actual
+            }
+            // Includes building the first rolling index and scanning each
+            // rewritten suffix, not prefix comparisons or boundary probes.
+            assertEquals(12_000_000, fullScan)
+            assertEquals(89_707, scanned)
+            assertEquals(when (line) {
+                "abcdefghij" -> 0
+                "a\n" -> 750_300
+                else -> 75_570
+            }, changed)
+            for ((ranges, value) in saved) assertEquals(reference(value), ranges)
+            assertEquals(flat, text.toString())
+        }
+    }
+
+    @Test fun rollingSeamsKeepPairsAndHandleCorrectionsBacktrackingAndCopiedText() {
+        val index = OutputIndex()
+        fun read(text: StreamText, expected: String): List<IntRange> {
+            val before = text.isMaterialized
+            val actual = index.ranges("cmd", text)
+            assertEquals(reference(expected), actual)
+            assertEquals(expected, actual.joinToString("") { text.substring(it) })
+            assertEquals(before, text.isMaterialized)
+            return actual
+        }
+        for (pair in listOf("\r\n", "😀")) {
+            // After dropping one unit, the 51st width boundary is exactly
+            // between two storage strings and also between the two chars.
+            val width = 384 * 51
+            val prefix = "x".repeat(width) + pair.first()
+            val suffix = pair.last() + "\n".repeat(7) + "y".repeat(MAX_TOOL_OUTPUT - width - 9)
+            val initial = StreamText.of(prefix).append(suffix, MAX_TOOL_OUTPUT)
+            val flat = prefix + suffix
+            read(initial, flat)
+            val rolled = initial.append("!", MAX_TOOL_OUTPUT)
+            val shifted = flat.drop(1) + "!"
+            val saved = read(rolled, shifted)
+            assertEquals(width - 1, saved[51].first)
+            read(rolled.append("\n", MAX_TOOL_OUTPUT), shifted.drop(1) + "\n")
+            read(initial, flat)
+            val corrected = "😀" + "\n".repeat(MAX_TOOL_OUTPUT - 2)
+            val replacement = StreamText.of(corrected)
+            read(replacement, corrected)
+            val shorter = replacement.append("a", MAX_TOOL_OUTPUT)
+            val tail = corrected.drop(2) + "a"
+            assertEquals(MAX_TOOL_OUTPUT - 1, shorter.length)
+            assertEquals(tail, shorter.toString())
+            read(shorter, tail)
+            read(shorter.append("b", MAX_TOOL_OUTPUT), tail + "b")
+            read(rolled, shifted)
+            assertEquals(reference(shifted), saved)
+        }
+    }
+
     @Test fun rollingAndReplacedLogsMatchFlatRangesAndReassembleWithoutFlattening() {
         val random = Random(25)
         val index = OutputIndex()

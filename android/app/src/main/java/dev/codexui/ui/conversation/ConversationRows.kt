@@ -1,5 +1,6 @@
 package dev.codexui.ui.conversation
 
+import dev.codexui.domain.MAX_TOOL_OUTPUT
 import dev.codexui.domain.OutputRevision
 import dev.codexui.domain.StreamItem
 import dev.codexui.domain.StreamText
@@ -156,12 +157,19 @@ internal class ToggleAnchor(private val key: String, private val predicted: Int,
     }
 }
 
+internal const val OUTPUT_WIDTH = 384
+internal const val OUTPUT_LINES = 8
+
+internal fun cutsPair(last: Char, next: Char) =
+    last.isHighSurrogate() || (last == '\r' && next == '\n')
+
 internal fun outputRanges(text: String): List<IntRange> = splitOutput(StreamText.of(text))
 
 private fun splitOutput(
     text: StreamText,
     previous: PersistentList<IntRange> = persistentListOf(),
     append: Boolean = false,
+    onScan: ((Int) -> Unit)? = null,
 ): PersistentList<IntRange> {
     // Even a full final block can end in half a pair. On a verified append
     // only this block and the new suffix need scanning.
@@ -181,12 +189,12 @@ private fun splitOutput(
     var position = start
     var lines = 0
     var last = '\u0000'
+    onScan?.invoke(text.length - start)
     text.forEachChunk(start, text.length) { block, from, limit ->
         for (i in from until limit) {
             val c = block[i]
-            if (position - start == 384 || lines == 8) {
-                val pair = last.isHighSurrogate() || (last == '\r' && c == '\n')
-                emit(if (pair) position - 1 else position)
+            if (position - start == OUTPUT_WIDTH || lines == OUTPUT_LINES) {
+                emit(if (cutsPair(last, c)) position - 1 else position)
                 lines = 0
             }
             if (c == '\n') lines++
@@ -204,20 +212,33 @@ private fun splitOutput(
 // Local to a single chat or preview. The click and the following layout share
 // the same split. A snapshot correction or a rolling, truncated tail is not
 // necessarily an append, even when it has exactly the expected length.
-internal class OutputIndex {
-    private class Split(val text: StreamText, val ranges: PersistentList<IntRange>)
+internal class OutputIndex(private val onScan: ((Int) -> Unit)? = null) {
+    private class Split(
+        val text: StreamText,
+        val ranges: List<IntRange>,
+        val rolling: RollingOutput? = null,
+    )
     private val splits = mutableMapOf<String, Split>()
     private var retained: Set<String>? = null
 
     fun ranges(id: String, text: StreamText): List<IntRange> {
         val old = splits[id]
-        if (old == null) return splitOutput(text).also {
+        if (old == null) return splitOutput(text, onScan = onScan).also {
             retained = null // A click can prepare a split before the layout commits.
             splits[id] = Split(text, it)
         }
         val append = text.startsWith(old.text)
         if (append && text.length == old.text.length) return old.ranges
-        return splitOutput(text, old.ranges, append).also { splits[id] = Split(text, it) }
+        // Cutting through a surrogate pair leaves the window one unit short.
+        // Length selects the algorithm, never proves that text is unchanged.
+        if ((!append || old.rolling != null) &&
+            text.length >= MAX_TOOL_OUTPUT - 1 && old.text.length >= MAX_TOOL_OUTPUT - 1
+        ) {
+            val rolling = old.rolling ?: RollingOutput()
+            return rolling.split(text, old.ranges, onScan).also { splits[id] = Split(text, it, rolling) }
+        }
+        val previous = old.ranges as? PersistentList<IntRange> ?: persistentListOf()
+        return splitOutput(text, previous, append, onScan).also { splits[id] = Split(text, it) }
     }
 
     fun retain(open: Set<String>) {
