@@ -244,6 +244,8 @@ internal class VisibleOutputs(
     }
 
     val ids: Set<String> = open.filterTo(mutableSetOf()) { layout.showsTool(it) }
+    // Reuse only the lookup buffer. No snapshot or lazy entry captures it.
+    private val scratch = if (ids.size > 1) hashSetOf<String>() else null
     private var previous: OutputRevision? = null
     private var cached: Snapshot? = null
 
@@ -263,16 +265,21 @@ internal class VisibleOutputs(
                 if (old === blocks) ranges else ranges.put(id, blocks)
             }
         } else {
-            // Restores and edits to multiple logs need every open ID. Compare
-            // counts per tool: two opposite changes can cancel in the total.
-            val updated = ranges.builder()
-            for (id in ids) {
+            // A single lookup is cheaper than tracing multiple changes.
+            val toCheck = if (current != null && last != null && scratch != null)
+                current.logsToCheckSince(last, ids, scratch) else ids
+            var updated: PersistentMap.Builder<String, List<IntRange>>? = null
+            for (id in toCheck) {
                 val log = items[id]?.log
                 val blocks = log?.let { split(id, it) }
-                if (ranges[id]?.size != blocks?.size) positions = null
-                if (blocks == null) updated.remove(id) else updated[id] = blocks
+                val old = ranges[id]
+                if (old === blocks) continue
+                // Two opposite changes can cancel in the total.
+                if (old?.size != blocks?.size) positions = null
+                val builder = updated ?: ranges.builder().also { updated = it }
+                if (blocks == null) builder.remove(id) else builder[id] = blocks
             }
-            updated.build()
+            updated?.build() ?: ranges
         }
         previous = current
         if (prior != null && next === ranges) return prior

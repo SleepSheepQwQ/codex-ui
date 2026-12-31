@@ -5,20 +5,69 @@ import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
 
-// A run starts just before the first of any number of edits to the same log.
-// Keep only opaque identities, never the previous revision or its snapshot.
+private const val LOG_RUNS_PER_BLOCK = 16
+
+// Keep two short blocks of log changes, never parent snapshots or log text.
+// Consecutive writes share a run. Crossing a block boundary drops the older
+// block in O(1) without mutating the history of a sibling snapshot.
 internal class OutputRevision(val key: String, previous: OutputRevision?) {
-    private val token = Any()
-    private val beforeRun: Any = when {
-        previous == null -> Any() // Independent restores must not share a root.
-        previous.key == key -> previous.beforeRun
-        else -> previous.token
+    private class Run(val key: String, val before: Any, val prior: Run?) {
+        val size: Int = (prior?.size ?: 0) + 1
+
+        // Sibling runs may start at the same token. They can only share
+        // unchanged outputs when they also edited the same key.
+        fun reaches(other: OutputRevision): Boolean =
+            before === other.token || (key == other.key && before === other.head.before)
     }
 
-    // Two branches from one snapshot can start different runs at the same
-    // token. Only a shared key guarantees every other output is identical.
-    fun onlyThisLogChangedSince(other: OutputRevision): Boolean =
-        beforeRun === other.token || (key == other.key && beforeRun === other.beforeRun)
+    private val token = Any()
+    private val head: Run
+    private val older: Run?
+
+    init {
+        when {
+            previous == null -> {
+                head = Run(key, Any(), null)
+                older = null
+            }
+            previous.key == key -> {
+                head = previous.head
+                older = previous.older
+            }
+            previous.head.size == LOG_RUNS_PER_BLOCK -> {
+                head = Run(key, previous.token, null)
+                older = previous.head
+            }
+            else -> {
+                head = Run(key, previous.token, previous.head)
+                older = previous.older
+            }
+        }
+    }
+
+    fun onlyThisLogChangedSince(other: OutputRevision) = head.reaches(other)
+
+    // The result borrows scratch for this read only. If the origin is missing
+    // (restore, divergent branch, long gap), never return a partial change set.
+    fun logsToCheckSince(
+        other: OutputRevision,
+        watched: Set<String>,
+        scratch: MutableSet<String>,
+    ): Set<String> {
+        scratch.clear()
+        fun collect(block: Run?): Boolean {
+            var run = block
+            while (run != null) {
+                // A reader may have stopped midway through this run, so
+                // include its key before checking the origin.
+                if (run.key in watched) scratch.add(run.key)
+                if (scratch.size == watched.size || run.reaches(other)) return true
+                run = run.prior
+            }
+            return false
+        }
+        return if (collect(head) || collect(older)) scratch else watched
+    }
 }
 
 // Preserve insertion order, including corrections to an earlier item. The
@@ -60,7 +109,7 @@ internal fun Map<String, StreamItem>.withItem(
         (item.type != "agentMessage" || old.body.isBlank() == item.body.isBlank())
     val grouping = if (sameGroup && snapshot != null) snapshot.grouping else Any()
     val outputs = if (snapshot != null && old?.log === item.log) snapshot.outputs
-        else OutputRevision(key, snapshot?.outputs)
+        else OutputRevision(key, if (sameGroup) snapshot?.outputs else null)
     return StreamItems((snapshot?.data ?: toPersistentMap()).put(key, item), grouping, key, outputs)
 }
 

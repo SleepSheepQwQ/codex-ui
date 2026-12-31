@@ -128,6 +128,118 @@ class OutputIndexTest {
         assertEquals(log + ".".repeat(600), items.getValue(active).output)
     }
 
+    @Test fun alternatingLogsVisitEachChangedOpenOutputOncePerRead() {
+        val log = "x".repeat(18_700)
+        val tools = (1..32).map { StreamItem("log$it", "commandExecution", turnId = "t", output = log) }
+        var items = emptyMap<String, StreamItem>()
+        for (tool in tools) items = items.withItem(tool)
+        val layout = ChatLayout(conversationRows(items.values).map(::ConversationRowKeys),
+            mapOf(tools.first().key to true))
+        val open = tools.take(30).mapTo(mutableSetOf()) { it.key }
+        val index = OutputIndex()
+        val visited = mutableListOf<String>()
+        val visible = VisibleOutputs(layout, open) { id, text ->
+            visited.add(id)
+            index.ranges(id, text)
+        }
+        // A plain map deliberately bypasses revision tracking, reproducing
+        // the full lookup path used for interleaved writes in 1.1.19.
+        val fullIndex = OutputIndex()
+        var fullVisits = 0
+        val full = VisibleOutputs(layout, open) { id, text ->
+            fullVisits++
+            fullIndex.ranges(id, text)
+        }
+        fun readBatch(): VisibleOutputs.Snapshot {
+            val actual = visible.resolve(items)
+            val expected = full.resolve(items.toMap())
+            assertEquals(expected.ranges, actual.ranges)
+            assertEquals(expected.entries.size, actual.entries.size)
+            return actual
+        }
+        val initial = readBatch()
+        fullVisits = 0
+        val a = tools[0].key
+        val b = tools[29].key
+        val closed = tools[30].key
+        val other = tools[31].key
+        fun append(id: String) {
+            items = items.withItem(items.getValue(id).withToolOutput(".", append = true))
+        }
+        visited.clear()
+        repeat(75) { batch ->
+            repeat(4) { append(a); append(b) }
+            val snapshot = readBatch()
+            val expected = reference(log + ".".repeat((batch + 1) * 4))
+            assertEquals(expected, snapshot.ranges[a])
+            assertEquals(expected, snapshot.ranges[b])
+            assertSame(initial.ranges[tools[1].key], snapshot.ranges[tools[1].key])
+            assertFalse(items.getValue(a).log.isMaterialized)
+            assertFalse(items.getValue(b).log.isMaterialized)
+        }
+        assertEquals(2_250, fullVisits)
+        assertEquals(mapOf(a to 75, b to 75), visited.groupingBy { it }.eachCount())
+        val last = visible.resolve(items)
+        visited.clear()
+        fullVisits = 0
+        repeat(75) {
+            repeat(4) { append(closed); append(other) }
+            assertSame(last, readBatch())
+        }
+        assertEquals(2_250, fullVisits)
+        assertEquals(emptyList<String>(), visited)
+        repeat(2) { append(a); append(closed); append(b); append(other) }
+        val mixed = readBatch()
+        assertEquals(setOf(a, b), visited.toSet())
+        assertEquals(2, visited.size)
+        assertEquals(reference(log + ".".repeat(302)), mixed.ranges[a])
+        assertEquals(reference(log), initial.ranges[b])
+        assertEquals(log + ".".repeat(302), items.getValue(b).output)
+    }
+
+    @Test fun readInsideAnOlderRunAndMissingHistoryBothKeepAllCorrections() {
+        val tools = listOf("Aa", "BB", "third", "fourth").map {
+            StreamItem(it, "commandExecution", turnId = "t", output = "base")
+        }
+        var items = emptyMap<String, StreamItem>()
+        for (tool in tools) items = items.withItem(tool)
+        val layout = ChatLayout(conversationRows(items.values).map(::ConversationRowKeys),
+            mapOf(tools.first().key to true))
+        val index = OutputIndex()
+        val visited = mutableListOf<String>()
+        val visible = VisibleOutputs(layout, items.keys) { id, text ->
+            visited.add(id)
+            index.ranges(id, text)
+        }
+        fun append(tool: StreamItem) {
+            items = items.withItem(items.getValue(tool.key).withToolOutput("\n", append = true))
+        }
+        val (a, b, c, d) = tools
+        append(c)
+        val middle = items
+        val first = visible.resolve(middle)
+        visited.clear()
+        repeat(600) { append(c) }
+        repeat(16) { append(if (it % 2 == 0) a else b) }
+        val crossed = visible.resolve(items)
+        assertEquals(mapOf(a.key to 1, b.key to 1, c.key to 1), visited.groupingBy { it }.eachCount())
+        assertEquals(items.mapValues { reference(it.value.output) }, crossed.ranges)
+        assertEquals(listOf(0..4), first.ranges[c.key])
+
+        // Drop an actual edit from the bounded history. A partial set of
+        // recent keys would silently keep the old range for D.
+        visited.clear()
+        append(d)
+        repeat(64) { append(if (it % 2 == 0) a else b) }
+        val latest = visible.resolve(items)
+        assertEquals(items.keys, visited.toSet())
+        assertEquals(items.mapValues { reference(it.value.output) }, latest.ranges)
+        assertEquals(listOf(0..3), crossed.ranges[d.key])
+        assertEquals(listOf(0..4), latest.ranges[d.key])
+        assertEquals(first.ranges, visible.resolve(middle).ranges)
+        assertEquals(latest.ranges, visible.resolve(items).ranges)
+    }
+
     @Test fun correctedBoundariesReusePositionsButOppositeResizesMoveTheToolAnchor() {
         val a = StreamItem("a", "commandExecution", turnId = "t", output = "short")
         val b = a.copy(id = "b").withToolOutput("x".repeat(390))
@@ -179,6 +291,14 @@ class OutputIndexTest {
         val other = visible.resolve(burst(b, "\n".repeat(16)))
         assertEquals(base.keys, visited.toSet())
         assertEquals(listOf(0..0), other.ranges[a.key])
+        assertEquals(listOf(0..7, 8..15), other.ranges[b.key])
+
+        // The common token is now inside the history, not at the head.
+        // Switching from B to A→C must undo B even though A and B collide.
+        val branch = burst(a, "x".repeat(500)).withItem(c.withToolOutput("\n".repeat(9)))
+        val switched = visible.resolve(branch)
+        assertEquals(branch.mapValues { reference(it.value.output) }, switched.ranges)
+        assertEquals(listOf(0..0), switched.ranges[b.key])
         assertEquals(listOf(0..7, 8..15), other.ranges[b.key])
     }
 
