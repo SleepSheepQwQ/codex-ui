@@ -30,21 +30,14 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +75,13 @@ import dev.codexui.domain.ThreadSummary
 import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
+import dev.codexui.ui.controls.Button
+import dev.codexui.ui.controls.Checkbox
+import dev.codexui.ui.controls.DropdownMenuItem
+import dev.codexui.ui.controls.IconButton
+import dev.codexui.ui.controls.OutlinedButton
+import dev.codexui.ui.controls.OutlinedTextField
+import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.conversation.Conversation
 import dev.codexui.ui.conversation.rememberConversationReadingState
 import dev.codexui.ui.settings.AppDisplay
@@ -853,7 +853,6 @@ private fun ConnectionBar(
                     onValueChange = onEndpointChange,
                     modifier = Modifier.weight(1f).testTag("endpoint").drawerField(),
                     singleLine = true,
-                    shape = RectangleShape,
                     label = { Text("app-server 地址") },
                     placeholder = { Text("ws://127.0.0.1:8787") },
                 )
@@ -875,7 +874,6 @@ private fun ConnectionBar(
                 onValueChange = onTokenChange,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("connectionToken").drawerField(),
                 singleLine = true,
-                shape = RectangleShape,
                 label = { Text("WebSocket capability token（可选）") },
                 placeholder = { Text("仅本次连接和重连使用，不保存") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

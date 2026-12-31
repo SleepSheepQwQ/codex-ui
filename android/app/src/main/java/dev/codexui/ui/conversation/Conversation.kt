@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -46,6 +45,7 @@ import dev.codexui.domain.StreamItem
 import dev.codexui.domain.string
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
+import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.renderMarkdown

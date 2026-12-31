@@ -24,12 +24,9 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -56,6 +52,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConversationState
+import dev.codexui.ui.controls.ComposerField
+import dev.codexui.ui.controls.IconButton
+import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
@@ -105,13 +104,10 @@ internal fun Composer(
             }
             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom) {
                 Sized(Element.INPUT) {
-                    OutlinedTextField(
+                    ComposerField(
                         value = draft,
                         onValueChange = onDraftChange,
                         modifier = Modifier.weight(1f).testTag("composer").drawerField().touchHeight().then(keyboard),
-                        minLines = 1,
-                        maxLines = 4,
-                        shape = RectangleShape,
                         placeholder = { Text(if (state.busy) "可插话；留空则中断" else "输入消息") },
                     )
                 }

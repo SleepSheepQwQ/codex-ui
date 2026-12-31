@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import dev.codexui.domain.ConversationState
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.ui.ScaledMenu
+import dev.codexui.ui.controls.DropdownMenuItem
+import dev.codexui.ui.controls.OutlinedButton
 import dev.codexui.ui.plugin.PluginEditor
 
 @OptIn(ExperimentalComposeUiApi::class)

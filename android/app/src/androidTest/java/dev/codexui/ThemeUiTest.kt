@@ -32,6 +32,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -158,6 +159,7 @@ class ThemeUiTest {
             "dev.codexui.preview.layout" to "Codex UI Layout",
             "dev.codexui.preview.demo" to "Codex UI Demo",
             "dev.codexui.preview.markdown" to "Codex UI Markdown",
+            "dev.codexui.preview.instant" to "Codex UI Instant",
         )
         assumeTrue(context.packageName in labels)
         assertEquals("${context.packageName}.test", instrumentation.context.packageName)
@@ -348,6 +350,78 @@ class ThemeUiTest {
         } finally {
             ui.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun controlsKeepFirstFramePaintAndGeometry() {
+        val endpoint = ui.onNodeWithTag("endpoint")
+        val label = ui.onNodeWithText("app-server 地址", useUnmergedTree = true)
+        val token = ui.onNodeWithTag("connectionToken")
+        val tokenLabel = ui.onNodeWithText("WebSocket capability token（可选）", useUnmergedTree = true)
+        val originalLabel = tokenLabel.fetchSemanticsNode().boundsInRoot
+        val addressLabel = label.fetchSemanticsNode().boundsInRoot
+        ui.mainClock.autoAdvance = false
+        try {
+            token.performTouchInput { click() }
+            ui.mainClock.advanceTimeByFrame()
+            token.assertIsFocused()
+            assertEquals(originalLabel, tokenLabel.fetchSemanticsNode().boundsInRoot)
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(originalLabel, tokenLabel.fetchSemanticsNode().boundsInRoot)
+            assertEquals(addressLabel, label.fetchSemanticsNode().boundsInRoot)
+            endpoint.assertIsDisplayed()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+
+        ui.onNodeWithContentDescription("打开菜单").performClick()
+        ui.onNodeWithTag("drawer:设置").performClick()
+        ui.onNodeWithText("显示与布局").performClick()
+        val toggle = ui.onNodeWithTag("markdownToggle").assertIsOn()
+        val save = ui.onNodeWithTag("saveScale").assertIsEnabled()
+        val slider = ui.onNodeWithTag("globalScale")
+        val thumb = ui.onNodeWithTag("globalScale:thumb", useUnmergedTree = true)
+        val size = thumb.fetchSemanticsNode().boundsInRoot.size
+        val buttonBounds = save.fetchSemanticsNode().boundsInRoot
+        fun buttonColor() = save.captureToImage().toPixelMap().let { it[it.width / 4, it.height / 4] }
+        fun checkPixels(): List<Int> {
+            val image = toggle.captureToImage().toPixelMap()
+            // Only sample the square containing the check, not the changing label.
+            return List(image.height * image.height) { i -> image[i % image.height, i / image.height].toArgb() }
+        }
+        val checked = checkPixels()
+        val idle = buttonColor()
+        ui.mainClock.autoAdvance = false
+        try {
+            toggle.performSemanticsAction(SemanticsActions.OnClick)
+            ui.mainClock.advanceTimeByFrame()
+            toggle.assertIsOff()
+            val unchecked = checkPixels()
+            assertTrue(checked != unchecked)
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(unchecked, checkPixels())
+
+            save.performTouchInput { down(center) }
+            ui.mainClock.advanceTimeByFrame()
+            val pressed = buttonColor()
+            assertTrue(pressed != idle)
+            assertEquals(buttonBounds, save.fetchSemanticsNode().boundsInRoot)
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(pressed, buttonColor())
+            save.performTouchInput { cancel() }
+            ui.mainClock.advanceTimeByFrame()
+            assertEquals(idle, buttonColor())
+
+            slider.performTouchInput { down(center); moveTo(Offset(width * 0.8f, center.y)) }
+            ui.mainClock.advanceTimeByFrame()
+            assertEquals(size, thumb.fetchSemanticsNode().boundsInRoot.size)
+            slider.performTouchInput { up() }
+            ui.mainClock.advanceTimeByFrame()
+            assertEquals(size, thumb.fetchSemanticsNode().boundsInRoot.size)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithText("取消").performClick()
     }
 
     @Test

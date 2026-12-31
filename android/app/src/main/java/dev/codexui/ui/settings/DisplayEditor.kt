@@ -1,27 +1,30 @@
 package dev.codexui.ui.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +40,11 @@ import androidx.compose.ui.window.DialogProperties
 import dev.codexui.domain.StreamItem
 import dev.codexui.ui.DisableDialogWindowAnimation
 import dev.codexui.ui.InstantDropdownMenu
+import dev.codexui.ui.controls.Button
+import dev.codexui.ui.controls.Checkbox
+import dev.codexui.ui.controls.DropdownMenuItem
+import dev.codexui.ui.controls.OutlinedButton
+import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.conversation.ActivityStrip
 import dev.codexui.ui.conversation.ConversationRow
 import kotlin.math.roundToInt
@@ -67,9 +75,8 @@ internal fun DisplayEditor(
                         Checkbox(scale.renderMarkdown, onCheckedChange = null)
                         Text(if (scale.renderMarkdown) "Codex 回复 · 渲染 Markdown" else "Codex 回复 · 显示原文")
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(scale.adaptive, { onChange(scale.copy(adaptive = it)) })
-                        Text("自适应窗口 · 保留系统字号")
+                    CheckSetting("自适应窗口 · 保留系统字号", scale.adaptive) {
+                        onChange(scale.copy(adaptive = it))
                     }
                     if (!scale.adaptive) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -82,10 +89,7 @@ internal fun DisplayEditor(
                         ScaleSlider(if (scale.linked) "全局比例" else "界面元素大小", "globalScale", scale.controls) {
                             onChange(scale.withControls(it))
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(scale.linked, { onChange(scale.withLink(it)) })
-                            Text("文字与控件联动")
-                        }
+                        CheckSetting("文字与控件联动", scale.linked) { onChange(scale.withLink(it)) }
                         if (!scale.linked) ScaleSlider("文字大小", "textScale", scale.text) {
                             onChange(scale.copy(text = it))
                         }
@@ -125,13 +129,37 @@ internal fun DisplayEditor(
 }
 
 @Composable
+private fun CheckSetting(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(label)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun ScaleSlider(label: String, tag: String, value: Int, onChange: (Int) -> Unit) {
     Text("$label · $value%")
+    val source = remember { MutableInteractionSource() }
     Slider(
         value.toFloat(), { onChange(percent(it.roundToInt())) },
         valueRange = MIN_PERCENT.toFloat()..MAX_PERCENT.toFloat(),
         steps = (MAX_PERCENT - MIN_PERCENT) / STEP - 1,
         modifier = Modifier.testTag(tag),
+        interactionSource = source,
+        thumb = {
+            val pressed by source.collectIsPressedAsState()
+            val dragged by source.collectIsDraggedAsState()
+            val focused by source.collectIsFocusedAsState()
+            val colors = MaterialTheme.colorScheme
+            val color = if (pressed || dragged || focused) colors.secondary else colors.primary
+            Box(Modifier.size(6.dp, 40.dp).testTag("$tag:thumb").background(color))
+        },
     )
 }
 

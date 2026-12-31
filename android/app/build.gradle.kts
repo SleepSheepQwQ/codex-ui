@@ -27,10 +27,11 @@ android {
 
     buildTypes {
         getByName("debug") {
-            if (previewDebug in listOf("true", "layout", "demo", "markdown")) {
+            if (previewDebug in listOf("true", "layout", "demo", "markdown", "instant")) {
                 applicationIdSuffix = if (previewDebug == "true") ".preview" else ".preview.$previewDebug"
                 versionNameSuffix = "-preview"
                 manifestPlaceholders["appLabel"] = when (previewDebug) {
+                    "instant" -> "Codex UI Instant"
                     "markdown" -> "Codex UI Markdown"
                     "demo" -> "Codex UI Demo"
                     "layout" -> "Codex UI Layout"

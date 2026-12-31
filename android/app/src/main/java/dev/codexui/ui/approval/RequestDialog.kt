@@ -8,10 +8,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,6 +39,9 @@ import dev.codexui.domain.text
 import dev.codexui.ui.Notice
 import dev.codexui.ui.NoticeTone
 import dev.codexui.ui.DisableDialogWindowAnimation
+import dev.codexui.ui.controls.OutlinedButton
+import dev.codexui.ui.controls.OutlinedTextField
+import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import kotlinx.serialization.json.JsonObject

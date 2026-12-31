@@ -5,13 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,10 +15,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginDefaults
 import dev.codexui.ui.ScaledMenu
+import dev.codexui.ui.controls.Checkbox
+import dev.codexui.ui.controls.DropdownMenuItem
+import dev.codexui.ui.controls.OutlinedButton
+import dev.codexui.ui.controls.OutlinedTextField
+import dev.codexui.ui.controls.TextButton
 import dev.codexui.ui.drawerField
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
@@ -64,6 +66,7 @@ fun PluginEditor(
             FlowRow(modifier = Modifier.fillMaxWidth()) {
                 Checkbox(
                     checked = plugin.enabled,
+                    modifier = Modifier.semantics { contentDescription = "启用插件：${plugin.name}" },
                     onCheckedChange = {
                         onSave(plugin.copy(enabled = it))
                     },
@@ -96,7 +99,6 @@ fun PluginEditor(
             onValueChange = { name = it },
             modifier = Modifier.fillMaxWidth().drawerField(),
             singleLine = true,
-            shape = RectangleShape,
             label = { Text("插件名称") },
         )
         TriggerPicker(trigger) { trigger = it }
@@ -107,7 +109,6 @@ fun PluginEditor(
                 modifier = Modifier.fillMaxWidth().testTag("pluginCode").drawerField(),
                 minLines = 8,
                 maxLines = 16,
-                shape = RectangleShape,
                 label = { Text("脚本代码") },
                 supportingText = { Text("支持 var/let、if、while、for、function、箭头函数和 await。") },
             )

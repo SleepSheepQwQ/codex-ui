@@ -1,14 +1,20 @@
 package dev.codexui.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.codexui.ui.controls.PressColor
 
 // Keep the speaker hierarchy independent of the action color: secondaryContainer
 // is always light (user), primaryContainer always dark (assistant). Controls,
@@ -85,11 +91,18 @@ private val FlatShapes = Shapes(
     extraLarge = Square,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CodexUiTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
         shapes = FlatShapes,
-        content = content,
-    )
+    ) {
+        val ink = MaterialTheme.colorScheme.onSurface
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides null,
+            LocalIndication provides remember(ink) { PressColor(ink) },
+            content = content,
+        )
+    }
 }

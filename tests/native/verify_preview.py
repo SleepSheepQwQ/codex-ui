@@ -8,7 +8,7 @@ import sys
 from xml.etree import ElementTree as ET
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-PREVIEW = "dev.codexui.preview.markdown"
+PREVIEW = "dev.codexui.preview.instant"
 BEGIN = "-----BEGIN CERTIFICATE-----"
 END = "-----END CERTIFICATE-----"
 
@@ -44,7 +44,7 @@ def signer(apksigner, path):
 
 def verify(analyzer, apksigner, app, tests):
     application = manifest(analyzer, app, PREVIEW).find("application")
-    if application is None or application.get(ANDROID + "label") != "Codex UI Markdown":
+    if application is None or application.get(ANDROID + "label") != "Codex UI Instant":
         raise SystemExit("Wrong preview application label")
     activity = application.find(f"activity[@{ANDROID}name='dev.codexui.MainActivity']")
     if activity is None or activity.get(ANDROID + "exported") != "true" or not any(

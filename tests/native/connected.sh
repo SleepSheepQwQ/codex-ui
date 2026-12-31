@@ -5,7 +5,7 @@ cd android
 adb logcat -c
 metrics() { adb logcat -d -v raw CodexUiD8:I CodexUiHistory:I CodexUiMarkdown:I "*:S" | tee stream-metrics.txt; }
 trap metrics EXIT
-gradle -PcodexPreview=markdown connectedDebugAndroidTest --no-daemon
+gradle -PcodexPreview=instant connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
 grep -Eq 'rows=200 deltas=600 elapsedMs=[0-9]+ missing=0 duplicates=0 invalid=0' stream-metrics.txt
@@ -42,6 +42,7 @@ required.add(("dev.codexui.ThemeUiTest", "offlineListPreviewsMarkdownAndKeepsSel
 required.add(("dev.codexui.ThemeUiTest", "menuNavigatesAndDismissesOnTheFirstFrame"))
 required.add(("dev.codexui.ThemeUiTest", "menuBackRestoresFocusAndLeavesSlashSuggestionsOpen"))
 required.add(("dev.codexui.ThemeUiTest", "floatingMenusAndDialogsAreVisibleAtTheirFinalState"))
+required.add(("dev.codexui.ThemeUiTest", "controlsKeepFirstFramePaintAndGeometry"))
 required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
 required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
