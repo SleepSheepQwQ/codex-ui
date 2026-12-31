@@ -204,6 +204,27 @@ error
 | `codex-ui-preview-test.apk` | `360bbec69a85d60ea51d05364622c4babe19e62cefa04b3987e933bbbef54a0e` |
 | `codex-ui.zip` | `ac41a15eb8d244bdd6f8d74473bc67deb9c9eed45211377cd29a68110437ac65` |
 
+### D14–D16 原生 Markdown 与示例列表（2026-12-31 UTC）
+
+`main` 的 `4356ee3d2e86e17ecde4237ee5cad36c5a775a06`，1.1.25（26）。`git push origin HEAD:refs/heads/main` 触发 [CI #52957500447](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52957500447)，已核对 `headSha`。未合并 `dev`，未安装、连接真实后端或发布。
+
+- 只读核对：设备上的 Demo 与 `631bbfa` 预览应用 SHA-256 一致，该版本直接显示回复原文。新包单独使用 `dev.codexui.preview.markdown`，不覆盖 Demo。
+- 从 `dev` 的 `e9e87ad` 复用 CommonMark 解析、纯文本短句直显、逐会话有界缓存、链接确认与复制逻辑，适配 `main` 的消息字段和阅读状态。增加 GFM 表格，列宽随字号调整，整表横滑。单表超过 256 格或整条超过 65,536 个 UTF-16 单元时显示原文。原文开关随本机显示设置保存。
+- 离线回放增加标题、列表、强调与行内代码。复用 `ThreadList`，按需预览当前回放、代码与表格、失败回合和计时样例。200 项数据不进入真实会话列表，不传入真实后端、配置或批处理回调。
+- 本地 `git diff --cached --check`、`bash -n tests/native/connected.sh`、`python3 -B tests/native/test_verify_preview.py`（6/6）通过。必测清单覆盖直连 17 项、主题与布局 8 项、Markdown 3 项。内存构造的完整报告通过，单项缺失、跳过、失败或异常的 112 份报告均被拒绝。
+- `app-server-contract` 通过：[隔离报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52957500447/artifacts/18326887729) 的 CLI `0.178.0`、12 份协议定义、5 条脱敏帧；构造样例与代码一致。
+- `test-and-package` 通过：引擎 30/30、设置页冒烟检查、模拟桥接 1/1。[网页 ZIP](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52957500447/artifacts/18327171562) 的 24 个文件与提交逐字节一致。
+- `android-native-apk` 通过：`gradle testDebugUnitTest assembleDebug --no-daemon`，JVM 99/99，含 Markdown 13/13、传输 40/40。[普通 APK](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52957500447/artifacts/18326127757) 的 11 个 DEX 含解析器、表格扩展与渲染器，不含模拟服务，未打包协议样例。归档摘要、APK 版本、SHA-256 与 CRC 复核通过。
+- `android-compose-device` 通过：`gradle -PcodexPreview=markdown connectedDebugAndroidTest --no-daemon`，[Android 14 模拟器 28/28](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52957500447/artifacts/18326083229)，116.734 秒，无跳过。覆盖窄屏大字明暗主题、代码与原文复制、链接确认和取消、宽表横滑与原文切换、预览与历史分页、正文终态修正、示例列表跨区勾选与返回。流式 200 行、600 个增量，3,069 ms，缺失、重复、无效均为 0；历史滚动 29 帧，P95 133,494 μs，丢失报告 0。长代码 120 个增量，完整解析 2 次，解析累计 4,130 μs、用例内更新耗时 303 ms。只作模拟器回归参考，不代替真机验收。
+- `bash tests/native/package-preview.sh` 复核 [Markdown 预览包对](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52957500447/artifacts/18327036560) 的包名、标签、桌面入口和仪器目标。两包签名证书 SHA-256 均为 `fdaf2b7ffb72939aacc2b2770e38d14dcb7ba4206be7659bb902963bd7f26c8f`。分段下载后在内存中核对归档摘要、APK 清单、CRC、版本及协议样例隔离。仅将应用 `codex-ui-1.1.25-preview-4356ee3.apk` 存到公共下载目录，`sha256sum` 复核与 CI 相同，原 Demo 文件不变。
+
+| `4356ee3` 产物 | SHA-256 |
+|---|---|
+| `codex-ui-android.apk` | `dfca9a6e8c62f4aed657fa8a63ba1f4c94f7abefb3ccfbf2556d11c64a806c48` |
+| `codex-ui-preview.apk` | `8ec4dd2e6280d2a4b10e3a2dc6f66a736e6987716bdddf3bd9eeaa507e2d4a3d` |
+| `codex-ui-preview-test.apk` | `e4b4a4f02c9f565e2d7c2a0e1890b746a2698cfc06b940a702198ce57d0098e6` |
+| `codex-ui.zip` | `3606425ae62042c7f59d0ba83b5c3764a84e5fa74b6da294d238252fa0f66511` |
+
 ### D13–D14 离线体验（2026-12-31 UTC）
 
 `main` 的 `631bbfa1288b3eed4cf0b5466f74442cd5858e32`，[CI #52953102244](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/52953102244)，1.1.24（25）。`git push` 超时后，核对远端父提交 `d333ffb`，用 `gh api` 上传同一棵文件树、同一提交并快进主线。由 `push` 触发构建，未启用 `dev` 的手动验证、性能对照或发布。
@@ -684,3 +705,4 @@ if (ctx.threadId && !ctx.busy && (ctx.turns >= 90 || (ctx.free != null && ctx.fr
 - 2026-12-31：在分支 `native/d12-drawer-20261231` 推进 D12：用统一 `ModalNavigationDrawer` 收纳新建对话、对话列表、连接管理、设置和插件入口；设置与插件拆成独立页面，保留草稿、流式回合、审批和列表状态。更新 Compose 仪器用例覆盖抽屉导航、系统返回、页面切换期间的草稿与审批。当前已通过静态检查和原生脚本检查，待四项 CI；未安装 APK、未连接真实后端。
 - 2026-12-31：`native/d12-drawer-checks` 的 `1d1bcc5` 通过首次抽屉回归（21/21）。`839d34a` 补齐菜单独立缩放、连接提示与切页阅读状态，四项 CI 通过，JVM 82/82、模拟器 23/23。已交付 Layout 应用 APK，D12–D15 待真机复核。插件编译与模组管理仅登记设计方向；未安装、未连接真实后端、未发布。
 - 2026-12-31：`main` 的 `631bbfa` 加入 D13–D14 离线体验；四项 CI 通过，JVM 84/84、模拟器 24/24。交付独立 Demo 应用 APK。未安装、未连接真实后端、未发布；离线回放不替代真机或直连验收。
+- 2026-12-31：`main` 的 `4356ee3` 默认排版 Codex 回复，支持横滑代码与表格、复制原文及切换显示；离线体验增加 200 项示例与失败预览。四项 CI 通过，JVM 99/99、模拟器 28/28。已交付独立 Markdown 预览应用，D14–D16 保留 `[~]` 待真机复核。
