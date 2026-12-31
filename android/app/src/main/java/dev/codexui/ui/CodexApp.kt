@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,7 +62,6 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +75,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,6 +94,7 @@ import dev.codexui.state.CodexViewModel
 import dev.codexui.transport.AppServerEndpoint
 import dev.codexui.ui.approval.RequestDialog
 import dev.codexui.ui.conversation.Conversation
+import dev.codexui.ui.conversation.rememberConversationReadingState
 import dev.codexui.ui.settings.AppDisplay
 import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Settings
@@ -121,6 +121,7 @@ private data class DrawerEntry(
     val label: String,
     val icon: ImageVector,
     val destination: AppDestination,
+    val element: Element,
 )
 
 @Composable
@@ -154,8 +155,9 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable { mutableStateOf("") }
     var destination by rememberSaveable { mutableStateOf(AppDestination.CHAT) }
-    // Keep the active chat's position across pages, never across threads or into previews.
-    val chatScroll = key(state.threadId) { rememberLazyListState() }
+    // Keep the active chat's position and open details while another page is shown.
+    // Read-only previews own a separate state, even for the same thread.
+    val chatReading = rememberConversationReadingState(state)
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val connected = state.connection == ConnectionStatus.CONNECTED
@@ -173,11 +175,11 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
 
     val drawerEntries = remember {
         listOf(
-            DrawerEntry("新建对话", Icons.Default.Add, AppDestination.CHAT),
-            DrawerEntry("对话列表", Icons.Default.List, AppDestination.HISTORY),
-            DrawerEntry("连接管理", Icons.Default.Link, AppDestination.CONNECTION),
-            DrawerEntry("设置", Icons.Default.Settings, AppDestination.SETTINGS),
-            DrawerEntry("插件", Icons.Default.Extension, AppDestination.PLUGINS),
+            DrawerEntry("新建对话", Icons.Default.Add, AppDestination.CHAT, Element.NEW),
+            DrawerEntry("对话列表", Icons.Default.List, AppDestination.HISTORY, Element.HISTORY),
+            DrawerEntry("连接管理", Icons.Default.Link, AppDestination.CONNECTION, Element.CONNECTION_BUTTON),
+            DrawerEntry("设置", Icons.Default.Settings, AppDestination.SETTINGS, Element.SETTINGS_BUTTON),
+            DrawerEntry("插件", Icons.Default.Extension, AppDestination.PLUGINS, Element.PLUGINS_BUTTON),
         )
     }
     val title = when (destination) {
@@ -235,11 +237,16 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     item {
-                        Text(
-                            "Codex UI",
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text("Codex UI", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                if (connected) state.connection.label
+                                else "${state.connection.label} · 连接后可新建和查看对话",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
                     items(drawerEntries, key = { it.destination.name }) { entry ->
                         val enabled = when (entry.destination) {
@@ -247,18 +254,21 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                             AppDestination.HISTORY -> connected && !state.batchRunning
                             else -> true
                         }
-                        NavigationDrawerItem(
-                            label = { Text(entry.label) },
-                            icon = { Icon(entry.icon, contentDescription = null) },
-                            selected = destination == entry.destination,
-                            shape = RectangleShape,
-                            onClick = { if (enabled) handleDrawerClick(entry) },
-                            modifier = Modifier
-                                .testTag("drawer:${entry.label}")
-                                .touchHeight()
-                                .alpha(if (enabled) 1f else 0.38f)
-                                .then(if (enabled) Modifier else Modifier.semantics { disabled() }),
-                        )
+                        Sized(entry.element) {
+                            NavigationDrawerItem(
+                                label = { Text(entry.label) },
+                                icon = { Icon(entry.icon, contentDescription = null) },
+                                // New conversation is an action, not the currently open chat.
+                                selected = destination == entry.destination && destination != AppDestination.CHAT,
+                                shape = RectangleShape,
+                                onClick = { if (enabled) handleDrawerClick(entry) },
+                                modifier = Modifier
+                                    .testTag("drawer:${entry.label}")
+                                    .touchHeight()
+                                    .alpha(if (enabled) 1f else 0.38f)
+                                    .then(if (enabled) Modifier else Modifier.semantics { disabled() }),
+                            )
+                        }
                     }
                 }
             }
@@ -407,7 +417,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     ) else Notice("连接 app-server 后才能查看历史会话。", NoticeTone.INFO, noticePadding)
                     AppDestination.CHAT -> {
                         Sized(Element.USAGE) { UsageSummary(state) }
-                        Conversation(state, onOlder = viewModel::olderTurns, scroll = chatScroll)
+                        Conversation(state, onOlder = viewModel::olderTurns, reading = chatReading)
                     }
                 }
             }
@@ -815,6 +825,17 @@ private fun ThreadPicker(
     }
 }
 
+private val ConnectionStatus.label: String
+    get() = when (this) {
+        ConnectionStatus.DISCONNECTED -> "未连接"
+        ConnectionStatus.CONNECTING -> "连接中"
+        ConnectionStatus.INITIALIZING -> "初始化中"
+        ConnectionStatus.RECONNECTING -> "等待重连"
+        ConnectionStatus.RESTORING -> "恢复会话中"
+        ConnectionStatus.CONNECTED -> "已连接"
+        ConnectionStatus.ERROR -> "连接失败"
+    }
+
 @Composable
 private fun ConnectionBar(
     endpoint: String,
@@ -830,17 +851,9 @@ private fun ConnectionBar(
             .fillMaxWidth()
             .padding(12.dp),
     ) {
-        val status = when (state.connection) {
-            ConnectionStatus.CONNECTING -> "连接中"
-            ConnectionStatus.INITIALIZING -> "初始化中"
-            ConnectionStatus.RECONNECTING -> "等待重连"
-            ConnectionStatus.RESTORING -> "恢复会话中"
-            ConnectionStatus.CONNECTED -> "就绪"
-            else -> null
-        }
-        if (status != null) {
+        if (state.connection != ConnectionStatus.DISCONNECTED && state.connection != ConnectionStatus.ERROR) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$status · ${state.endpoint}", modifier = Modifier.weight(1f))
+                Text("${state.connection.label} · ${state.endpoint}", modifier = Modifier.weight(1f))
                 Sized(Element.CONNECT) {
                     OutlinedButton(onClick = onDisconnect, shape = RectangleShape) {
                         Text(if (state.connection == ConnectionStatus.CONNECTED) "断开连接" else "取消")
@@ -919,7 +932,8 @@ private fun StatusDot(status: ConnectionStatus) {
         color = color,
         shape = RectangleShape,
         modifier = Modifier
-            .padding(start = 16.dp)
+            .semantics { contentDescription = "连接状态：${status.label}" }
+            .padding(horizontal = 12.dp)
             .width(10.dp)
             .height(10.dp),
     ) {}

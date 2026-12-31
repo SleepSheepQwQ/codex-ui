@@ -43,19 +43,32 @@ import dev.codexui.ui.settings.Element
 import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 
+internal class ConversationReadingState(val scroll: LazyListState) {
+    // A tool-only row gets a new lazy key when the reply arrives. Track its
+    // expansion by the tool's key, independently of the row and its position.
+    val expanded = mutableStateMapOf<String, Boolean>()
+    val visibleOutputs = mutableStateMapOf<String, Boolean>()
+}
+
 @Composable
-fun Conversation(
+internal fun rememberConversationReadingState(state: ConversationState): ConversationReadingState =
+    key(state.endpoint, state.threadId) {
+        val scroll = rememberLazyListState()
+        remember(scroll) { ConversationReadingState(scroll) }
+    }
+
+@Composable
+internal fun Conversation(
     state: ConversationState,
     onOlder: (() -> Unit)? = null,
-    scroll: LazyListState? = null,
-) = key(state.threadId) {
+    reading: ConversationReadingState = rememberConversationReadingState(state),
+) = key(state.endpoint, state.threadId) {
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
-    // The lazy row key changes when a tool-only row moves under a new reply.
-    val visibleOutputs = remember { mutableStateMapOf<String, Boolean>() }
+    val expanded = reading.expanded
+    val visibleOutputs = reading.visibleOutputs
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("conversation"),
-        state = scroll ?: rememberLazyListState(),
+        state = reading.scroll,
         contentPadding = PaddingValues(12.dp),
         reverseLayout = true,
         verticalArrangement = Arrangement.spacedBy(8.dp),

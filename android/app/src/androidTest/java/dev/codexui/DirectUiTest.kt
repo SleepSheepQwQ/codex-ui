@@ -350,6 +350,29 @@ class DirectUiTest {
     }
 
     @Test
+    fun drawerRoundTripKeepsOutputOpenWhileReplyArrives() {
+        startTurn()
+        fun output(delta: String) = server.send("""{"method":"item/commandExecution/outputDelta","params":{
+            "threadId":"t","turnId":"r","itemId":"cmd","delta":"$delta"}}""")
+        output("before")
+        awaitState { it.items.values.singleOrNull()?.output == "before" }
+        ui.onNodeWithTag("activityStrip").performClick()
+        text("查看输出").performClick()
+        text("before").assertIsDisplayed()
+
+        navigate("设置")
+        text("显示与布局").assertIsDisplayed()
+        server.sendFixture("delta")
+        output(" after")
+        awaitState { it.lastAgentText == "hello" && it.items.values.first().output == "before after" }
+        icon("返回对话").performClick()
+        text("hello").assertIsDisplayed()
+        text("收起输出").assertIsDisplayed()
+        text("before after").assertIsDisplayed()
+        server.assertIdle()
+    }
+
+    @Test
     fun previewAndResumeShowFailedTurnWithoutSharingExpansion() {
         val history = """{"data":[{"id":"past","status":"failed","items":[
             {"id":"cmd","type":"commandExecution","command":"demo","status":"completed","aggregatedOutput":"ok"},
@@ -378,6 +401,20 @@ class DirectUiTest {
         text("命令 · completed").assertIsDisplayed()
         text("ok").assertDoesNotExist()
         ui.onNodeWithTag("composer").assertTextContains("hello")
+
+        // Even the same thread, turn and tool IDs must start collapsed in a preview.
+        text("查看输出").performClick()
+        text("ok").assertIsDisplayed()
+        navigate("对话列表")
+        text("预览").performClick()
+        server.reply("thread/read", """{"thread":{"id":"t"}}""")
+        server.reply("thread/turns/list", history)
+        awaitState { it.ready }
+        text("回合失败").assertIsDisplayed()
+        text("demo").assertDoesNotExist()
+        text("关闭").performClick()
+        icon("返回对话").performClick()
+        text("ok").assertIsDisplayed()
         server.assertIdle()
     }
 
@@ -454,7 +491,9 @@ class DirectUiTest {
         compose("draft")
         val input = ui.onNodeWithTag("composer")
         input.performClick().assertIsFocused()
+        icon("连接状态：已连接").assertIsDisplayed()
         openDrawer()
+        text("已连接").assertIsDisplayed()
         drawer("连接管理").assertIsDisplayed()
         // The focused editor can also expose a separate cursor-handle root.
         ui.onNode(isRoot() and hasAnyDescendant(hasTestTag("drawer")))

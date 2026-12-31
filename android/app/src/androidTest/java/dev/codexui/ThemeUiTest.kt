@@ -30,6 +30,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
@@ -105,8 +106,10 @@ class ThemeUiTest {
                 checkText("输入消息", if (dark) Color(0xFF171C1F) else background)
                 ui.onNodeWithText("连接").assertIsEnabled()
                 checkText("连接", if (dark) Color(0xFFB9CFDE) else Color(0xFF425362))
+                ui.onNodeWithContentDescription("连接状态：未连接").assertIsDisplayed()
                 ui.onNodeWithContentDescription("打开菜单").performClick()
-                ui.onNodeWithTag("drawer:新建对话").assertIsNotEnabled()
+                ui.onNodeWithText("未连接 · 连接后可新建和查看对话").assertIsDisplayed()
+                ui.onNodeWithTag("drawer:新建对话").assertIsNotEnabled().assertIsNotSelected()
                 ui.onNodeWithTag("drawer:对话列表").assertIsNotEnabled()
                 ui.onNodeWithTag("drawer:连接管理").assertIsEnabled()
                 checkText("连接管理", if (dark) Color(0xFF171C1F) else background)
@@ -141,6 +144,30 @@ class ThemeUiTest {
         }
         assertEquals("Light status bar", expected, status)
         assertEquals("Light navigation bar", expected, navigation)
+    }
+
+    @Test
+    fun drawerItemsRespectIndependentScaleAndTouchTargets() {
+        val scale = mutableStateOf(DisplayScale())
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexUiTheme {
+                    DisplayLayout(scale.value) { AppContent(viewModel(), openDisplay = {}) }
+                }
+            }
+        }
+        ui.onNodeWithContentDescription("打开菜单").performClick()
+        fun height(label: String) = ui.onNodeWithTag("drawer:$label")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot.height
+        val settings = height("设置")
+        val history = height("对话列表")
+        ui.runOnIdle { scale.value = DisplayScale.decode(mapOf("SETTINGS_BUTTON" to 130)) }
+        assertTrue(height("设置") > settings)
+        assertEquals(history, height("对话列表"), 1f)
+        ui.runOnIdle { scale.value = DisplayScale().withControls(80).withLocal(Element.SETTINGS_BUTTON, 80) }
+        assertTrue(height("设置") >= 48f * ui.activity.resources.displayMetrics.density - 1f)
+        ui.onNodeWithTag("drawer:设置").performClick()
+        ui.onNodeWithText("显示与布局").assertIsDisplayed()
     }
 
     @Test

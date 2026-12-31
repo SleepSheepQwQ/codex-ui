@@ -25,6 +25,7 @@ required = {("dev.codexui.DirectUiTest", name) for name in (
     "crossSectionSelectionStaysPutDuringChatDeltas",
     "streamingActivityAttachesBelowReplyAndCollapsesWithoutLosingOutput",
     "openOutputFollowsStreamingReplyAndShowsTurnInterruption",
+    "drawerRoundTripKeepsOutputOpenWhileReplyArrives",
     "previewAndResumeShowFailedTurnWithoutSharingExpansion",
     "compactComposerKeepsInputAndTurnActionsReachable",
     "displayScaleCanBePreviewedSavedCancelledAndResetWithoutReconnecting",
@@ -35,6 +36,7 @@ required.add(("dev.codexui.ThemeUiTest", "conversationFollowsSystemTheme"))
 required.add(("dev.codexui.ThemeUiTest", "globalAndLocalScalingChangeOnlyTheExpectedMessages"))
 required.add(("dev.codexui.ThemeUiTest", "narrowHistoryKeepsTitleAndPreviewUsableDuringSelection"))
 required.add(("dev.codexui.ThemeUiTest", "previewWindowAndControlsFollowNightMode"))
+required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
 required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
