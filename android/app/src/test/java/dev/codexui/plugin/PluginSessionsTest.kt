@@ -64,6 +64,24 @@ class PluginSessionsTest {
     }
 
     @Test
+    fun acknowledgementBetweenTheReplyAndTerminalPreservesOnlyTheMatchingTurnText() {
+        val sessions = registry()
+        val ui = ConversationState()
+        sessions.accept(event("item/completed", """{"threadId":"B","turnId":"fast",
+            "item":{"type":"agentMessage","id":"answer","text":"saved"}}"""))
+        sessions.sent(CodexAction.TurnSelected("fast", "B"))
+        assertEquals("saved", sessions.state("B", ui).lastAgentText)
+        sessions.accept(event("turn/completed", """{"threadId":"B","turn":{"id":"fast","status":"completed"}}"""))
+        assertEquals("saved", sessions.state("B", ui).lastAgentText)
+        assertFalse(sessions.state("B", ui).busy)
+        sessions.sent(CodexAction.TurnSelected("next", "B"))
+        assertNull(sessions.state("B", ui).lastAgentText)
+        sessions.accept(event("turn/completed", """{"threadId":"B","turn":{"id":"next","status":"completed"}}"""))
+        assertNull(sessions.state("B", ui).lastAgentText)
+        assertEquals(2, sessions.state("B", ui).turnCount)
+    }
+
+    @Test
     fun newTurnCannotInheritAnOlderReplyWhenItsStartedFrameIsMissing() {
         val sessions = registry()
         sessions.accept(event("turn/completed", """{"threadId":"A","turn":{"id":"old","items":[

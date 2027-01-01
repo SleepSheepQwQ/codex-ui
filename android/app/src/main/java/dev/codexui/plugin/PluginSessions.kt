@@ -83,7 +83,12 @@ internal class PluginSessions {
 
     fun sent(action: CodexAction.TurnSelected) {
         val old = snapshots[action.threadId] ?: return
-        snapshots[action.threadId] = compact(CodexReducer.reduce(old, action))
+        val next = CodexReducer.reduce(old, action)
+        // The answer can arrive before the RPC acknowledgement, not only before its terminal event.
+        snapshots[action.threadId] = compact(
+            if (next.turnId == action.turnId && textTurns[action.threadId] == action.turnId)
+                next.copy(lastAgentText = old.lastAgentText) else next,
+        )
     }
 
     fun inFlight(id: String) = id in sending || snapshots[id]?.let { it.busy || it.deliveryUncertain } == true
