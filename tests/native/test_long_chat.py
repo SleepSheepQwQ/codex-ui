@@ -1,7 +1,7 @@
 import unittest
 from xml.etree import ElementTree as ET
 
-from long_chat import summarize, timeline
+from long_chat import summarize, timeline, trace_summary
 
 
 def report(child=""):
@@ -28,9 +28,52 @@ sample = header + "".join(
     f"intendedNs={intended} frameNs={frames} {stages}"
     for n in range(1, 4) for mode in ("tail", "review")
 )
+trace_line = sample.splitlines()[2].replace("round=1", "trace=1").replace(
+    "waitNs=" + csv([0] * 21), "waitNs=" + csv([0] * 13 + [40_000_000] + [0] * 7))
+trace = trace_line + (
+    "\nstack=1150000000,1150000010 android.os.MessageQueue.nativePollOnce"
+    "\nstack=1199999999,1200000001 ConversationRowsKt.conversationRows"
+    "\nstack=1200000002,1200000003 -"
+    "\nstack=1201000000,1202000000 ConversationKt$ActivityDetail$1.invoke;ConversationKt.ActivityDetail;"
+    "LazyListMeasureKt.measureLazyList;AndroidComposeView.measureAndLayoutForTest"
+    "\nstack=1205000000,1206000000 androidx.compose.ui.text.Paragraph.layout"
+    "\nstack=1209000000,1210000000 CompositionImpl.recompose"
+    "\nstack=1210000000,1210000001 ConversationRowsKt.conversationRows"
+)
+traced = sample + "".join("\n" + trace.replace("trace=1", f"trace={n}") for n in range(1, 4))
 
 
 class LongChatTest(unittest.TestCase):
+    def test_replays_do_not_contaminate_baseline_or_count_ambiguous_stacks(self):
+        lines = summarize([report()], traced, require_traces=True)
+        self.assertEqual(lines[:7], summarize([report()], sample))
+        self.assertEqual(len(lines), 10)
+        # Frame 14 waits from 1170 to 1210 ms. Batch 13 starts at 1200 ms.
+        self.assertEqual(lines[7], "D23Trace round=1 batch=13 frame=14 waitOverlapNs=10000000 "
+                         "captured=6 inWait=2 uncertain=3 rows=0 recompose=0 lazy=1 "
+                         "detail=1 text=1 testClock=1 poll=0")
+
+    def test_return_can_miss_all_frames_or_intersect_several_waits(self):
+        stacks = ["stack=1210000000,1210001000 android.os.MessageQueue.nativePollOnce"]
+        idle = [t + 80_000_000 for t in starts]
+        no_wait = trace_summary(1, stacks, starts, idle, [0, 1_200_000_000], [1, 0])
+        self.assertIn("frame=- waitOverlapNs=0 captured=1 inWait=0 uncertain=0", no_wait)
+        result = trace_summary(1, stacks, starts, idle, [1_100_000_000, 1_209_000_000],
+                               [101_000_000, 10_000_000])
+        self.assertIn("frame=2 waitOverlapNs=10000000 captured=1 inWait=1", result)
+        self.assertIn("poll=1", result)
+
+    def test_ci_requires_complete_ordered_review_traces_and_usable_samples(self):
+        for bad in (sample, traced.rsplit("\ntrace=", 1)[0], traced + "\n" + trace,
+                    traced.replace("trace=2", "trace=3"), traced.replace("trace=1 mode=review", "trace=1 mode=tail"),
+                    traced.replace(trace, trace_line), traced.replace("1150000010", "1150001000oops"),
+                    traced.replace("1150000010", "1149999999"), traced.replace("1150000010", "1200000000"),
+                    traced.replace(trace, trace_line + "\nstack=1200000000,1200001000 -"),
+                    traced.replace(trace, trace_line + "\nstack=900000000,900000010 x.y"),
+                    traced.replace(trace, trace_line + "\nstack=1200000000,1200000000 x.y" * 513)):
+            with self.subTest(length=len(bad)), self.assertRaises(ValueError):
+                summarize([report()], bad, require_traces=True)
+
     def test_nearest_rank_and_strict_slow_frame_boundary(self):
         lines = summarize([report()], sample)
         self.assertEqual(len(lines), 7)

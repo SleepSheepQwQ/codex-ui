@@ -40,23 +40,85 @@ def timeline(mode, anchors, starts, update_starts, updates, idle, intended, fram
             f"frameBatches={','.join(batches)} waitUpdateUs={','.join(wait_update_us)}")
 
 
-def summarize(reports, samples):
+# A stack can contain several of these at once: the test clock can drive
+# remeasurement, which in turn may compose a tool row and lay out its text.
+STACK_MARKERS = {
+    "rows": ("ConversationRowsKt.conversationRows",),
+    "recompose": ("Recomposer.performRecompose", "CompositionImpl.recompose"),
+    "lazy": ("LazyListMeasureKt.measureLazyList", "LazyLayoutMeasureScopeImpl.measure"),
+    "detail": ("ConversationKt.ActivityDetail", "ConversationKt$ActivityDetail"),
+    "text": ("ParagraphLayoutCache.", "android.text.StaticLayout.", "androidx.compose.ui.text."),
+    "testClock": ("AbstractMainTestClock.", ".measureAndLayoutForTest"),
+    "poll": ("android.os.MessageQueue.nativePollOnce",),
+}
+
+
+def trace_summary(n, stack_lines, starts, idle, intended, wait):
+    # Select by overlap with the return, not by frame number or the overall
+    # slowest frame. A wait may span only part of the batch, or miss it.
+    windows = [(max(t, starts[12]), min(t + delay, idle[12]))
+               for t, delay in zip(intended, wait, strict=True)]
+    index = max(range(len(windows)), key=lambda i: windows[i][1] - windows[i][0])
+    left, right = windows[index]
+    counts = dict.fromkeys(STACK_MARKERS, 0)
+    previous = idle[10]
+    captured = inside = uncertain = 0
+    if not 1 <= len(stack_lines) <= 512:
+        raise ValueError(f"Missing or excessive stack samples in trace {n}")
+    for line in stack_lines:
+        match = re.fullmatch(r"stack=(\d+),(\d+) (.+)", line)
+        if not match:
+            raise ValueError(f"Malformed stack sample in trace {n}")
+        start, end = map(int, match.group(1, 2))
+        stack = match.group(3)
+        if not previous <= start <= end:
+            raise ValueError(f"Unordered stack capture in trace {n}")
+        previous = end
+        if stack != "-" and starts[11] <= start <= end < idle[13]:
+            captured += 1
+        if right <= left or start >= right or end < left:
+            continue
+        if start < left or end >= right or stack == "-":
+            uncertain += 1
+            continue
+        inside += 1
+        for name, markers in STACK_MARKERS.items():
+            if any(marker in stack for marker in markers):
+                counts[name] += 1
+    if not captured:
+        raise ValueError(f"No main thread stacks during batches 12–14 in trace {n}")
+    hits = " ".join(f"{name}={value}" for name, value in counts.items())
+    frame = index + 1 if right > left else "-"
+    return (f"D23Trace round={n} batch=13 frame={frame} waitOverlapNs={max(0, right - left)} "
+            f"captured={captured} inWait={inside} uncertain={uncertain} {hits}")
+
+
+def summarize(reports, samples, *, require_traces=False):
     cases = [case for root in reports for case in root.iter("testcase")]
     if (len(cases) != 1 or cases[0].get("classname") != "dev.codexui.LongChatBaselineTest"
             or cases[0].get("name") != "streamingWithOpenLogs"
             or any(cases[0].find(tag) is not None for tag in ("skipped", "error", "failure"))):
         raise ValueError("Expected exactly one passing long-chat test")
 
-    header, *rounds = samples.splitlines()
+    header, *lines = samples.splitlines()
     if not re.fullmatch(r"build=performance hz=[1-9]\d*(?:\.\d+)? rows=1000 logs=30 deltas=600", header):
         raise ValueError(f"Wrong long-chat target or workload: {header}")
-    schedule = [(n, mode) for n in range(1, 4) for mode in ("tail", "review")]
+    rounds = []
+    for line in lines:
+        if line.startswith("stack=") and rounds and rounds[-1][0].startswith("trace="):
+            rounds[-1][1].append(line)
+        else:
+            rounds.append((line, []))
+    schedule = [("round", n, mode) for n in range(1, 4) for mode in ("tail", "review")]
+    # Archived pre-trace artifacts remain readable. CI requires all replays.
+    if require_traces or len(rounds) > len(schedule):
+        schedule.extend(("trace", n, "review") for n in range(1, 4))
     if len(rounds) != len(schedule):
-        raise ValueError("Expected three alternating tail/review pairs")
+        raise ValueError("Incomplete baseline pairs or diagnostic replays")
     results = [f"D23 {header}"]
-    for (n, mode), line in zip(schedule, rounds):
+    for (kind, n, mode), (line, stacks) in zip(schedule, rounds, strict=True):
         match = re.fullmatch(
-            rf"round={n} mode={mode} allocatedBytes=\d+ gc=\d+ maxSampledHeapBytes=[1-9]\d* "
+            rf"{kind}={n} mode={mode} allocatedBytes=\d+ gc=\d+ maxSampledHeapBytes=[1-9]\d* "
             r"droppedReports=\d+ anchors=(\d+(?:,\d+){19}) batchStartNs=(\d+(?:,\d+){19}) "
             r"updateStartNs=(\d+(?:,\d+){19}) updateNs=([1-9]\d*(?:,[1-9]\d*){19}) "
             r"idleNs=(\d+(?:,\d+){19}) intendedNs=(-?\d+(?:,-?\d+)*) "
@@ -70,6 +132,9 @@ def summarize(reports, samples):
         if not (len(intended) == len(wait) == len(layout) == len(draw) == count):
             raise ValueError(f"Mismatched frame stages in round {n}")
         timing = timeline(mode, anchors, starts, update_starts, updates, idle, intended, frames, wait)
+        if kind == "trace":
+            results.append(trace_summary(n, stacks, starts, idle, intended, wait))
+            continue
         slow = sum(ns > 100_000_000 for ns in frames)
         # Updates are per batch, not per frame. Stage percentiles need not
         # describe the same frame and must not be added to estimate latency.
@@ -85,5 +150,5 @@ if __name__ == "__main__":
     root = Path("app/build/outputs")
     reports = (root / "androidTest-results/connected/performance").rglob("TEST-*.xml")
     sample, = (root / "connected_android_test_additional_output").rglob("long-chat.txt")
-    for result in summarize([ET.parse(path) for path in reports], sample.read_text()):
+    for result in summarize([ET.parse(path) for path in reports], sample.read_text(), require_traces=True):
         print(result)

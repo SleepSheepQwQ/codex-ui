@@ -78,9 +78,11 @@ class LongChatBaselineTest {
         }
         PlatformTestStorageRegistry.getInstance().openOutputFile("long-chat.txt").bufferedWriter().use { out ->
             out.appendLine("build=performance hz=$hz rows=1000 logs=${logs.size} deltas=${batches.sumOf { it.size }}")
-            // Alternate on the same device, resetting the list and expansion state each time.
-            for (n in 1..6) {
-                val review = n % 2 == 0
+            // Complete all six baseline runs before any stack sampling. The
+            // diagnostic replays use the same workload and correctness checks.
+            for (n in 1..9) {
+                val trace = if (n > 6) MainThreadTrace() else null
+                val review = trace != null || n % 2 == 0
                 val mode = if (review) "review" else "tail"
                 ui.runOnIdle {
                     run.value = n
@@ -91,7 +93,7 @@ class LongChatBaselineTest {
                     logs.forEach { reading.visibleOutputs[it.key] = true }
                 }
                 ui.onNodeWithText(logs.last().output).assertIsDisplayed()
-                val metrics = measure(window, review)
+                val metrics = measure(window, review, trace)
                 val expected = initial.items.values.map { item ->
                     if (item.type != "commandExecution") item
                     else item.copy(output = item.output + (1..20).joinToString("") { "|$it:${item.id}" })
@@ -105,12 +107,14 @@ class LongChatBaselineTest {
                     assertEquals(logs.map { it.key }.toSet(), reading.visibleOutputs.filterValues { it }.keys)
                 }
                 ui.onNodeWithText(expected.last().output).assertIsDisplayed()
-                out.appendLine("round=${(n + 1) / 2} mode=$mode $metrics")
+                val label = if (trace == null) "round=${(n + 1) / 2}" else "trace=${n - 6}"
+                out.appendLine("$label mode=$mode $metrics")
+                trace?.writeTo(out)
             }
         }
     }
 
-    private fun measure(window: Window, review: Boolean): String {
+    private fun measure(window: Window, review: Boolean, trace: MainThreadTrace?): String {
         val batchStarts = LongArray(batches.size)
         val updateStarts = LongArray(batches.size)
         val updates = LongArray(batches.size)
@@ -143,6 +147,9 @@ class LongChatBaselineTest {
         val end: Map<String, String>
         try {
             for ((index, batch) in batches.withIndex()) {
+                // Bracket the return (batch 13) without starting a worker in
+                // the UI callback or waiting for one on the main thread.
+                if (index == 11) trace?.start(batchStarts.first())
                 ui.runOnIdle {
                     batchStarts[index] = System.nanoTime()
                     if (review && index == 8) reading.scroll.requestScrollToItem(500)
@@ -171,6 +178,7 @@ class LongChatBaselineTest {
                     assertEquals(ActivityExpansion.All, reading.expanded[logs.first().key])
                     assertEquals(30, reading.visibleOutputs.count { it.value })
                 }
+                if (index == 13) trace?.stop()
             }
             end = Debug.getRuntimeStats()
             // Some reports arrive only after another draw. Keep drain frames and
@@ -182,6 +190,7 @@ class LongChatBaselineTest {
                 }
             }
         } finally {
+            trace?.stop()
             ui.runOnIdle { window.removeOnFrameMetricsAvailableListener(listener) }
         }
         fun change(name: String) = end.getValue(name).toLong() - start.getValue(name).toLong()
