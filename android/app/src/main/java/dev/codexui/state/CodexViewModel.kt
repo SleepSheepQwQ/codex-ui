@@ -17,6 +17,11 @@ import dev.codexui.domain.string
 import dev.codexui.domain.threadCwd
 import dev.codexui.domain.toPluginContext
 import dev.codexui.plugin.PluginCallPolicy
+import dev.codexui.plugin.PluginDataJson
+import dev.codexui.plugin.PluginDataScope
+import dev.codexui.plugin.PluginDataSnapshot
+import dev.codexui.plugin.PluginDataStore
+import dev.codexui.plugin.PluginDataStores
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginEventHub
 import dev.codexui.plugin.PluginEventRecord
@@ -29,6 +34,7 @@ import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.SocketState
 import dev.codexui.transport.RpcException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -40,6 +46,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -58,6 +65,7 @@ class CodexViewModel(
     application: Application,
     private val client: CodexWebSocketClient = CodexWebSocketClient(),
     private val pluginStore: PluginStore = SharedPreferencesPluginStore(application),
+    private val pluginDataStore: PluginDataStore = PluginDataStores.forApplication(application),
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(
         application,
@@ -123,7 +131,6 @@ class CodexViewModel(
     private var pluginConnection = 0L
     private val pluginJobs = mutableMapOf<Pair<String, String?>, Job>()
     private val pluginRuns = mutableMapOf<Pair<String, String?>, Any>()
-    private val pluginData = mutableMapOf<String, MutableMap<String, Any?>>()
     private val pluginStop = mutableSetOf<Pair<String, String?>>()
 
     fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) =
@@ -213,7 +220,7 @@ class CodexViewModel(
     }
 
     fun addPlugin() {
-        val id = "plugin-" + System.currentTimeMillis().toString(36)
+        val id = "plugin-" + java.util.UUID.randomUUID().toString()
         savePlugin(
             PluginDefinition(
                 id = id,
@@ -225,7 +232,8 @@ class CodexViewModel(
 
     fun deletePlugin(id: String) {
         stopPlugin(id)
-        pluginData.remove(id)
+        // Task checkpoints outlive a plugin definition. Removing/resetting the
+        // definition must not silently erase persistent task progress.
         _plugins.value = _plugins.value.filterNot { it.id == id }
         pluginStore.save(_plugins.value)
     }
@@ -235,12 +243,18 @@ class CodexViewModel(
         pluginJobs.clear()
         pluginRuns.clear()
         pluginStop.clear()
-        pluginData.clear()
         _plugins.value = pluginStore.reset()
     }
 
     fun runPlugin(plugin: PluginDefinition) {
         startPlugin(plugin, null)
+    }
+
+    // Only a trusted task host binds this scope; scripts cannot choose another
+    // plugin's identity or switch their data namespace during execution.
+    fun runPluginForTask(plugin: PluginDefinition, taskId: String) {
+        require(taskId.isNotBlank()) { "任务标识不能为空" }
+        startPlugin(plugin, null, taskId = taskId)
     }
 
     fun stopPlugin(id: String) {
@@ -415,7 +429,22 @@ class CodexViewModel(
         plugin: PluginDefinition,
         event: CodexEvent?,
         cursor: Long = pluginEventHub.cursor(),
+        taskId: String? = null,
     ) {
+        if (_plugins.value.count { it.id == plugin.id } != 1) {
+            pluginLog("脚本标识缺失或重复，请保留代码并新建唯一插件后再运行。")
+            return
+        }
+        try {
+            PluginDataScope(plugin.id, taskId).also {
+                val ids = listOfNotNull(it.pluginId, it.taskId)
+                require(ids.all { id -> id.isNotEmpty() && id.length <= 256 &&
+                    id.trim() == id && id.none(Char::isISOControl) }) { "插件或任务标识无效" }
+            }
+        } catch (error: IllegalArgumentException) {
+            pluginLog("${plugin.name}：${error.message}")
+            return
+        }
         if (event == null && (!state.value.ready || state.value.deliveryUncertain || state.value.resumeFailed)) {
             pluginLog("请先连接并核对目标会话，再运行插件。")
             return
@@ -427,7 +456,7 @@ class CodexViewModel(
         val connectionId = pluginConnection
         val run = Any()
         val host = try {
-            pluginHost(event, plugin.id, connectionId, cursor, target, key, run)
+            pluginHost(event, plugin.id, connectionId, cursor, target, key, run, taskId)
         } catch (e: IllegalStateException) {
             pluginLog("${plugin.name}：${e.message}")
             return
@@ -472,8 +501,14 @@ class CodexViewModel(
         target: String?,
         key: Pair<String, String?>,
         run: Any,
+        taskId: String?,
     ): PluginHost =
         object : PluginHost {
+            private val dataScope = PluginDataScope(pluginId, taskId)
+            private fun dataSnapshot(snapshot: PluginDataSnapshot): Map<String, Any?> = mapOf(
+                "revision" to snapshot.revision,
+                "values" to PluginDataJson.toAny(JsonObject(snapshot.values)),
+            )
             private val triggerEvent = event
             private var cursor = startCursor
             private val initial = state.value
@@ -646,10 +681,41 @@ class CodexViewModel(
                 return jsonToAny(client.call(method, safe))
             }
 
-            override fun get(key: String): Any? = pluginData[pluginId]?.get(key)
+            override suspend fun get(key: String): Any? {
+                checkConnection()
+                return withContext(Dispatchers.IO) {
+                    pluginDataStore.read(dataScope, key)?.let(PluginDataJson::toAny)
+                }
+            }
 
-            override fun set(key: String, value: Any?) {
-                pluginData.getOrPut(pluginId) { mutableMapOf() }[key] = value
+            override suspend fun set(key: String, value: Any?) {
+                checkConnection()
+                withContext(Dispatchers.IO) {
+                    pluginDataStore.set(dataScope, key, PluginDataJson.fromAny(value))
+                }
+            }
+
+            override suspend fun snapshot(): Map<String, Any?> {
+                checkConnection()
+                return withContext(Dispatchers.IO) { dataSnapshot(pluginDataStore.snapshot(dataScope)) }
+            }
+
+            override suspend fun transact(
+                expectedRevision: Long,
+                changes: Map<String, Any?>,
+                removeKeys: List<String>,
+            ): Map<String, Any?> {
+                checkConnection()
+                require(removeKeys.distinct().size == removeKeys.size) { "事务删键不能重复" }
+                // Check the run on Main; IO touches only the bound store/data.
+                // Cancellation may race with a successful atomic rename. A
+                // caller must re-read revision instead of replaying the write.
+                return withContext(Dispatchers.IO) {
+                    dataSnapshot(pluginDataStore.transact(
+                        dataScope, expectedRevision,
+                        changes.mapValues { PluginDataJson.fromAny(it.value) }, removeKeys.toSet(),
+                    ))
+                }
             }
 
             override fun stop() {

@@ -63,7 +63,9 @@ function build() {
   add.onclick = () => {
     const api = window.codexScripts;
     const list = api.list().slice();
-    const id = 's' + Date.now().toString(36);
+    const base = 's' + Date.now().toString(36);
+    let id = base;
+    for (let suffix = 1; list.some(script => script.id === id); suffix++) id = `${base}-${suffix}`;
     list.push({
       id, name: '新脚本', trigger: 'manual', enabled: false,
       code: '// ctx.window / ctx.used / ctx.free 是数字\napi.log("剩余 " + ctx.free);\nreturn ctx.free;',
@@ -133,7 +135,10 @@ function build() {
     'await api.read(id?)           读会话元信息',
     'await api.interrupt(id?)      中断目标会话的当前回合',
     'await api.call(method, args)  直调白名单方法（thread/* turn/* model/list …）',
-    'api.get(k) / api.set(k, v)    脚本间存值（本次页面生命周期）',
+    'api.get(k) / api.set(k, v)    当前插件/任务的持久化私有数据',
+    'api.snapshot()              读取 {revision, values} 快照',
+    'api.transact(rev, 值, 删键)  按版本原子更新；冲突时停止而不覆盖',
+    '存储仅限单页面单实例，不支持跨标签页争领；重试前先核对版本。',
     'api.round(n, d) / min / max / abs / floor / json / now / stop',
     '',
     '语法：var/let、if/else、while、for、function、箭头函数、',
@@ -230,7 +235,7 @@ function renderList() {
     run.type = 'button';
     run.onclick = async () => {
       run.disabled = true;
-      const r = await api.host.run(s.code, s.name);
+      const r = await api.run(s);
       run.disabled = false;
       renderNumbers();
     };
@@ -294,7 +299,7 @@ function renderEditor() {
   run.type = 'button';
   run.onclick = async () => {
     run.disabled = true;
-    const r = await api.host.run(ta.value, s.name);
+    const r = await api.run(s, ta.value);
     run.disabled = false;
     status.textContent = r.ok ? `返回 ${JSON.stringify(r.value)}` : `失败：${r.error}`;
     status.className = 'code-status ' + (r.ok ? 'ok' : 'bad');

@@ -38,8 +38,14 @@ interface PluginHost {
     suspend fun list(options: Map<String, Any?>): Any?
     suspend fun read(threadId: String?): Any?
     suspend fun call(method: String, params: Map<String, Any?>): Any?
-    fun get(key: String): Any?
-    fun set(key: String, value: Any?)
+    suspend fun get(key: String): Any?
+    suspend fun set(key: String, value: Any?)
+    suspend fun snapshot(): Map<String, Any?> = error("宿主尚未提供事务存储")
+    suspend fun transact(
+        expectedRevision: Long,
+        changes: Map<String, Any?>,
+        removeKeys: List<String>,
+    ): Map<String, Any?> = error("宿主尚未提供事务存储")
     fun stop()
     fun isStopped(): Boolean
 }
@@ -757,8 +763,29 @@ private class Interpreter(private val host: PluginHost) {
                 "list" to fn { args -> host.list(map(args.getOrNull(0))) },
                 "read" to fn { args -> host.read(args.getOrNull(0)?.takeUnless { it === Undefined }?.toString()) },
                 "call" to fn { args -> host.call(string(args.getOrNull(0)), map(args.getOrNull(1))) },
-                "get" to fn { args -> host.get(string(args.getOrNull(0))) },
-                "set" to fn { args -> host.set(string(args.getOrNull(0)), args.getOrNull(1)); true },
+                "get" to fn { args -> scriptData(host.get(string(args.getOrNull(0)))) },
+                "set" to fn { args ->
+                    require(args.size >= 2) { "请提供要保存的 JSON 值" }
+                    host.set(string(args.getOrNull(0)), plainData(args[1])); true
+                },
+                "snapshot" to fn { scriptData(host.snapshot()) },
+                "transact" to fn { args ->
+                    val revision = args.getOrNull(0) as? Number ?: error("事务版本必须是非负整数")
+                    val number = revision.toDouble()
+                    require(number.isFinite() && number >= 0 && number <= 9_007_199_254_740_991.0 &&
+                        number % 1.0 == 0.0) { "事务版本必须是安全的非负整数" }
+                    val changes = if (args.size < 2) emptyMap() else {
+                        val value = plainData(args[1])
+                        require(value is Map<*, *>) { "事务更新必须是对象" }
+                        @Suppress("UNCHECKED_CAST")
+                        (value as Map<String, Any?>)
+                    }
+                    val removeKeys = if (args.size < 3) emptyList() else {
+                        val keys = args[2] as? List<*> ?: error("事务删键必须是字符串数组")
+                        keys.map { it as? String ?: error("事务删键必须是字符串数组") }
+                    }
+                    scriptData(host.transact(number.toLong(), changes, removeKeys))
+                },
                 "stop" to fn { host.stop(); true },
                 "now" to fn { System.currentTimeMillis() },
                 "round" to fn { args ->
@@ -918,6 +945,37 @@ private class Interpreter(private val host: PluginHost) {
             is Map<*, *> -> value.entries.associate { it.key.toString() to it.value }
             else -> emptyMap()
         }
+
+    // Interpreter objects must not escape into storage as HostMap/callables.
+    // Bound traversal also rejects cyclic values before they reach the host.
+    private fun plainData(value: Any?): Any? {
+        var nodes = 0
+        fun visit(item: Any?, depth: Int): Any? {
+            require(depth <= 32 && ++nodes <= 10_000) { "存储数据过深或节点过多" }
+            return when (item) {
+                null, is String, is Boolean, is Number -> item
+                is HostMap -> {
+                    require(item.writable) { "请只保存普通数据，不要保存宿主对象" }
+                    item.values.mapValues { visit(it.value, depth + 1) }
+                }
+                is Map<*, *> -> item.entries.associate {
+                    val key = it.key as? String ?: error("存储对象的键必须是字符串")
+                    key to visit(it.value, depth + 1)
+                }
+                is List<*> -> item.map { visit(it, depth + 1) }
+                else -> error("只能保存 JSON 数据")
+            }
+        }
+        return visit(value, 0)
+    }
+
+    private fun scriptData(value: Any?): Any? = when (value) {
+        is Map<*, *> -> HostMap(value.entries.associateTo(mutableMapOf()) {
+            it.key.toString() to scriptData(it.value)
+        }, writable = true)
+        is List<*> -> value.mapTo(mutableListOf()) { scriptData(it) }
+        else -> value
+    }
 
     private fun stringify(value: Any?): String = when (value) {
         null, Undefined -> "null"

@@ -1,7 +1,7 @@
 // codex-ui frontend: talks to the bridge over /ws, renders the raw
 // app-server event stream (reasoning, tool calls, approvals, deltas).
 
-import { createHost, loadScripts, saveScripts, resetScripts, checkScript } from './host.js';
+import { createHost, loadScripts, saveScripts, resetScripts, checkScript, scriptDataBinding } from './host.js';
 import { threadOf } from './session-events.js';
 import { openSettings } from './settings.js';
 
@@ -113,6 +113,13 @@ function adoptThread(id) {
 }
 
 let handingOff = false;
+async function runRegisteredScript(script, code = script.code, event = null) {
+  try {
+    return await host.run(code, script.name, event, scriptDataBinding(script, scripts));
+  } catch (error) {
+    return { ok: false, error: error.message, warns: [], label: script.name };
+  }
+}
 function fireScripts(method, params) {
   state.lastEvent = { method, params };
   for (const s of scripts) {
@@ -121,7 +128,7 @@ function fireScripts(method, params) {
     const handoff = s.id === 'auto-handoff';
     if (handoff && (handingOff || params.turn?.status !== 'completed')) continue;
     if (handoff) handingOff = true;
-    host.run(s.code, s.name, state.lastEvent).then((r) => {
+    runRegisteredScript(s, s.code, state.lastEvent).then((r) => {
       if (!r.ok) toast(`${s.name}：${r.error}`);
       window.dispatchEvent(new CustomEvent('script-ran', { detail: { script: s, result: r } }));
     }).catch(e => toast(e.message)).finally(() => { if (handoff) handingOff = false; });
@@ -131,7 +138,8 @@ function fireScripts(method, params) {
 window.codexScripts = {
   host,
   list: () => scripts,
-  save: (next) => { scripts = next; saveScripts(scripts); },
+  save: (next) => { saveScripts(next); scripts = next; },
+  run: runRegisteredScript,
   reset: () => { scripts = resetScripts(); return scripts; },
   check: checkScript,
   adoptThread,

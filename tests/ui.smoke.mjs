@@ -112,7 +112,7 @@ const windowObj = {
   dispatchEvent(ev) { (this.listeners.get(ev.type) || []).forEach((fn) => fn(ev)); return true; },
   localStorage: {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => store.set(k, String(v)),
+    setItem: (k, v) => { store.set(k, String(v)); },
     removeItem: (k) => store.delete(k),
   },
   location: { protocol: 'http:', host: '127.0.0.1:8787', reload() {} },
@@ -195,6 +195,8 @@ check('reset restores 4 scripts', windowObj.codexScripts.list().length === 4);
 
 // Exercise actual routing, not just the standalone event journal.
 const ui = windowObj.codexScripts;
+const scriptResults = [];
+windowObj.addEventListener('script-ran', event => scriptResults.push(event.detail.result));
 let eventSequence = 0;
 const notify = (method, params, replay = false, eventId = `smoke:${++eventSequence}`) =>
   socket.onmessage({ data: JSON.stringify({ type: 'note', method, params, replay, eventId }) });
@@ -213,10 +215,17 @@ const completed = { threadId: 'A', turn: { id: 'a' } };
 notify('turn/completed', completed);
 notify('turn/completed', completed);
 await new Promise(resolve => setImmediate(resolve));
-check('only one live foreground trigger', ui.host.globals.api.__host.get('count') === 1);
+check('only one live foreground trigger',
+  (await ui.host.run('return api.get("count");', 'counter', null, { pluginId: 'counter' })).value === 1);
+check('foreground trigger really completed successfully', scriptResults.length === 1 && scriptResults[0].ok);
 ui.adoptThread('B');
 check('switching selects background data', ctx.lastAgentText === 'B' && ctx.used === 77 && ctx.turns === 1);
 
+ui.save([]);
+ui.save([{ name: '缺少标识', code: 'api.set("bad", 1);' }]);
+check('missing script identity cannot use ad-hoc storage', !(await ui.run(ui.list()[0])).ok);
+ui.save([{ id: 'duplicate', code: 'api.set("bad", 1);' }, { id: 'duplicate', code: 'return 1;' }]);
+check('duplicate script identities cannot run', !(await ui.run(ui.list()[0])).ok);
 ui.save([]);
 const selectedStream = () => queryAll(document.getElementById('stream'), '.session-stream').find(n => !n.hidden);
 ui.adoptThread('render-A');

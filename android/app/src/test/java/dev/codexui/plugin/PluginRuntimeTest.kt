@@ -4,6 +4,7 @@ import dev.codexui.domain.CodexEvent
 import dev.codexui.domain.PluginContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,8 +76,8 @@ class PluginRuntimeTest {
         override suspend fun list(options: Map<String, Any?>) = listOf(mapOf("id" to "thread-1"))
         override suspend fun read(threadId: String?) = mapOf("id" to threadId)
         override suspend fun call(method: String, params: Map<String, Any?>) = mapOf("method" to method)
-        override fun get(key: String) = values[key]
-        override fun set(key: String, value: Any?) { values[key] = value }
+        override suspend fun get(key: String) = values[key]
+        override suspend fun set(key: String, value: Any?) { values[key] = value }
         override fun stop() { stopped = true }
         override fun isStopped() = stopped
     }
@@ -205,6 +206,91 @@ class PluginRuntimeTest {
             else assertTrue(result.isSuccess)
             assertTrue("failure=$failure", host.actions.none { it.startsWith("archive:") })
             if (failure != "takeover") assertTrue("failure=$failure", "newThread" !in host.actions)
+        }
+    }
+
+    private fun dataHost(store: PluginDataStore, scope: PluginDataScope): PluginHost =
+        object : PluginHost by FakeHost() {
+            private fun result(snapshot: PluginDataSnapshot): Map<String, Any?> = mapOf(
+                "revision" to snapshot.revision,
+                "values" to PluginDataJson.toAny(JsonObject(snapshot.values)),
+            )
+            override suspend fun get(key: String): Any? = store.read(scope, key)?.let(PluginDataJson::toAny)
+            override suspend fun set(key: String, value: Any?) {
+                store.set(scope, key, PluginDataJson.fromAny(value))
+            }
+            override suspend fun snapshot() = result(store.snapshot(scope))
+            override suspend fun transact(
+                expectedRevision: Long,
+                changes: Map<String, Any?>,
+                removeKeys: List<String>,
+            ): Map<String, Any?> {
+                require(removeKeys.distinct().size == removeKeys.size)
+                return result(store.transact(scope, expectedRevision,
+                    changes.mapValues { PluginDataJson.fromAny(it.value) }, removeKeys.toSet()))
+            }
+        }
+
+    @Test
+    fun storageBoundaryCopiesNestedInterpreterObjectsWithoutChangingStringTypes() = runBlocking {
+        val host = dataHost(PluginDataStore(), PluginDataScope("one", "task"))
+        val result = PluginRuntime().run("""
+            var value = {nested: {text: "true"}, rows: [1, 2]};
+            api.set("value", value);
+            value.nested.text = "changed";
+            value.rows.push(3);
+            var copy = api.get("value");
+            copy.nested.text = "other";
+            copy.rows.push(4);
+            return api.json([api.get("value").nested.text, api.get("value").rows.length]);
+        """.trimIndent(), host)
+        assertEquals("""["true",2]""", result)
+    }
+
+    @Test
+    fun taskAndPluginNamespacesStayIsolatedAcrossRuntimeInstances() = runBlocking {
+        val store = PluginDataStore()
+        val scope = PluginDataScope("one", "task-1")
+        PluginRuntime().run("api.set(\"progress\", 7);", dataHost(store, scope))
+        assertEquals(7L, PluginRuntime().run("return api.get(\"progress\");", dataHost(store, scope)))
+        for (other in listOf(PluginDataScope("one"), PluginDataScope("one", "task-2"),
+            PluginDataScope("two", "task-1"))) {
+            assertEquals(null, PluginRuntime().run("return api.get(\"progress\");", dataHost(store, other)))
+        }
+    }
+
+    @Test
+    fun runtimeTransactionsCommitSeveralKeysAndRejectStaleRevision() = runBlocking {
+        val host = dataHost(PluginDataStore(), PluginDataScope("one"))
+        val result = PluginRuntime().run("""
+            api.set("obsolete", "old");
+            var before = api.snapshot();
+            var after = api.transact(before.revision, {status: "claimed", owner: "worker"}, ["obsolete"]);
+            return api.json([after.revision, after.values.status, after.values.owner, api.get("obsolete")]);
+        """.trimIndent(), host)
+        assertEquals("""[2,"claimed","worker",null]""", result)
+        val conflict = runCatching { PluginRuntime().run("api.transact(1, {owner: \"late\"});", host) }
+        assertTrue(conflict.exceptionOrNull() is PluginDataConflictException)
+        assertEquals("worker", PluginRuntime().run("return api.get(\"owner\");", host))
+    }
+
+    @Test
+    fun invalidStorageValuesAndTransactionShapesNeverCommit() = runBlocking {
+        val host = dataHost(PluginDataStore(), PluginDataScope("one"))
+        for (script in listOf(
+            "var loop = {}; loop.self = loop; api.set(\"bad\", loop);",
+            "api.set(\"bad\", ctx);",
+            "api.set(\"bad\", 1 / 0);",
+            "api.set(\"bad\");",
+            "api.transact(-1, {});",
+            "api.transact(0.5, {});",
+            "api.transact(9007199254740992, {});",
+            "api.transact(0, []);",
+            "api.transact(0, {}, [1]);",
+            "api.transact(0, {}, [\"same\", \"same\"]);",
+        )) {
+            assertTrue(script, runCatching { PluginRuntime().run(script, host) }.isFailure)
+            assertEquals(0L, PluginRuntime().run("return api.snapshot().revision;", host))
         }
     }
 }

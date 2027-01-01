@@ -46,13 +46,15 @@ jobs:
         run: npm ci || npm install
       - name: Syntax check all modules
         run: |
-          for f in server.mjs public/*.js; do
+          for f in server.mjs public/*.js lib/*.mjs; do
             node --check "$f"
           done
       - name: Engine unit tests
         run: node tests/engine.test.mjs
       - name: Offline session isolation and handoff tests
         run: node --test tests/session-events.test.mjs
+      - name: Offline plugin data transactions and fail-closed recovery tests
+        run: node --test tests/plugin-data.test.mjs tests/plugin-host-data.test.mjs tests/task-recovery.test.mjs
       - name: Settings UI smoke test (headless DOM)
         run: node tests/ui.smoke.mjs
       - name: Shared bridge and reconnect test (fake stdio backend)
@@ -60,7 +62,7 @@ jobs:
       - name: Package release zip
         run: |
           mkdir -p dist/codex-ui
-          cp -r server.mjs package.json package-lock.json public tests dist/codex-ui/
+          cp -r server.mjs package.json package-lock.json public lib tests dist/codex-ui/
           cp README.md README.zh-CN.md README.ru.md LICENSE dist/codex-ui/
           cd dist
           zip -r codex-ui.zip codex-ui

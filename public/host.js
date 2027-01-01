@@ -4,13 +4,14 @@
 
 import { runScript, checkScript } from './engine.js';
 import { createSessionEvents, turnOf } from './session-events.js';
+import { createPluginData } from './plugin-data.js';
 
 const STORE_KEY = 'codexui.scripts.v1';
 
 // Methods a script may call directly. Config writes, fs, shell and auth are out.
 const ALLOWED_CALL = /^(thread\/(list|read|resume|start|fork|archive|unarchive|delete|turns\/list|items\/list|compact\/start|name\/set|goal\/(get|set|clear))|turn\/(start|steer|interrupt)|model\/list|modelProvider\/list|account\/(read|usage\/read|rateLimits\/read)|skills\/list|hooks\/list|mcpServerStatus\/list)$/;
 
-export function createHost(bridge) {
+export function createHost(bridge, options = {}) {
   const events = createSessionEvents();
   const listeners = [];
   const logs = [];
@@ -39,8 +40,13 @@ export function createHost(bridge) {
     bridge.onLog?.(line);
   };
 
-  const store = new Map();
-  const shared = { bridge, events, log, store, stop: () => { stopped = true; return true; } };
+  // Open storage only when a script uses it: a blocked/corrupt store must not
+  // prevent ordinary chat from starting. Never silently fall back to memory.
+  let dataStore;
+  const data = () => dataStore ??= options.dataStore ?? createPluginData(
+    options.storage ?? globalThis.localStorage,
+  );
+  const shared = { bridge, events, log, data, stop: () => { stopped = true; return true; } };
   return {
     // Settings inspect the selected thread; scripts get their own execution scope.
     globals: createGlobals(shared),
@@ -50,7 +56,7 @@ export function createHost(bridge) {
     resetStop() { stopped = false; },
     isStopped() { return stopped; },
     get running() { return running; },
-    async run(code, label = 'script', event = null) {
+    async run(code, label = 'script', event = null, binding = {}) {
       const check = checkScript(code);
       if (!check.ok) throw new Error(check.error);
       const scope = events.scope(bridge.state.threadId, event ? turnOf(event.params) : bridge.state.turnId);
@@ -58,7 +64,12 @@ export function createHost(bridge) {
         const { model, effort, cwd } = bridge.state;
         Object.assign(events.session(scope.threadId), { model, effort, cwd });
       }
-      const globals = createGlobals(shared, scope, event);
+      // Only the trusted caller chooses the namespace. It is not a script API.
+      const dataScope = {
+        pluginId: Object.hasOwn(binding, 'pluginId') ? binding.pluginId : 'adhoc',
+        taskId: binding.taskId,
+      };
+      const globals = createGlobals(shared, scope, event, dataScope);
       stopped = false;
       running++;
       const warns = [];
@@ -78,7 +89,7 @@ export function createHost(bridge) {
   };
 }
 
-function createGlobals({ bridge, events, log, store, stop }, scope, event) {
+function createGlobals({ bridge, events, log, data, stop }, scope, event, dataScope = { pluginId: 'adhoc' }) {
   const selected = () => scope ? scope.threadId : bridge.state.threadId;
   const state = (id = selected()) => id === bridge.state.threadId
     ? bridge.state : events.session(id);
@@ -217,8 +228,13 @@ function createGlobals({ bridge, events, log, store, stop }, scope, event) {
         return clone(await target.wait(method, timeoutMs));
       },
 
-      get: (k) => (store.has(String(k)) ? clone(store.get(String(k))) : null),
-      set: (k, v) => { store.set(String(k), clone(v)); return true; },
+      get: (k) => { scope?.check(); return data().read(dataScope, String(k)); },
+      set: (k, v) => { scope?.check(); data().set(dataScope, String(k), v); return true; },
+      snapshot: () => { scope?.check(); return data().snapshot(dataScope); },
+      transact: (revision, changes = {}, removeKeys = []) => {
+        scope?.check();
+        return data().transact(dataScope, revision, changes, removeKeys);
+      },
 
       stop,
       now: () => Date.now(),
@@ -235,6 +251,17 @@ function createGlobals({ bridge, events, log, store, stop }, scope, event) {
 }
 
 /* --------------------------------------------------------------- storage */
+
+// Preserve malformed legacy definitions for editing, but never let missing or
+// duplicate IDs silently share the ad-hoc/private persistent namespace.
+export function scriptDataBinding(script, scripts) {
+  const id = script?.id;
+  if (typeof id !== 'string' || !id || id.length > 256 || id.trim() !== id ||
+      /[\u0000-\u001f\u007f-\u009f]/u.test(id) || scripts.filter(item => item?.id === id).length !== 1) {
+    throw new Error('脚本标识缺失或重复，请保留代码并新建唯一脚本后再运行');
+  }
+  return { pluginId: id };
+}
 
 export const DEFAULT_SCRIPTS = [
   {
