@@ -52,13 +52,22 @@ object PluginDefaults {
             code = """
                 var threshold = 30000;
                 if (ctx.free == null || ctx.free > threshold) return ctx.free;
+                if (ctx.event.params.turn.status != "completed") return null;
                 var old = ctx.threadId;
                 api.log("剩余 " + ctx.free + "，开始交接");
                 await api.send("把当前进度、已做的决定、未完成项写成一份简短交接说明，直接输出正文，不要写文件。");
-                await api.wait("turn/completed", 180000);
+                var done = await api.wait("turn/completed", 180000);
+                var summary = ctx.lastAgentText;
+                if (!summary || done.params.turn.error || done.params.turn.status != "completed") {
+                    api.toast("未取得有效摘要，已停止交接"); return null;
+                }
                 var next = await api.newThread({});
+                await api.send("接手上一个会话。交接说明：\n" + summary, { threadId: next });
+                var resumed = await api.wait("turn/completed", 180000);
+                if (resumed.params.turn.error || resumed.params.turn.status != "completed" || !ctx.lastAgentText) {
+                    api.toast("接管未确认，已保留旧会话"); return null;
+                }
                 await api.archive(old);
-                await api.send("接手上一个会话。交接说明：\n" + ctx.lastAgentText, { threadId: next });
                 api.toast("已交接，新会话已就绪");
                 return next;
             """.trimIndent(),
@@ -86,9 +95,7 @@ object PluginDefaults {
             enabled = false,
             builtIn = true,
             code = """
-                var n = api.get("turns") || 0;
-                n = n + 1;
-                api.set("turns", n);
+                var n = ctx.turns;
                 if (n >= 90) api.log("已 " + n + " 轮，建议准备交接");
                 return n;
             """.trimIndent(),

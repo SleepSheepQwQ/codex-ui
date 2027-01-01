@@ -2,6 +2,7 @@ package dev.codexui.plugin
 
 import dev.codexui.domain.CodexEvent
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -18,6 +19,7 @@ internal data class PluginEventRecord(
     val threadId: String?,
     val turnId: String?,
     val event: CodexEvent,
+    val lastAgentText: String? = null,
 )
 
 internal class PluginEventHub(
@@ -49,15 +51,27 @@ internal class PluginEventHub(
 
     fun cursor(): Long = synchronized(lock) { nextSequence }
 
+    fun removeThread(threadId: String) {
+        synchronized(lock) {
+            history.removeAll { it.threadId == threadId }
+            val removed = waiters.filter { it.threadId == threadId }
+            removed.forEach {
+                waiters.remove(it)
+                it.result.cancel(CancellationException("目标会话已移除，等待已取消"))
+            }
+        }
+    }
+
     fun emit(
         connection: Long,
         event: CodexEvent,
         threadId: String?,
         turnId: String?,
+        lastAgentText: String? = null,
     ): PluginEventRecord? {
         synchronized(lock) {
             if (connection != activeConnection) return null
-            val record = PluginEventRecord(++nextSequence, connection, threadId, turnId, event)
+            val record = PluginEventRecord(++nextSequence, connection, threadId, turnId, event, lastAgentText)
             history.addLast(record)
             while (history.size > historyLimit) history.removeFirst()
 
@@ -79,6 +93,7 @@ internal class PluginEventHub(
         timeoutMs: Long,
     ): PluginEventRecord {
         val waiter: Pair<Waiter?, PluginEventRecord?> = synchronized(lock) {
+            check(connection == activeConnection) { "连接已变更，请核对会话后重试" }
             val existing = history.firstOrNull {
                 it.sequence > afterSequence &&
                     matches(connection, threadId, turnId, method, it)

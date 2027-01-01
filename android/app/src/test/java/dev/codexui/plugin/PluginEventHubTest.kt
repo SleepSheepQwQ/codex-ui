@@ -66,5 +66,37 @@ class PluginEventHubTest {
         assertTrue(first.sequence < hub.cursor())
     }
 
+    @Test
+    fun oldScopeCannotRegisterAWaitAfterTheConnectionHasBeenReplaced() = runBlocking {
+        val hub = PluginEventHub()
+        hub.begin(1)
+        hub.begin(2)
+        val result = runCatching { hub.await(1, "A", "r", "turn/completed", 0, 1_000) }
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
+    fun completionCarriesItsOwnReplyEvenIfAnotherTurnHasAlreadyStarted() = runBlocking {
+        val hub = PluginEventHub()
+        hub.begin(1)
+        hub.emit(1, event("turn/completed"), "A", "a", lastAgentText = "reply-A")
+        hub.emit(1, event("turn/completed"), "B", "b", lastAgentText = "reply-B")
+        val record = hub.await(1, "A", "a", "turn/completed", 0, 100)
+        assertEquals("reply-A", record.lastAgentText)
+    }
+
+    @Test
+    fun removingAThreadCancelsItsWaitersWithoutAffectingOtherThreads() = runBlocking {
+        val hub = PluginEventHub()
+        hub.begin(1)
+        val removed = async { hub.await(1, "A", "a", "turn/completed", 0, 1_000) }
+        val retained = async { hub.await(1, "B", "b", "turn/completed", 0, 1_000) }
+        delay(10)
+        hub.removeThread("A")
+        assertTrue(runCatching { removed.await() }.isFailure)
+        hub.emit(1, event("turn/completed"), "B", "b")
+        assertEquals("B", retained.await().threadId)
+    }
+
     private fun event(method: String) = CodexEvent(method, buildJsonObject {})
 }

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -35,6 +36,9 @@ const clients = new Set();      // browser sockets
 const recent = [];              // ring buffer of last events, for late-joining pages
 const requests = new Map();     // only outstanding requests may be replayed
 let initialization = null;      // one handshake per stdio connection, not per WebSocket
+const bridgeId = randomUUID();
+let eventSequence = 0;
+let backendGeneration = 0;
 
 // JSON-RPC permits numeric and string IDs. Keep the original ID on the wire,
 // but normalize Map keys so request resolution cannot miss on a type mismatch.
@@ -48,7 +52,10 @@ function remember(obj) {
 }
 
 function broadcast(obj) {
-  if (obj.type === 'note') remember(obj);
+  if (obj.type === 'note') {
+    obj = { ...obj, eventId: `${bridgeId}:${++eventSequence}` };
+    remember(obj);
+  }
   const data = JSON.stringify(obj);
   for (const ws of clients) if (ws.readyState === 1) ws.send(data);
 }
@@ -56,6 +63,7 @@ function broadcast(obj) {
 /* ------------------------------------------------------------ codex child */
 
 function startChild() {
+  backendGeneration++;
   child = spawn(CODEX_BIN, ['app-server', '--stdio'], {
     cwd: WORKDIR,
     env: process.env,
@@ -113,7 +121,7 @@ function handleFromCodex(msg) {
   }
   // server -> client request (approval etc): forward, expect a respond frame
   if (msg.id !== undefined && msg.method) {
-    const request = { type: 'request', id: msg.id, method: msg.method, params: msg.params };
+    const request = { type: 'request', id: msg.id, method: msg.method, params: msg.params, backendId: `${bridgeId}:${backendGeneration}` };
     requests.set(requestKey(msg.id), request);
     broadcast(request);
     return;
@@ -158,9 +166,11 @@ function rpc(method, params, timeoutMs = 30000) {
   });
 }
 
-function respondToCodex(id, result, error) {
+function respondToCodex(id, result, error, backendId) {
   if (!child || !childUp || !child.stdin.writable) return false;
-  if (!requests.delete(requestKey(id))) return false;
+  const request = requests.get(requestKey(id));
+  if (!request || (backendId !== undefined && request.backendId !== backendId)) return false;
+  requests.delete(requestKey(id));
   const payload = error
     ? { jsonrpc: '2.0', id, error }
     : { jsonrpc: '2.0', id, result: result || {} };
@@ -205,7 +215,7 @@ wss.on('connection', (ws) => {
   clients.add(ws);
   ws.send(JSON.stringify({ type: 'bridge', state: childUp ? 'started' : 'pending', pid: child?.pid ?? null, cwd: WORKDIR }));
   // replay recent traffic so a refreshed page re-renders the running turn
-  for (const ev of recent.slice(-120)) ws.send(JSON.stringify(ev));
+  for (const ev of recent.slice(-120)) ws.send(JSON.stringify({ ...ev, replay: true }));
   for (const request of requests.values()) ws.send(JSON.stringify(request));
 
   ws.on('message', async (raw) => {
@@ -226,7 +236,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'respond') {
-      const ok = respondToCodex(msg.id, msg.result, msg.error);
+      const ok = respondToCodex(msg.id, msg.result, msg.error, msg.backendId);
       if (!ok) ws.send(JSON.stringify({ type: 'error', message: 'request no longer pending' }));
     }
   });

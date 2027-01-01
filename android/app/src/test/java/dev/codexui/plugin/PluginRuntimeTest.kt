@@ -11,7 +11,7 @@ import org.junit.Test
 
 class PluginRuntimeTest {
     private class FakeHost : PluginHost {
-        override val context = PluginContext(
+        override var context = PluginContext(
             threadId = "thread-1",
             turnId = "turn-1",
             model = "model",
@@ -31,20 +31,47 @@ class PluginRuntimeTest {
             models = listOf("model"),
             event = null,
         )
-        override val event = CodexEvent("turn/completed", buildJsonObject {})
+        override val event = CodexEvent("turn/completed", buildJsonObject {
+            put("turn", buildJsonObject { put("status", "completed") })
+        })
         val logs = mutableListOf<String>()
         val values = mutableMapOf<String, Any?>()
+        val actions = mutableListOf<String>()
+        val interruptions = mutableListOf<String?>()
+        var failSend = false
+        var replyTexts: List<String?> = listOf("handoff summary", "takeover confirmed")
+        var replyStatuses = listOf("completed", "completed")
+        private var waits = 0
         var stopped = false
 
         override fun log(message: String) { logs += message }
         override fun toast(message: String) { logs += "toast:$message" }
         override suspend fun sleep(milliseconds: Long) = Unit
-        override suspend fun send(text: String, options: Map<String, Any?>) = "turn-2"
-        override suspend fun wait(method: String, timeoutMs: Long) = mapOf("method" to method)
-        override suspend fun newThread(options: Map<String, Any?>) = "thread-2"
-        override suspend fun archive(threadId: String?) = true
+        override suspend fun send(text: String, options: Map<String, Any?>): String {
+            actions += "send:$text"
+            check(!failSend) { "模拟发送失败" }
+            return "turn-2"
+        }
+        override suspend fun wait(method: String, timeoutMs: Long): Map<String, Any?> {
+            actions += "wait:$method"
+            context = context.copy(lastAgentText = replyTexts.getOrNull(waits))
+            val status = replyStatuses.getOrNull(waits++) ?: "failed"
+            return mapOf("method" to method, "params" to mapOf("turn" to mapOf("status" to status)))
+        }
+        override suspend fun newThread(options: Map<String, Any?>): String {
+            actions += "newThread"
+            context = context.copy(threadId = "thread-2", lastAgentText = null)
+            return "thread-2"
+        }
+        override suspend fun archive(threadId: String?): Boolean {
+            actions += "archive:$threadId"
+            return true
+        }
         override suspend fun remove(threadId: String?) = true
-        override suspend fun interrupt() = true
+        override suspend fun interrupt(threadId: String?): Boolean {
+            interruptions += threadId
+            return true
+        }
         override suspend fun list(options: Map<String, Any?>) = listOf(mapOf("id" to "thread-1"))
         override suspend fun read(threadId: String?) = mapOf("id" to threadId)
         override suspend fun call(method: String, params: Map<String, Any?>) = mapOf("method" to method)
@@ -123,5 +150,44 @@ class PluginRuntimeTest {
             host,
         )
         assertEquals("""{"count":3,"ok":true}""", value)
+    }
+
+    @Test
+    fun interruptForwardsOptionalThreadId() = runBlocking {
+        val host = FakeHost()
+        PluginRuntime().run("await api.interrupt(); await api.interrupt(\"worker\");", host)
+        assertEquals(listOf(null, "worker"), host.interruptions)
+    }
+
+    @Test
+    fun handoffArchivesOnlyAfterConfirmedTakeoverAndKeepsTheSummaryAcrossCreation() = runBlocking {
+        val host = FakeHost()
+        val script = PluginDefaults.all.first { it.id == "auto-handoff" }
+        assertTrue(!script.enabled)
+        assertEquals("thread-2", PluginRuntime().run(script.code, host))
+        assertEquals(listOf("send", "wait", "newThread", "send", "wait", "archive"),
+            host.actions.map { it.substringBefore(':') })
+        assertTrue(host.actions[3].endsWith("handoff summary"))
+        assertEquals("archive:thread-1", host.actions.last())
+    }
+
+    @Test
+    fun handoffFailuresNeverArchiveTheOldThread() = runBlocking {
+        val script = PluginDefaults.all.first { it.id == "auto-handoff" }.code
+        for (failure in listOf("send", "summary", "interrupted", "takeover")) {
+            val host = FakeHost().apply {
+                when (failure) {
+                    "send" -> failSend = true
+                    "summary" -> replyTexts = listOf(null)
+                    "interrupted" -> replyStatuses = listOf("interrupted")
+                    "takeover" -> replyStatuses = listOf("completed", "failed")
+                }
+            }
+            val result = runCatching { PluginRuntime().run(script, host) }
+            if (failure == "send") assertTrue(result.isFailure)
+            else assertTrue(result.isSuccess)
+            assertTrue("failure=$failure", host.actions.none { it.startsWith("archive:") })
+            if (failure != "takeover") assertTrue("failure=$failure", "newThread" !in host.actions)
+        }
     }
 }

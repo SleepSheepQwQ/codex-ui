@@ -19,13 +19,17 @@ import dev.codexui.domain.toPluginContext
 import dev.codexui.plugin.PluginCallPolicy
 import dev.codexui.plugin.PluginDefinition
 import dev.codexui.plugin.PluginEventHub
+import dev.codexui.plugin.PluginEventRecord
 import dev.codexui.plugin.PluginHost
 import dev.codexui.plugin.PluginRuntime
+import dev.codexui.plugin.PluginSessions
 import dev.codexui.plugin.PluginStore
 import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.SocketState
+import dev.codexui.transport.RpcException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -80,7 +84,17 @@ class CodexViewModel(
         recentThread = { preferences.getString("lastThread:$it", null) },
         saveThread = { endpoint, id -> preferences.edit().putString("lastThread:$endpoint", id).apply() },
         onReady = ::loadBackend,
-        onEvent = ::notifyPlugins,
+        onEvent = {},
+        onSessionEvent = ::notifyPlugins,
+        onInvalidated = ::invalidatePlugins,
+        onSelected = { pluginSessions.selected(it) },
+        onCreated = { pluginSessions.created(it) },
+        onRemoved = {
+            pluginSessions.removed(it)
+            pluginEventHub.removeThread(it)
+        },
+        isThreadInFlight = { pluginSessions.inFlight(it) },
+        onTurnSelected = { pluginSessions.sent(it) },
         loadChoices = { endpoint ->
             val prefix = choicePrefix(endpoint)
             choices.all.mapNotNull { (key, raw) ->
@@ -105,17 +119,24 @@ class CodexViewModel(
     private val _pluginLogs = MutableStateFlow<List<String>>(emptyList())
     val pluginLogs: StateFlow<List<String>> = _pluginLogs.asStateFlow()
     private val pluginEventHub = PluginEventHub()
+    private val pluginSessions = PluginSessions()
     private var pluginConnection = 0L
-    private val pluginJobs = mutableMapOf<String, Job>()
+    private val pluginJobs = mutableMapOf<Pair<String, String?>, Job>()
+    private val pluginRuns = mutableMapOf<Pair<String, String?>, Any>()
     private val pluginData = mutableMapOf<String, MutableMap<String, Any?>>()
-    private val pluginStop = mutableSetOf<String>()
+    private val pluginStop = mutableSetOf<Pair<String, String?>>()
 
     fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) =
         connection.connect(endpoint, bearerToken)
 
     fun disconnect() = connection.disconnect()
     fun setForeground(active: Boolean) = connection.setForeground(active)
-    fun confirmDeliveryChecked() = connection.confirmDeliveryChecked()
+    fun confirmDeliveryChecked() {
+        val current = state.value
+        if (!current.ready || current.resumeFailed) return
+        connection.confirmDeliveryChecked()
+        pluginSessions.confirmDeliveryChecked(current.threadId)
+    }
 
     private fun submit(action: suspend () -> Unit) {
         if (!state.value.ready) return
@@ -159,7 +180,14 @@ class CodexViewModel(
         if (message.isEmpty() || !state.value.canSend) return
         submit {
             if (state.value.threadId == null) startThread()
-            connection.send(message, onSent)
+            val id = checkNotNull(state.value.threadId)
+            val generation = pluginConnection
+            pluginSessions.beginSend(id)
+            try {
+                connection.send(message, onSent)
+            } finally {
+                if (generation == pluginConnection) pluginSessions.endSend(id)
+            }
         }
     }
 
@@ -203,8 +231,9 @@ class CodexViewModel(
     }
 
     fun resetPlugins() {
-        pluginJobs.values.forEach { it.cancel() }
+        pluginJobs.values.toList().forEach { it.cancel() }
         pluginJobs.clear()
+        pluginRuns.clear()
         pluginStop.clear()
         pluginData.clear()
         _plugins.value = pluginStore.reset()
@@ -215,8 +244,10 @@ class CodexViewModel(
     }
 
     fun stopPlugin(id: String) {
-        pluginStop += id
-        pluginJobs.remove(id)?.cancel()
+        pluginJobs.keys.filter { it.first == id }.toList().forEach { key ->
+            pluginStop += key
+            pluginJobs[key]?.cancel()
+        }
     }
 
     private fun reply(request: ServerRequest, send: () -> Boolean) {
@@ -326,8 +357,6 @@ class CodexViewModel(
     }
 
     private fun loadBackend() {
-        pluginConnection++
-        pluginEventHub.begin(pluginConnection)
         preferences.edit().putString(ENDPOINT_KEY, state.value.endpoint).apply()
         refreshThreads()
         refreshModels()
@@ -349,16 +378,31 @@ class CodexViewModel(
     }
 
     private fun notifyPlugins(event: CodexEvent) {
-        if (!connection.foreground || client.state.value != SocketState.READY ||
-            state.value.connection != ConnectionStatus.CONNECTED ||
-            state.value.deliveryUncertain || state.value.resumeFailed) return
+        if (client.state.value != SocketState.READY ||
+            state.value.connection != ConnectionStatus.CONNECTED || !pluginSessions.accept(event)) return
         val record = pluginEventHub.emit(
             connection = pluginConnection,
             event = event,
-            threadId = state.value.threadId ?: event.threadId,
-            turnId = event.turnId() ?: state.value.turnId,
+            threadId = event.threadId,
+            turnId = event.turnId(),
+            lastAgentText = if (pluginSessions.managed(event.threadId))
+                pluginSessions.state(event.threadId, state.value).lastAgentText else null,
         )
-        firePlugins(event, record?.sequence ?: pluginEventHub.cursor())
+        // Monitoring does not depend on the page; autonomous background execution is M4.
+        if (connection.foreground && pluginSessions.managed(event.threadId) &&
+            !state.value.deliveryUncertain && !state.value.resumeFailed) {
+            firePlugins(event, record?.sequence ?: pluginEventHub.cursor())
+        }
+    }
+
+    private fun invalidatePlugins() {
+        // Preserve an ambiguous foreground send before revoking the per-connection registry.
+        if (pluginSessions.sending(state.value.threadId)) {
+            _state.update { it.copy(deliveryUncertain = true, awaitingTurn = false) }
+        }
+        pluginConnection++
+        pluginEventHub.begin(pluginConnection)
+        pluginSessions.clear()
     }
 
     private fun firePlugins(event: CodexEvent, cursor: Long) {
@@ -376,10 +420,20 @@ class CodexViewModel(
             pluginLog("请先连接并核对目标会话，再运行插件。")
             return
         }
-        if (pluginJobs[plugin.id]?.isActive == true) return
-        pluginStop -= plugin.id
+        val target = event?.threadId ?: state.value.threadId
+        val key = plugin.id to target
+        if (pluginJobs[key]?.isActive == true) return
+        pluginStop -= key
         val connectionId = pluginConnection
-        pluginJobs[plugin.id] = session.launch {
+        val run = Any()
+        val host = try {
+            pluginHost(event, plugin.id, connectionId, cursor, target, key, run)
+        } catch (e: IllegalStateException) {
+            pluginLog("${plugin.name}：${e.message}")
+            return
+        }
+        pluginRuns[key] = run
+        val job = session.launch(start = CoroutineStart.LAZY) {
             try {
                 val check = runtime.check(plugin.code)
                 if (!check.ok) {
@@ -387,17 +441,22 @@ class CodexViewModel(
                     return@launch
                 }
                 val result = withTimeout(300_000) {
-                    runtime.run(plugin.code, pluginHost(event, plugin.id, connectionId, cursor))
+                    runtime.run(plugin.code, host)
                 }
                 pluginLog("${plugin.name} → ${result ?: "null"}")
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 pluginLog("${plugin.name} 失败：${e.message ?: "未知错误"}")
             } finally {
-                pluginJobs.remove(plugin.id)
-                pluginStop -= plugin.id
+                if (pluginRuns[key] === run) {
+                    pluginRuns.remove(key)
+                    pluginJobs.remove(key)
+                    pluginStop -= key
+                }
             }
         }
+        pluginJobs[key] = job
+        job.start()
     }
 
     private fun pluginLog(message: String) {
@@ -410,13 +469,35 @@ class CodexViewModel(
         pluginId: String,
         connection: Long,
         startCursor: Long,
+        target: String?,
+        key: Pair<String, String?>,
+        run: Any,
     ): PluginHost =
         object : PluginHost {
             private val triggerEvent = event
             private var cursor = startCursor
-            private var waitThreadId = state.value.threadId
-            private var waitTurnId = state.value.turnId
-            override val context get() = state.value.toPluginContext(triggerEvent)
+            private val initial = state.value
+            private var waitThreadId = target
+            private var waitTurnId = event?.turnId() ?: targetState().turnId
+            private var reply: PluginEventRecord? = null
+            private fun targetState() = if (waitThreadId == null) initial else
+                pluginSessions.state(waitThreadId, state.value)
+            private fun checkConnection() {
+                check(connection == pluginConnection && client.state.value == SocketState.READY) {
+                    "连接已变更，请核对会话后重试"
+                }
+                check(pluginRuns[key] === run && key !in pluginStop) { "插件运行已停止" }
+            }
+            private fun checkAction() {
+                checkConnection()
+                check(this@CodexViewModel.connection.foreground && state.value.ready &&
+                    !state.value.deliveryUncertain && !state.value.resumeFailed) {
+                    "请回到前台并核对连接；后台自动执行尚未启用"
+                }
+            }
+            override val context get() = targetState().toPluginContext(triggerEvent).let { ctx ->
+                reply?.let { ctx.copy(lastAgentText = it.lastAgentText) } ?: ctx
+            }
             override val event get() = triggerEvent
 
             override fun log(message: String) {
@@ -432,14 +513,26 @@ class CodexViewModel(
                 delay(milliseconds.coerceIn(0, 60_000))
             }
 
-            override suspend fun send(text: String, options: Map<String, Any?>): Any? =
-                pluginSend(text, options).also {
-                    waitThreadId = options["threadId"]?.toString() ?: state.value.threadId
-                    waitTurnId = it?.toString()
+            override suspend fun send(text: String, options: Map<String, Any?>): Any? {
+                checkAction()
+                val id = options["threadId"]?.toString() ?: waitThreadId
+                    ?: pluginNewThread(options).also { waitThreadId = it }
+                val snapshot = pluginSessions.state(id, state.value)
+                waitThreadId = id
+                waitTurnId = null
+                reply = null
+                cursor = pluginEventHub.cursor() // Before RPC: completion may arrive before its reply.
+                return pluginSend(text, options, snapshot).also {
+                    checkConnection()
+                    waitTurnId = it
                     pluginLog("$pluginId：发送消息（${text.length} 字）")
                 }
+            }
 
             override suspend fun wait(method: String, timeoutMs: Long): Any? {
+                checkConnection()
+                check(waitThreadId != null) { "请先绑定目标会话" }
+                check(pluginSessions.managed(waitThreadId)) { "目标会话已移除，请重新核对会话" }
                 val next = pluginEventHub.await(
                     connection = connection,
                     threadId = waitThreadId,
@@ -449,43 +542,55 @@ class CodexViewModel(
                     timeoutMs = timeoutMs.coerceIn(1, 300_000),
                 )
                 cursor = next.sequence
+                if (method == "turn/completed") reply = next
                 return mapOf(
                     "method" to next.event.method,
                     "params" to jsonToAny(next.event.params),
                 )
             }
 
-            override suspend fun newThread(options: Map<String, Any?>): Any? =
-                pluginNewThread(options).also {
+            override suspend fun newThread(options: Map<String, Any?>): Any? {
+                checkAction()
+                val snapshot = targetState()
+                return pluginNewThread(options, snapshot).also {
+                    checkConnection()
                     waitThreadId = it
                     waitTurnId = null
+                    reply = null
+                    cursor = pluginEventHub.cursor()
                     pluginLog("$pluginId：新建会话 $it")
                 }
+            }
 
             override suspend fun archive(threadId: String?): Any? {
-                val id = threadId ?: state.value.threadId ?: return false
+                checkAction()
+                val id = threadId ?: waitThreadId ?: return false
+                check(!pluginSessions.inFlight(id)) { "请先结束目标会话并核对发送结果" }
                 this@CodexViewModel.connection.removeThread(id, ThreadOperation.ARCHIVE)
                 pluginLog("$pluginId：已归档 $id")
                 return true
             }
 
             override suspend fun remove(threadId: String?): Any? {
+                checkAction()
                 val id = threadId ?: error("要删哪个会话？")
+                check(!pluginSessions.inFlight(id)) { "请先结束目标会话并核对发送结果" }
                 this@CodexViewModel.connection.removeThread(id, ThreadOperation.DELETE)
                 pluginLog("$pluginId：已删除 $id")
                 refreshThreads()
                 return true
             }
 
-            override suspend fun interrupt(): Any? {
-                val current = state.value
-                val threadId = current.threadId ?: return false
+            override suspend fun interrupt(threadId: String?): Any? {
+                checkAction()
+                val current = threadId?.let { pluginSessions.state(it, state.value) } ?: targetState()
+                val targetId = current.threadId ?: return false
                 val turnId = current.turnId ?: return false
                 pluginLog("$pluginId：中断回合 $turnId")
                 client.call(
                     "turn/interrupt",
                     buildJsonObject {
-                        put("threadId", threadId)
+                        put("threadId", targetId)
                         put("turnId", turnId)
                     },
                 )
@@ -493,6 +598,7 @@ class CodexViewModel(
             }
 
             override suspend fun list(options: Map<String, Any?>): Any? {
+                checkConnection()
                 val params = pluginParams("thread/list", options)
                 val result = client.call("thread/list", params)
                 val rows = when (result) {
@@ -516,7 +622,8 @@ class CodexViewModel(
             }
 
             override suspend fun read(threadId: String?): Any? {
-                val id = threadId ?: state.value.threadId ?: return null
+                checkConnection()
+                val id = threadId ?: waitThreadId ?: return null
                 val result = client.call(
                     "thread/read",
                     buildJsonObject {
@@ -533,6 +640,7 @@ class CodexViewModel(
             }
 
             override suspend fun call(method: String, params: Map<String, Any?>): Any? {
+                checkConnection()
                 val safe = pluginParams(method, params)
                 pluginLog("$pluginId：调用 $method")
                 return jsonToAny(client.call(method, safe))
@@ -545,18 +653,21 @@ class CodexViewModel(
             }
 
             override fun stop() {
-                pluginStop += pluginId
+                pluginStop += key
             }
 
-            override fun isStopped(): Boolean = pluginId in pluginStop
+            override fun isStopped(): Boolean = key in pluginStop || connection != pluginConnection ||
+                pluginRuns[key] !== run
         }
 
-    private suspend fun pluginSend(text: String, options: Map<String, Any?>): Any? {
-        val current = state.value
+    private suspend fun pluginSend(text: String, options: Map<String, Any?>, current: ConversationState): String {
         val requestedThread = options["threadId"]?.toString()
-        val threadId = requestedThread ?: current.threadId ?: pluginNewThread(emptyMap())
+        val threadId = checkNotNull(current.threadId)
+        check(!current.deliveryUncertain && !current.resumeFailed) { "请先核对目标会话" }
         val steer = requestedThread == null && current.turnId != null && current.busy
         check(steer || !current.pendingChoice || options["model"] != null) { "请先核对会话模型" }
+        val model = options["model"]?.toString() ?: current.model
+        val effort = options["effort"]?.toString() ?: current.effort.takeIf { model == current.model }
         val params = buildJsonObject {
             put("threadId", threadId)
             put("input", buildJsonArray {
@@ -567,28 +678,48 @@ class CodexViewModel(
             })
             if (steer) put("expectedTurnId", current.turnId)
             else {
-                options["model"]?.toString()?.let { put("model", it) }
-                    ?: current.model?.let { put("model", it) }
-                options["effort"]?.toString()?.let { put("effort", it) }
-                    ?: current.effort?.let { put("effort", it) }
+                model?.let { put("model", it) }
+                effort?.let { put("effort", it) }
             }
         }
         val method = if (steer) "turn/steer" else "turn/start"
-        val result = client.call(method, params) as? JsonObject
-        val turnId = result?.responseTurnId()
-        turnId?.let { reduce(CodexAction.TurnSelected(it, threadId)) }
-        return turnId
+        pluginSessions.beginSend(threadId)
+        val generation = pluginConnection
+        try {
+            val result = client.call(method, params) as? JsonObject
+            check(generation == pluginConnection) { "连接已变更" }
+            val turnId = result?.responseTurnId() ?: error("未收到回合 ID，请核对发送结果")
+            check(!steer || turnId == current.turnId) { "回合不匹配，请核对发送结果" }
+            val action = CodexAction.TurnSelected(turnId, threadId)
+            pluginSessions.sent(action)
+            reduce(action)
+            return turnId
+        } catch (e: Exception) {
+            if (e !is RpcException && generation == pluginConnection) {
+                pluginSessions.uncertain(threadId)
+                _state.update {
+                    if (it.threadId == threadId) it.copy(deliveryUncertain = true, awaitingTurn = false) else it
+                }
+            }
+            throw e
+        } finally {
+            if (generation == pluginConnection) pluginSessions.endSend(threadId)
+        }
     }
 
-    private suspend fun pluginNewThread(options: Map<String, Any?>): String {
-        val current = state.value
-        check(current.ready) { "请等当前操作完成后再新建会话" }
+    private suspend fun pluginNewThread(
+        options: Map<String, Any?>,
+        current: ConversationState = state.value,
+    ): String {
+        check(state.value.ready) { "请等当前操作完成后再新建会话" }
         val model = options["model"]?.toString() ?: current.model
-        return startThread(current.copy(
+        val id = this.connection.start(state.value.copy(
             cwd = options["cwd"]?.toString() ?: current.cwd,
             model = model,
             effort = options["effort"]?.toString() ?: current.effort.takeIf { model == current.model },
-        ))
+        ), background = options["background"] == true || current.threadId != state.value.threadId)
+        refreshThreads()
+        return id
     }
 
     private fun jsonToAny(element: JsonElement?): Any? = when (element) {
@@ -631,7 +762,10 @@ class CodexViewModel(
         if (action is CodexAction.Error) {
             val event = CodexEvent(
                 "error",
-                buildJsonObject { put("message", action.message) },
+                buildJsonObject {
+                    put("message", action.message)
+                    state.value.threadId?.let { put("threadId", it) }
+                },
             )
             notifyPlugins(event)
         }

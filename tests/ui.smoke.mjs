@@ -42,7 +42,7 @@ class Node {
   set textContent(v) { this._text = String(v); this.children = []; }
   get innerHTML() { return this._html; }
   set innerHTML(v) { this._html = String(v); if (v === '') this.children = []; }
-  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  appendChild(c) { c.remove(); c.parentNode = this; this.children.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(c)); }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); }
   addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
@@ -126,7 +126,8 @@ globalThis.window = windowObj;
 globalThis.localStorage = windowObj.localStorage;
 globalThis.location = windowObj.location;
 globalThis.CustomEvent = windowObj.CustomEvent;
-globalThis.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} };
+let socket;
+globalThis.WebSocket = class { constructor() { socket = this; this.readyState = 0; } send() {} close() {} };
 globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'node' }, configurable: true });
 globalThis.fetch = async () => ({ ok: true, json: async () => ({}), text: async () => '' });
@@ -191,6 +192,76 @@ check('delete removes script', windowObj.codexScripts.list().length === 3);
 const resetBtn = queryAll(panel, '.mini').find((b) => b.textContent === '恢复内置');
 resetBtn.onclick();
 check('reset restores 4 scripts', windowObj.codexScripts.list().length === 4);
+
+// Exercise actual routing, not just the standalone event journal.
+const ui = windowObj.codexScripts;
+let eventSequence = 0;
+const notify = (method, params, replay = false, eventId = `smoke:${++eventSequence}`) =>
+  socket.onmessage({ data: JSON.stringify({ type: 'note', method, params, replay, eventId }) });
+const ctx = ui.host.globals.ctx;
+ui.save([{ id: 'counter', name: 'counter', trigger: 'turn/completed', enabled: true,
+  code: 'api.set("count", (api.get("count") || 0) + 1);' }]);
+ui.adoptThread('A');
+notify('turn/completed', { threadId: 'A', turn: { id: 'old' } }, true);
+notify('turn/started', { threadId: 'A', turn: { id: 'a' } });
+notify('thread/started', { thread: { id: 'B' } });
+notify('thread/tokenUsage/updated', { threadId: 'B', tokenUsage: { last: { inputTokens: 77 } } });
+notify('turn/completed', { threadId: 'B', turn: { id: 'b', items: [{ type: 'agentMessage', text: 'B' }] } });
+check('background notes do not change selection or status', ctx.threadId === 'A' && ctx.turnId === 'a');
+check('background text and usage isolated', ctx.lastAgentText === null && ctx.used === 0);
+const completed = { threadId: 'A', turn: { id: 'a' } };
+notify('turn/completed', completed);
+notify('turn/completed', completed);
+await new Promise(resolve => setImmediate(resolve));
+check('only one live foreground trigger', ui.host.globals.api.__host.get('count') === 1);
+ui.adoptThread('B');
+check('switching selects background data', ctx.lastAgentText === 'B' && ctx.used === 77 && ctx.turns === 1);
+
+ui.save([]);
+const selectedStream = () => queryAll(document.getElementById('stream'), '.session-stream').find(n => !n.hidden);
+ui.adoptThread('render-A');
+notify('item/completed', { threadId: 'render-A', turnId: 'ra', item: { id: 'shared', type: 'agentMessage', text: 'visible-A' } });
+notify('item/completed', { threadId: 'render-B', turnId: 'rb', item: { id: 'shared', type: 'agentMessage', text: 'background-B' } });
+const text = () => queryAll(selectedStream(), '.body').map(n => n.innerHTML).join('');
+check('background render does not paint selection', text().includes('visible-A') && !text().includes('background-B'));
+ui.adoptThread('render-B');
+check('switch restores background transcript and isolates item IDs', text().includes('background-B') && !text().includes('visible-A'));
+ui.adoptThread('render-A');
+check('switch back retains existing transcript', text().includes('visible-A'));
+
+const approval = { type: 'request', id: 888, backendId: 'backend:1', method: 'item/commandExecution/requestApproval',
+  params: { threadId: 'render-B', turnId: 'rb', command: 'B-command' } };
+socket.onmessage({ data: JSON.stringify(approval) });
+socket.onmessage({ data: JSON.stringify(approval) });
+check('background approval never appears in selected conversation', queryAll(selectedStream(), '.approval').length === 0);
+ui.adoptThread('render-B');
+const approvals = queryAll(selectedStream(), '.approval');
+check('background approval restored once with explicit source', approvals.length === 1 && queryAll(approvals[0], '.source')[0].textContent.includes('render-B'));
+
+ui.adoptThread('replay-R');
+notify('turn/started', { threadId: 'replay-R', turn: { id: 'rr' } });
+const delta = { threadId: 'replay-R', turnId: 'rr', itemId: 'ir', delta: 'hello' };
+notify('item/agentMessage/delta', delta, false, 'bridge-one:100');
+ui.host.disconnect();
+notify('item/agentMessage/delta', delta, true, 'bridge-one:100');
+check('reconnect replay does not duplicate an already rendered delta', text() === '<p>hello</p>');
+notify('item/agentMessage/delta', delta, false, 'bridge-one:101');
+check('identical live deltas with different IDs are retained', text() === '<p>hellohello</p>');
+
+ui.adoptThread('origin');
+const original = [ctx.model, ctx.effort, ctx.cwd];
+socket.send = raw => {
+  const p = JSON.parse(raw);
+  queueMicrotask(() => socket.onmessage({ data: JSON.stringify({ type: 'result', id: p.id, result: { thread: { id: 'worker' } } }) }));
+};
+check('background worker creation succeeds', (await ui.host.run('await api.newThread({background:true,model:"worker-model",effort:"high",cwd:"/worker-directory"});')).ok);
+ui.adoptThread('worker');
+check('worker config restored', ctx.model === 'worker-model' && ctx.cwd === '/worker-directory');
+ui.adoptThread('origin');
+check('null model effort and cwd do not inherit worker configuration', JSON.stringify([ctx.model, ctx.effort, ctx.cwd]) === JSON.stringify(original));
+
+for (let i = 0; i < 24; i++) ui.adoptThread(`cache-${i}`);
+check('session rendering cache is bounded', queryAll(document.getElementById('stream'), '.session-stream').length <= 16);
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : fail + ' FAILED'}`);
 process.exit(fail ? 1 : 0);

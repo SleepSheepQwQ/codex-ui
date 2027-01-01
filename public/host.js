@@ -3,6 +3,7 @@
 // is declared here. Nothing else from the page is reachable.
 
 import { runScript, checkScript } from './engine.js';
+import { createSessionEvents, turnOf } from './session-events.js';
 
 const STORE_KEY = 'codexui.scripts.v1';
 
@@ -10,6 +11,7 @@ const STORE_KEY = 'codexui.scripts.v1';
 const ALLOWED_CALL = /^(thread\/(list|read|resume|start|fork|archive|unarchive|delete|turns\/list|items\/list|compact\/start|name\/set|goal\/(get|set|clear))|turn\/(start|steer|interrupt)|model\/list|modelProvider\/list|account\/(read|usage\/read|rateLimits\/read)|skills\/list|hooks\/list|mcpServerStatus\/list)$/;
 
 export function createHost(bridge) {
+  const events = createSessionEvents();
   const listeners = [];
   const logs = [];
   let stopped = false;
@@ -20,11 +22,15 @@ export function createHost(bridge) {
     return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); };
   };
 
-  bridge.onNote((method, params) => {
+  function acceptNote(method, params, replay = false, eventId) {
+    if (!events.accept(method, params, replay, eventId)) return false;
+    if (replay) return true;
     for (const fn of listeners.slice()) {
       try { fn(method, params); } catch { /* a broken watcher must not kill the stream */ }
     }
-  });
+    return true;
+  }
+  bridge.onNote?.(acceptNote);
 
   const log = (msg) => {
     const line = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`;
@@ -33,156 +39,26 @@ export function createHost(bridge) {
     bridge.onLog?.(line);
   };
 
-  const usage = () => bridge.state.usage || null;
-  const total = () => usage()?.total || {};
-  const last = () => usage()?.last || {};
-  const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
-
   const store = new Map();
-
-  const ctx = {
-    __host: {},
-    get threadId() { return bridge.state.threadId; },
-    get turnId() { return bridge.state.turnId; },
-    get model() { return bridge.state.model; },
-    get effort() { return bridge.state.effort; },
-    get cwd() { return bridge.state.cwd; },
-    get busy() { return !!bridge.state.turnId; },
-    get window() { return usage()?.modelContextWindow ?? null; },
-    get used() { return last().inputTokens ?? 0; },
-    get usedTotal() { return total().totalTokens ?? 0; },
-    get output() { return total().outputTokens ?? 0; },
-    get cached() { return last().cachedInputTokens ?? 0; },
-    get turns() { return bridge.state.turnCount ?? 0; },
-    get free() {
-      const w = usage()?.modelContextWindow;
-      return w == null ? null : Math.max(0, w - (last().inputTokens ?? 0));
-    },
-    get usedPercent() {
-      const w = usage()?.modelContextWindow;
-      if (!w) return null;
-      return Math.round(((last().inputTokens ?? 0) / w) * 1000) / 10;
-    },
-    get lastError() { return clone(bridge.state.lastError); },
-    get lastAgentText() { return bridge.state.lastAgentText || null; },
-    get models() { return (bridge.state.models || []).map((m) => m.id || m.model); },
-    get event() { return clone(bridge.state.lastEvent); },
-  };
-
-  const api = {
-    __host: {
-      log: (m) => { log(String(m)); return true; },
-      toast: (m) => { bridge.toast?.(String(m)); return true; },
-      sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(Number(ms) || 0, 60000))),
-      usage: () => clone(usage()),
-
-      call: async (method, params) => {
-        const m = String(method || '');
-        if (!ALLOWED_CALL.test(m)) throw new Error(`不允许调用 ${m}（只开放会话/回合/模型/用量的读写）`);
-        return clone(await bridge.call(m, params || {}));
-      },
-
-      newThread: async (opts) => {
-        const o = opts || {};
-        const res = await bridge.call('thread/start', {
-          cwd: o.cwd || bridge.state.cwd || undefined,
-          model: o.model || bridge.state.model || undefined,
-        });
-        const id = res?.thread?.id || null;
-        if (id) { bridge.switchThread?.(id); log(`新会话 ${id}`); }
-        return id;
-      },
-
-      send: async (text, opts) => {
-        const o = opts || {};
-        const threadId = o.threadId || bridge.state.threadId;
-        if (!threadId) throw new Error('还没有会话，先 await api.newThread()');
-        const res = await bridge.call('turn/start', {
-          threadId,
-          input: [{ type: 'text', text: String(text) }],
-          model: o.model || bridge.state.model || undefined,
-          effort: o.effort || bridge.state.effort || undefined,
-        });
-        return res?.turn?.id || null;
-      },
-
-      interrupt: async () => {
-        const { threadId, turnId } = bridge.state;
-        if (!threadId || !turnId) return false;
-        await bridge.call('turn/interrupt', { threadId, turnId });
-        return true;
-      },
-
-      archive: async (threadId) => {
-        const id = threadId || bridge.state.threadId;
-        if (!id) return false;
-        await bridge.call('thread/archive', { threadId: id });
-        log(`已归档 ${id}`);
-        return true;
-      },
-
-      remove: async (threadId) => {
-        const id = threadId || bridge.state.threadId;
-        if (!id) throw new Error('要删哪个会话？');
-        await bridge.call('thread/delete', { threadId: id });
-        log(`已删除 ${id}`);
-        return true;
-      },
-
-      list: async (opts) => {
-        const res = await bridge.call('thread/list', opts || {});
-        const rows = res?.data || res?.threads || [];
-        return rows.map((t) => ({
-          id: t.id, name: t.name || null, preview: t.preview || null,
-          cwd: t.cwd || null, updatedAt: t.updatedAt ?? t.recencyAt ?? null,
-        }));
-      },
-
-      read: async (threadId) => {
-        const id = threadId || bridge.state.threadId;
-        if (!id) return null;
-        const res = await bridge.call('thread/read', { threadId: id, includeTurns: false });
-        return res?.thread ? { id: res.thread.id, name: res.thread.name || null, cwd: res.thread.cwd } : null;
-      },
-
-      wait: (method, timeoutMs) => new Promise((resolve, reject) => {
-        const ms = Math.min(Number(timeoutMs) || 30000, 300000);
-        let off = null;
-        const timer = setTimeout(() => { off?.(); reject(new Error(`等 ${method} 超时（${ms}ms）`)); }, ms);
-        off = noteSub((m, p) => {
-          if (m !== method) return;
-          clearTimeout(timer); off();
-          resolve(clone(p));
-        });
-      }),
-
-      get: (k) => (store.has(String(k)) ? clone(store.get(String(k))) : null),
-      set: (k, v) => { store.set(String(k), clone(v)); return true; },
-
-      stop: () => { stopped = true; return true; },
-      now: () => Date.now(),
-      round: (n, d) => { const p = Math.pow(10, Number(d) || 0); return Math.round(Number(n) * p) / p; },
-      min: (...a) => Math.min(...a),
-      max: (...a) => Math.max(...a),
-      abs: (n) => Math.abs(Number(n)),
-      floor: (n) => Math.floor(Number(n)),
-      json: (v) => JSON.stringify(v),
-    },
-  };
-
-  const globals = { ctx, api };
-
+  const shared = { bridge, events, log, store, stop: () => { stopped = true; return true; } };
   return {
-    globals,
-    logs,
-    noteSub,
-    log,
+    // Settings inspect the selected thread; scripts get their own execution scope.
+    globals: createGlobals(shared),
+    logs, noteSub, log, acceptNote,
+    session: events.session,
+    disconnect: events.disconnect,
     resetStop() { stopped = false; },
     isStopped() { return stopped; },
     get running() { return running; },
-    async run(code, label = 'script') {
+    async run(code, label = 'script', event = null) {
       const check = checkScript(code);
       if (!check.ok) throw new Error(check.error);
+      const scope = events.scope(bridge.state.threadId, event ? turnOf(event.params) : bridge.state.turnId);
+      if (scope.threadId) {
+        const { model, effort, cwd } = bridge.state;
+        Object.assign(events.session(scope.threadId), { model, effort, cwd });
+      }
+      const globals = createGlobals(shared, scope, event);
       stopped = false;
       running++;
       const warns = [];
@@ -200,6 +76,162 @@ export function createHost(bridge) {
       }
     },
   };
+}
+
+function createGlobals({ bridge, events, log, store, stop }, scope, event) {
+  const selected = () => scope ? scope.threadId : bridge.state.threadId;
+  const state = (id = selected()) => id === bridge.state.threadId
+    ? bridge.state : events.session(id);
+  const usage = () => state().usage || null;
+  const total = () => usage()?.total || {};
+  const last = () => usage()?.last || {};
+  const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
+
+  async function call(method, params) {
+    scope?.check();
+    // Set the cursor BEFORE the RPC: a fast completion can beat its reply.
+    if (method === 'turn/start') scope?.bind(params.threadId);
+    const result = await bridge.call(method, params);
+    scope?.check();
+    if (scope && method === 'turn/start') {
+      scope.turnId = turnOf(result ?? {});
+      if (!scope.turnId) throw new Error('未收到回合 ID，请核对会话，勿重复发送');
+    }
+    return result;
+  }
+
+  const ctx = {
+    __host: {},
+    get threadId() { return selected(); },
+    get turnId() { return state().turnId; },
+    get model() { return state().model; },
+    get effort() { return state().effort; },
+    get cwd() { return state().cwd; },
+    get busy() { return !!state().turnId; },
+    get window() { return usage()?.modelContextWindow ?? null; },
+    get used() { return last().inputTokens ?? 0; },
+    get usedTotal() { return total().totalTokens ?? 0; },
+    get output() { return total().outputTokens ?? 0; },
+    get cached() { return last().cachedInputTokens ?? 0; },
+    get turns() { return state().turnCount ?? 0; },
+    get free() {
+      const w = usage()?.modelContextWindow;
+      return w == null ? null : Math.max(0, w - (last().inputTokens ?? 0));
+    },
+    get usedPercent() {
+      const w = usage()?.modelContextWindow;
+      if (!w) return null;
+      return Math.round(((last().inputTokens ?? 0) / w) * 1000) / 10;
+    },
+    get lastError() { return clone(state().lastError); },
+    get lastAgentText() { return scope && 'reply' in scope ? scope.reply : state().lastAgentText || null; },
+    get models() { return (bridge.state.models || []).map((m) => m.id || m.model); },
+    get event() { return clone(event ?? state().lastEvent); },
+  };
+
+  const api = {
+    __host: {
+      log: (m) => { log(String(m)); return true; },
+      toast: (m) => { bridge.toast?.(String(m)); return true; },
+      sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(Number(ms) || 0, 60000))),
+      usage: () => clone(usage()),
+
+      call: async (method, params) => {
+        const m = String(method || '');
+        if (!ALLOWED_CALL.test(m)) throw new Error(`不允许调用 ${m}（只开放会话/回合/模型/用量的读写）`);
+        return clone(await call(m, params || {}));
+      },
+
+      newThread: async (opts) => {
+        const o = opts || {};
+        const current = state();
+        const cwd = o.cwd || current.cwd || undefined;
+        const model = o.model || current.model || undefined;
+        const effort = o.effort || (model === current.model ? current.effort : undefined);
+        const res = await call('thread/start', { cwd, model });
+        const id = res?.thread?.id || null;
+        if (!id) throw new Error('未收到新会话 ID');
+        Object.assign(events.session(id), { cwd, model, effort });
+        if (o.background !== true && selected() === bridge.state.threadId) bridge.switchThread?.(id);
+        scope?.bind(id);
+        log(`新会话 ${id}`);
+        return id;
+      },
+
+      send: async (text, opts) => {
+        const o = opts || {};
+        const threadId = o.threadId || selected();
+        if (!threadId) throw new Error('还没有会话，先 await api.newThread()');
+        const current = state(threadId);
+        const res = await call('turn/start', {
+          threadId,
+          input: [{ type: 'text', text: String(text) }],
+          model: o.model || current.model || undefined,
+          effort: o.effort || (!o.model || o.model === current.model ? current.effort : undefined),
+        });
+        return turnOf(res ?? {});
+      },
+
+      interrupt: async (id) => {
+        const threadId = id || selected();
+        const turnId = state(threadId).turnId;
+        if (!threadId || !turnId) return false;
+        await call('turn/interrupt', { threadId, turnId });
+        return true;
+      },
+
+      archive: async (threadId) => {
+        const id = threadId || selected();
+        if (!id) return false;
+        await call('thread/archive', { threadId: id });
+        log(`已归档 ${id}`);
+        return true;
+      },
+
+      remove: async (threadId) => {
+        const id = threadId || selected();
+        if (!id) throw new Error('要删哪个会话？');
+        await call('thread/delete', { threadId: id });
+        log(`已删除 ${id}`);
+        return true;
+      },
+
+      list: async (opts) => {
+        const res = await call('thread/list', opts || {});
+        const rows = res?.data || res?.threads || [];
+        return rows.map((t) => ({
+          id: t.id, name: t.name || null, preview: t.preview || null,
+          cwd: t.cwd || null, updatedAt: t.updatedAt ?? t.recencyAt ?? null,
+        }));
+      },
+
+      read: async (threadId) => {
+        const id = threadId || selected();
+        if (!id) return null;
+        const res = await call('thread/read', { threadId: id, includeTurns: false });
+        return res?.thread ? { id: res.thread.id, name: res.thread.name || null, cwd: res.thread.cwd } : null;
+      },
+
+      wait: async (method, timeoutMs) => {
+        const target = scope ?? events.scope(selected(), state().turnId);
+        return clone(await target.wait(method, timeoutMs));
+      },
+
+      get: (k) => (store.has(String(k)) ? clone(store.get(String(k))) : null),
+      set: (k, v) => { store.set(String(k), clone(v)); return true; },
+
+      stop,
+      now: () => Date.now(),
+      round: (n, d) => { const p = Math.pow(10, Number(d) || 0); return Math.round(Number(n) * p) / p; },
+      min: (...a) => Math.min(...a),
+      max: (...a) => Math.max(...a),
+      abs: (n) => Math.abs(Number(n)),
+      floor: (n) => Math.floor(Number(n)),
+      json: (v) => JSON.stringify(v),
+    },
+  };
+
+  return { ctx, api };
 }
 
 /* --------------------------------------------------------------- storage */
@@ -235,12 +267,19 @@ var old = ctx.threadId;
 api.log("剩余 " + free + " < " + threshold + "，开始交接");
 
 await api.send("把当前进度、已做的决定、未完成项写成一份简短交接说明，直接输出正文，不要写文件。");
-await api.wait("turn/completed", 180000);
-var summary = ctx.lastAgentText || "（摘要未捕获，请查看旧会话）";
+var done = await api.wait("turn/completed", 180000);
+var summary = ctx.lastAgentText;
+if (!summary || done.turn.error || done.turn.status != "completed") {
+  api.toast("未取得有效摘要，已停止交接"); return null;
+}
 
 var next = await api.newThread({});
-await api.archive(old);
 await api.send("接手上一个会话。交接说明：\\n" + summary + "\\n先确认你理解了，再继续未完成项。", { threadId: next });
+var resumed = await api.wait("turn/completed", 180000);
+if (resumed.turn.error || resumed.turn.status != "completed" || !ctx.lastAgentText) {
+  api.toast("接管未确认，已保留旧会话"); return null;
+}
+await api.archive(old);
 api.toast("已交接，新会话已就绪");
 return next;`,
   },
@@ -268,9 +307,7 @@ return msg;`,
     trigger: 'turn/completed',
     enabled: false,
     code: `// 站点单会话有累计调用上限，提前提醒
-var n = api.get("turns") || 0;
-n = n + 1;
-api.set("turns", n);
+var n = ctx.turns;
 if (n == 80) { api.toast("本会话已 80 轮，接近上限"); }
 if (n >= 90) { api.log("已 " + n + " 轮，建议准备交接"); }
 return n;`,

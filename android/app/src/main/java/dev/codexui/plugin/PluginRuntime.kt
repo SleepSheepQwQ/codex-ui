@@ -34,7 +34,7 @@ interface PluginHost {
     suspend fun newThread(options: Map<String, Any?>): Any?
     suspend fun archive(threadId: String?): Any?
     suspend fun remove(threadId: String?): Any?
-    suspend fun interrupt(): Any?
+    suspend fun interrupt(threadId: String? = null): Any?
     suspend fun list(options: Map<String, Any?>): Any?
     suspend fun read(threadId: String?): Any?
     suspend fun call(method: String, params: Map<String, Any?>): Any?
@@ -746,7 +746,7 @@ private class Interpreter(private val host: PluginHost) {
                 "newThread" to fn { args -> host.newThread(map(args.getOrNull(0))) },
                 "archive" to fn { args -> host.archive(args.getOrNull(0)?.takeUnless { it === Undefined }?.toString()) },
                 "remove" to fn { args -> host.remove(args.getOrNull(0)?.takeUnless { it === Undefined }?.toString()) },
-                "interrupt" to fn { host.interrupt() },
+                "interrupt" to fn { args -> host.interrupt(args.getOrNull(0)?.takeUnless { it === Undefined }?.toString()) },
                 "list" to fn { args -> host.list(map(args.getOrNull(0))) },
                 "read" to fn { args -> host.read(args.getOrNull(0)?.takeUnless { it === Undefined }?.toString()) },
                 "call" to fn { args -> host.call(string(args.getOrNull(0)), map(args.getOrNull(1))) },

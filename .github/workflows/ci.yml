@@ -51,6 +51,8 @@ jobs:
           done
       - name: Engine unit tests
         run: node tests/engine.test.mjs
+      - name: Offline session isolation and handoff tests
+        run: node --test tests/session-events.test.mjs
       - name: Settings UI smoke test (headless DOM)
         run: node tests/ui.smoke.mjs
       - name: Shared bridge and reconnect test (fake stdio backend)

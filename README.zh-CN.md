@@ -48,13 +48,13 @@ Node 桥，原生 Compose 客户端的直连版正在开发中。
 
 ```js
 await api.send(text, opts)      // 在当前/指定会话发一轮
-await api.wait(method, ms)      // 等一个事件，如 turn/completed
-await api.newThread(opts)     // 新建会话并把视图切过去
+await api.wait(method, ms)      // 等待目标会话、回合的事件
+await api.newThread(opts)     // 传 {background: true} 可新建而不切页
 await api.archive(id?)        // 归档会话
 await api.remove(id)          // 删除会话
 await api.list(opts)          // 列会话（id/name/preview/cwd）
 await api.read(id?)           // 会话元信息
-await api.interrupt()         // 中断当前回合
+await api.interrupt(id?)      // 中断绑定/指定会话的当前回合
 await api.call(method, params) // 白名单 RPC：thread/*、turn/*、model/list、用量
 api.log(msg) / api.toast(msg)  // 运行日志 / 页面提示
 api.get(k) / api.set(k, v)     // 脚本多次运行之间共享的值
@@ -62,6 +62,16 @@ api.round / min / max / abs / floor / json / now / stop
 ```
 
 `api.call` 会拒绝任何写配置、动文件系统、跑 shell、改鉴权的方法。
+
+网页端和 Android 原生端每次脚本运行独立绑定会话，`api.newThread` 和 `api.send` 会更新该次运行的目标，切页不会重定向它。
+`api.wait` 可以接收先于发送结果到达的事件，断线会取消等待。网页端保留最近 512 条实时通知及额外 512 条完成回执；原生端保留最近 512 条通知及其完成文本快照。
+原生端只监控本连接内已打开核对或创建的会话，支持按会话并行运行同一插件；发送结果未知时禁止自动重发，须先打开目标会话核对。
+原生端普通发送与插件发送共用逐会话锁，发送中或结果未核对时不能通过插件或列表移除该会话。
+原生端事件监控不依赖当前页面，但自动触发及改变会话的动作仍要求应用在前台；断线重建和完整重复事件去重尚待验收。
+插件的 `api.get/set` 仍按插件共享，按任务隔离和持久化留给 M3。
+
+历史回放不触发脚本。网页端缓存最多 16 个会话的渲染结果，按最近 1,024 个桥接事件 ID 去重；刷新仅收到桥最近 120 条通知，不等于完整历史恢复，旧桥没有事件 ID 时不保证增量幂等。
+`background` 只表示不切页，关闭浏览器后脚本不会继续执行，Android 也尚未实现独立后台执行（M4）。已经保存的自定义脚本不会自动改写。
 
 内置脚本：上下文体检、自动交接（默认关闭——它会真的新建会话并归档旧会话）、
 429/503/调用上限的错误翻译、轮数统计。
@@ -75,12 +85,18 @@ if (ctx.free > threshold) return ctx.free;
 
 var old = ctx.threadId;
 await api.send("把当前进度、已做的决定、未完成项写成一份简短交接说明。");
-await api.wait("turn/completed", 180000);
+var done = await api.wait("turn/completed", 180000);
+var terminal = done.params || done; // 原生端返回 {method, params}，网页端返回 params
 var summary = ctx.lastAgentText;
+if (!summary || terminal.turn.error || terminal.turn.status != "completed") return null;
 
 var next = await api.newThread({});
-await api.archive(old);
 await api.send("接手这份交接说明：\n" + summary, { threadId: next });
+var resumed = await api.wait("turn/completed", 180000);
+var takeover = resumed.params || resumed;
+if (takeover.turn.status == "completed" && !takeover.turn.error && ctx.lastAgentText) {
+  await api.archive(old);
+}
 ```
 
 ## 运行网页端（Node 桥）

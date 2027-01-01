@@ -2,6 +2,7 @@
 // app-server event stream (reasoning, tool calls, approvals, deltas).
 
 import { createHost, loadScripts, saveScripts, resetScripts, checkScript } from './host.js';
+import { threadOf } from './session-events.js';
 import { openSettings } from './settings.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -20,9 +21,6 @@ const state = {
   models: [],
   model: null,
   effort: null,
-  turns: new Map(),   // turnId -> { root, lastNode }
-  items: new Map(),   // itemId -> { node, kind, textEl, text }
-  approvals: new Map(),
   seq: 1,
   pending: new Map(),
   stick: true,
@@ -36,38 +34,97 @@ const state = {
 
 /* --------------------------------------------------------- script engine */
 
-const noteHooks = [];
 const host = createHost({
   state,
   call: (method, params) => call(method, params, 120000),
   toast: (m) => toast(m),
   onLog: (line) => { window.dispatchEvent(new CustomEvent('script-log', { detail: line })); },
-  onNote: (fn) => { noteHooks.push(fn); },
   switchThread: (id) => adoptThread(id),
 });
 let scripts = loadScripts();
 
-function adoptThread(id) {
-  state.threadId = id;
-  state.turnId = null;
-  state.turns.clear();
-  state.items.clear();
-  state.usage = null;
-  state.turnCount = 0;
-  state.lastAgentText = null;
-  $('#stream').innerHTML = '';
-  renderEmpty();
+// Keep background rendering offscreen, without sharing item IDs or pending
+// user blocks. This is a page cache, not durable history.
+const views = new Map();
+const evictedViews = new Set();
+let renderingView = null;
+function view(id = state.threadId) {
+  if (!views.has(id)) {
+    const root = el('div', 'session-stream');
+    root.dataset.threadId = id ?? '';
+    root.hidden = id !== state.threadId;
+    $('#stream').appendChild(root);
+    views.set(id, { root, turns: new Map(), items: new Map(), approvals: new Map(), pendingTurn: null, lastTurn: null, scrollTop: 0, stick: true });
+    if (evictedViews.delete(id)) root.appendChild(el('div', 'empty', '本页会话缓存已释放，仅显示后续消息。'));
+    while (views.size > 16) {
+      const old = [...views.keys()].find(key => key !== state.threadId && key !== id);
+      if (old === undefined) break;
+      views.get(old).root.remove();
+      views.delete(old);
+      evictedViews.add(old);
+      if (evictedViews.size > 128) evictedViews.delete(evictedViews.values().next().value);
+    }
+  }
+  return views.get(id);
+}
+const paintView = () => renderingView ?? view();
+function paintIn(id, fn) {
+  const previous = renderingView;
+  renderingView = view(id);
+  try { return fn(); } finally { renderingView = previous; }
 }
 
+function adoptThread(id) {
+  const previous = views.get(state.threadId);
+  if (previous) {
+    previous.scrollTop = $('#stream').scrollTop;
+    previous.stick = state.stick;
+  }
+  if (state.threadId) {
+    const { cwd, model, effort } = state;
+    Object.assign(host.session(state.threadId), { cwd, model, effort });
+  }
+  state.threadId = id;
+  const session = id ? host.session(id) : { cwd: state.cwd, model: state.model, effort: state.effort };
+  state.cwd = session.cwd ?? null;
+  if (session.model) {
+    const model = state.models.find(m => (m.id || m.model) === session.model);
+    pickModel(model ?? { id: session.model });
+  } else {
+    state.model = null;
+    state.efforts = [];
+    $('#modelLabel').textContent = '选择模型';
+    $('#effortBtn').hidden = true;
+  }
+  state.effort = session.effort ?? null;
+  $('#effortLabel').textContent = state.effort ?? '';
+  state.turnId = session.turnId ?? null;
+  state.usage = session.usage ?? null;
+  state.turnCount = session.turnCount ?? 0;
+  state.lastAgentText = session.lastAgentText ?? null;
+  state.lastError = session.lastError ?? null;
+  state.lastEvent = null;
+  syncSendButton();
+  const selected = view(id);
+  for (const cached of views.values()) cached.root.hidden = cached !== selected;
+  state.stick = selected.stick;
+  $('#stream').scrollTop = selected.scrollTop;
+  if (!selected.root.children.length) renderEmpty();
+}
+
+let handingOff = false;
 function fireScripts(method, params) {
   state.lastEvent = { method, params };
-  for (const fn of noteHooks.slice()) { try { fn(method, params); } catch {} }
   for (const s of scripts) {
     if (!s.enabled || s.trigger !== method) continue;
-    host.run(s.code, s.name).then((r) => {
+    // The summary and takeover themselves emit turn/completed.
+    const handoff = s.id === 'auto-handoff';
+    if (handoff && (handingOff || params.turn?.status !== 'completed')) continue;
+    if (handoff) handingOff = true;
+    host.run(s.code, s.name, state.lastEvent).then((r) => {
       if (!r.ok) toast(`${s.name}：${r.error}`);
       window.dispatchEvent(new CustomEvent('script-ran', { detail: { script: s, result: r } }));
-    });
+    }).catch(e => toast(e.message)).finally(() => { if (handoff) handingOff = false; });
   }
 }
 
@@ -93,6 +150,7 @@ function connect() {
   };
 
   ws.onclose = () => {
+    disconnectScripts();
     state.connected = false;
     setStatus('连接断开，重连中…', 'dead');
     setTimeout(connect, 1200);
@@ -101,10 +159,17 @@ function connect() {
   ws.onerror = () => {};
 
   ws.onmessage = (ev) => {
+    if (state.ws !== ws) return;
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     route(msg);
   };
+}
+
+function disconnectScripts() {
+  host.disconnect();
+  for (const p of state.pending.values()) p.reject(new Error('连接中断，请核对执行结果'));
+  state.pending.clear();
 }
 
 function call(method, params, timeoutMs) {
@@ -135,27 +200,48 @@ function route(msg) {
   }
   if (msg.type === 'bridge') {
     if (msg.state === 'started') setStatus('已连接', 'live');
-    if (msg.state === 'exited') setStatus('后端已退出', 'dead');
+    if (msg.state === 'exited') {
+      disconnectScripts();
+      setStatus('后端已退出', 'dead');
+    }
     return;
   }
-  if (msg.type === 'request') { onServerRequest(msg); return; }
-  if (msg.type === 'note') { onNote(msg.method, msg.params || {}); }
+  if (msg.type === 'request') {
+    const id = threadOf(msg.params || {});
+    if (!id) { toast('收到缺少会话来源的审批，请核对后端'); return; }
+    paintIn(id, () => onServerRequest(msg));
+    return;
+  }
+  if (msg.type === 'note') onNote(msg.method, msg.params || {}, msg.replay === true, msg.eventId);
 }
 
 /* ---------------------------------------------------------------- notes */
 
-function onNote(method, p) {
-  if (method === 'item/completed' && p?.item?.type === 'agentMessage' && typeof p.item.text === 'string') {
-    state.lastAgentText = p.item.text;
+function onNote(method, p, replay, eventId) {
+  if (!host.acceptNote(method, p, replay, eventId)) return;
+  const id = threadOf(p);
+  if (replay && !state.threadId && id) adoptThread(id);
+  // Paint every session into its own container; only the selection can affect
+  // foreground controls and script triggers.
+  if (method === 'item/started' || method === 'item/completed') {
+    if (id) paintIn(id, () => upsertItem(p.item, p.turnId, method === 'item/started'));
+  } else if (method === 'item/reasoning/textDelta' || method === 'item/agentMessage/delta') {
+    if (id) paintIn(id, () => appendDelta(p.itemId, p.delta, method === 'item/reasoning/textDelta' ? 'reasoning' : 'agent'));
   }
-  if (method === 'error') {
-    state.lastError = p?.error || null;
+  // All sessions reach their waiting scripts. Only the selected one changes
+  // controls or runs foreground triggers; thread/started never steals focus.
+  if (id && id !== state.threadId) return;
+  if (id) {
+    const s = host.session(id);
+    state.turnId = s.turnId;
+    state.usage = s.usage;
+    state.lastAgentText = s.lastAgentText;
+    state.turnCount = s.turnCount;
+    state.lastError = s.lastError;
+  } else if (method === 'error') {
+    state.lastError = p.error ?? null;
   }
-  if (method === 'turn/completed') {
-    state.turnCount += 1;
-    if (p?.turn?.error) state.lastError = p.turn.error;
-  }
-  fireScripts(method, p);
+  if (!replay && !(method === 'turn/completed' && state.turnId)) fireScripts(method, p);
   switch (method) {
     case 'turn/started':
       state.turnId = p.turn?.id || state.turnId;
@@ -164,7 +250,7 @@ function onNote(method, p) {
       break;
 
     case 'turn/completed':
-      state.turnId = null;
+      if (state.turnId) break;
       setStatus('空闲', 'live');
       syncSendButton();
       break;
@@ -172,30 +258,6 @@ function onNote(method, p) {
     case 'thread/status/changed':
       if (p.status?.type === 'active') setStatus('思考中…', 'busy');
       else if (p.status?.type === 'idle') { setStatus('空闲', 'live'); }
-      break;
-
-    case 'item/started':
-      upsertItem(p.item, p.turnId, true);
-      break;
-
-    case 'item/completed':
-      upsertItem(p.item, p.turnId, false);
-      break;
-
-    case 'item/reasoning/textDelta':
-      appendDelta(p.itemId, p.delta, 'reasoning');
-      break;
-
-    case 'item/agentMessage/delta':
-      appendDelta(p.itemId, p.delta, 'agent');
-      break;
-
-    case 'thread/tokenUsage/updated':
-      state.usage = p.tokenUsage;
-      break;
-
-    case 'thread/started':
-      if (p.thread?.id) state.threadId = p.thread.id;
       break;
 
     default:
@@ -206,46 +268,49 @@ function onNote(method, p) {
 /* ------------------------------------------------------------- rendering */
 
 function turnRoot(turnId) {
+  const current = paintView();
   // An unknown turnId means "continue the block the user just started";
   // otherwise adopt that pending block under the real id so the question and
   // its answer stay in one visual group.
-  if (turnId && state.turns.has(turnId)) {
-    state.lastTurn = state.turns.get(turnId);
-    return state.lastTurn;
+  if (turnId && current.turns.has(turnId)) {
+    current.lastTurn = current.turns.get(turnId);
+    return current.lastTurn;
   }
   if (!turnId) {
-    if (state.pendingTurn) return state.pendingTurn;
-    if (state.lastTurn) return state.lastTurn;
+    if (current.pendingTurn) return current.pendingTurn;
+    if (current.lastTurn) return current.lastTurn;
   }
 
-  let t = state.pendingTurn;
+  let t = current.pendingTurn;
   if (!t) {
     const root = el('div', 'turn');
-    $('#stream').appendChild(root);
-    const empty = $('#stream .empty');
+    current.root.appendChild(root);
+    const empty = current.root.querySelector('.empty');
     if (empty) empty.remove();
     t = { root };
   }
-  state.pendingTurn = null;
-  if (turnId) state.turns.set(turnId, t);
-  state.lastTurn = t;
+  current.pendingTurn = null;
+  if (turnId) current.turns.set(turnId, t);
+  current.lastTurn = t;
   return t;
 }
 
 function newTurnBlock() {
+  const current = paintView();
   const root = el('div', 'turn');
-  $('#stream').appendChild(root);
-  const empty = $('#stream .empty');
+  current.root.appendChild(root);
+  const empty = current.root.querySelector('.empty');
   if (empty) empty.remove();
   const t = { root };
-  state.pendingTurn = t;
+  current.pendingTurn = t;
   return t;
 }
 
 
 function upsertItem(item, turnId, starting) {
   if (!item || !item.id) return;
-  const existing = state.items.get(item.id);
+  const items = paintView().items;
+  const existing = items.get(item.id);
 
   if (item.type === 'userMessage') {
     if (existing) return;
@@ -253,7 +318,7 @@ function upsertItem(item, turnId, starting) {
     const body = el('div', 'body', textOf(item.content));
     wrap.appendChild(body);
     turnRoot(turnId).root.appendChild(wrap);
-    state.items.set(item.id, { node: wrap, kind: 'user' });
+    items.set(item.id, { node: wrap, kind: 'user' });
     scrollIfNeeded();
     return;
   }
@@ -275,7 +340,7 @@ function upsertItem(item, turnId, starting) {
     body.textContent = text;
     wrap.append(sum, body);
     turnRoot(turnId).root.appendChild(wrap);
-    state.items.set(item.id, { node: wrap, kind: 'reasoning', textEl: body, text, summary: sum });
+    items.set(item.id, { node: wrap, kind: 'reasoning', textEl: body, text, summary: sum });
     scrollIfNeeded();
     return;
   }
@@ -294,7 +359,7 @@ function upsertItem(item, turnId, starting) {
     body.innerHTML = md(item.text || '');
     wrap.appendChild(body);
     turnRoot(turnId).root.appendChild(wrap);
-    state.items.set(item.id, { node: wrap, kind: 'agent', textEl: body, text: item.text || '' });
+    items.set(item.id, { node: wrap, kind: 'agent', textEl: body, text: item.text || '' });
     scrollIfNeeded();
     return;
   }
@@ -307,7 +372,7 @@ function upsertItem(item, turnId, starting) {
   const card = renderTool(item, turnId);
   if (card) {
     turnRoot(turnId).root.appendChild(card.node);
-    state.items.set(item.id, card);
+    items.set(item.id, card);
     scrollIfNeeded();
   }
 }
@@ -393,12 +458,12 @@ function detailFor(kind, item) {
 
 function appendDelta(itemId, delta, kind) {
   if (!itemId || !delta) return;
-  let rec = state.items.get(itemId);
+  let rec = paintView().items.get(itemId);
   if (!rec) {
     // delta arrived before item/started (fast streams) — create a stub
     const type = kind === 'reasoning' ? 'reasoning' : 'agentMessage';
     upsertItem({ id: itemId, type, content: [], text: '' }, null, true);
-    rec = state.items.get(itemId);
+    rec = paintView().items.get(itemId);
     if (!rec) return;
   }
   rec.text = (rec.text || '') + delta;
@@ -414,10 +479,14 @@ function appendDelta(itemId, delta, kind) {
 /* ------------------------------------------------------------- approvals */
 
 function onServerRequest(msg) {
+  const current = paintView();
+  const key = `${msg.backendId ?? ''}:${msg.id}`;
+  if (current.approvals.has(key)) return;
   const method = msg.method || '';
   if (method.includes('requestUserInput')) return renderUserInput(msg);
 
   const box = el('div', 'approval');
+  box.appendChild(el('div', 'source', `会话 ${threadOf(msg.params || {})} · 回合 ${msg.params?.turnId ?? '未知'}`));
   const t = el('div', 'title', method.includes('fileChange') ? '要修改文件，确认吗？' : '要执行命令，确认吗？');
   const d = el('div', 'detail', prettyParams(msg.params));
   const row = el('div', 'row');
@@ -425,7 +494,7 @@ function onServerRequest(msg) {
   const no = el('button', 'danger', '拒绝');
 
   const finish = (decision) => {
-    state.ws.send(JSON.stringify({ type: 'respond', id: msg.id, result: { decision } }));
+    state.ws.send(JSON.stringify({ type: 'respond', id: msg.id, backendId: msg.backendId, result: { decision } }));
     box.classList.add('done');
     d.appendChild(el('div', 'state', decision === 'accept' ? '✓ 已允许' : '✕ 已拒绝'));
   };
@@ -434,8 +503,8 @@ function onServerRequest(msg) {
 
   row.append(ok, no);
   box.append(t, d, row);
-  turnRoot(state.turnId).root.appendChild(box);
-  state.approvals.set(msg.id, box);
+  turnRoot(msg.params?.turnId).root.appendChild(box);
+  current.approvals.set(key, box);
   scrollIfNeeded();
 }
 
@@ -443,11 +512,12 @@ function onServerRequest(msg) {
 function renderUserInput(msg) {
   const questions = msg.params?.questions || [];
   const box = el('div', 'approval');
+  box.appendChild(el('div', 'source', `会话 ${threadOf(msg.params || {})} · 回合 ${msg.params?.turnId ?? '未知'}`));
   box.appendChild(el('div', 'title', '需要你回答'));
   const answers = {};
 
   const submitAll = () => {
-    state.ws.send(JSON.stringify({ type: 'respond', id: msg.id, result: { answers } }));
+    state.ws.send(JSON.stringify({ type: 'respond', id: msg.id, backendId: msg.backendId, result: { answers } }));
     box.classList.add('done');
     box.appendChild(el('div', 'state', '✓ 已提交'));
   };
@@ -494,7 +564,8 @@ function renderUserInput(msg) {
   row.appendChild(go);
   box.appendChild(row);
 
-  turnRoot(state.turnId).root.appendChild(box);
+  turnRoot(msg.params?.turnId).root.appendChild(box);
+  paintView().approvals.set(`${msg.backendId ?? ''}:${msg.id}`, box);
   scrollIfNeeded();
   return box;
 }
@@ -559,28 +630,31 @@ async function submit() {
 
   try {
     if (!state.threadId) await startThread();
+    const threadId = state.threadId;
     if (busy) {
       try {
         await call('turn/steer', {
-          threadId: state.threadId,
+          threadId,
           expectedTurnId: state.turnId,
           input: [{ type: 'text', text }],
         });
         return;
       } catch (e) {
         // stale turn id (the classic "no active turn to steer") — fall through
-        if (!/no active turn|not found|stale/i.test(e.message)) throw e;
-        state.turnId = null;
+        if (state.threadId !== threadId || !/no active turn|not found|stale/i.test(e.message)) throw e;
+        host.session(threadId).turnId = state.turnId = null;
       }
     }
     const res = await call('turn/start', {
-      threadId: state.threadId,
+      threadId,
       input: [{ type: 'text', text }],
       model: state.model || undefined,
       effort: state.effort || undefined,
       cwd: state.cwd || undefined,
     });
-    if (res?.turn?.id) state.turnId = res.turn.id;
+    if (threadId === state.threadId && res?.turn?.id && !host.session(threadId).completed.has(res.turn.id)) {
+      host.session(threadId).turnId = state.turnId = res.turn.id;
+    }
     syncSendButton();
   } catch (e) {
     toast(e.message);
@@ -589,15 +663,18 @@ async function submit() {
 
 async function stopTurn() {
   if (!state.turnId) return;
-  const turnId = state.turnId;
+  const { threadId, turnId } = state;
   try {
-    await call('turn/interrupt', { threadId: state.threadId, turnId });
-    setStatus('已中断', 'live');
+    await call('turn/interrupt', { threadId, turnId });
+    const session = host.session(threadId);
+    if (session.turnId === turnId) session.turnId = null;
+    if (state.threadId === threadId && state.turnId === turnId) {
+      state.turnId = null;
+      setStatus('已中断', 'live');
+      syncSendButton();
+    }
   } catch (e) {
     toast('中断失败：' + e.message);
-  } finally {
-    state.turnId = null;
-    syncSendButton();
   }
 }
 
@@ -612,12 +689,26 @@ function pushUser(text) {
 /* ------------------------------------------------------------- thread/setup */
 
 async function startThread() {
+  const config = { model: state.model, effort: state.effort, cwd: state.cwd };
   const res = await call('thread/start', {
-    cwd: state.cwd || undefined,
-    model: state.model || undefined,
-    config: state.effort ? { model_reasoning_effort: state.effort } : undefined,
+    cwd: config.cwd || undefined,
+    model: config.model || undefined,
+    config: config.effort ? { model_reasoning_effort: config.effort } : undefined,
   });
-  state.threadId = res?.thread?.id || null;
+  const id = res?.thread?.id;
+  if (!id) throw new Error('未收到新会话 ID');
+  Object.assign(host.session(id), config);
+  if (state.threadId) adoptThread(id);
+  else {
+    // Preserve the first pending user message and its rendering indexes.
+    const pending = views.get(null);
+    if (pending) {
+      views.delete(null);
+      views.set(id, pending);
+      pending.root.dataset.threadId = id;
+    }
+    state.threadId = id;
+  }
   if (res?.thread?.environments?.[0]?.cwd) state.cwd = res.thread.environments[0].cwd;
 }
 
@@ -722,6 +813,7 @@ function nearBottom() {
 }
 
 function scrollIfNeeded(force) {
+  if (renderingView && renderingView !== views.get(state.threadId)) return;
   if (force || state.stick) {
     const s = $('#stream');
     requestAnimationFrame(() => { s.scrollTop = s.scrollHeight; });
@@ -754,12 +846,7 @@ $('#menu').addEventListener('click', async (e) => {
   if (!act) return;
   $('#menu').hidden = true;
   if (act === 'newThread') {
-    state.threadId = null;
-    state.turnId = null;
-    state.turns.clear();
-    state.items.clear();
-    $('#stream').innerHTML = '';
-    renderEmpty();
+    adoptThread(null);
     try { await startThread(); toast('新会话已就绪'); } catch (err) { toast(err.message); }
   }
   if (act === 'usage') {
@@ -778,7 +865,7 @@ $('#stream').addEventListener('scroll', () => {
 function renderEmpty() {
   const e = el('div', 'empty');
   e.innerHTML = '<span class="big">说点什么</span>codex 在本机 Termux 里跑，模型走 ~/.codex/config.toml';
-  $('#stream').appendChild(e);
+  paintView().root.appendChild(e);
 }
 
 connect();

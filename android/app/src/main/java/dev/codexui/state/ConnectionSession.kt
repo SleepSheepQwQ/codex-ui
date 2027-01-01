@@ -45,6 +45,13 @@ internal class ConnectionSession(
     private val backoff: (Int) -> Long = ::retryDelayMs,
     private val loadChoices: (String) -> Map<String, ThreadChoice> = { emptyMap() },
     private val saveChoice: (String, String, ThreadChoice?) -> Unit = { _, _, _ -> },
+    private val onSessionEvent: (CodexEvent) -> Unit = {},
+    private val onInvalidated: () -> Unit = {},
+    private val onSelected: (ConversationState) -> Unit = {},
+    private val onCreated: (CodexAction.ThreadSelected) -> Unit = {},
+    private val onRemoved: (String) -> Unit = {},
+    private val isThreadInFlight: (String) -> Boolean = { false },
+    private val onTurnSelected: (CodexAction.TurnSelected) -> Unit = {},
 ) {
     private val backend = SupervisorJob(owner.coroutineContext[Job])
     val scope = CoroutineScope(owner.coroutineContext + backend)
@@ -107,6 +114,7 @@ internal class ConnectionSession(
     }
 
     private fun abandonSocket() {
+        onInvalidated()
         timer?.cancel()
         timer = null
         backend.cancelChildren()
@@ -122,7 +130,8 @@ internal class ConnectionSession(
         token = null
         sending = false
         state.value = ConversationState(
-            endpoint = state.value.endpoint, deliveryUncertain = uncertain, newThreads = state.value.newThreads,
+            endpoint = state.value.endpoint, deliveryUncertain = uncertain || state.value.deliveryUncertain,
+            newThreads = state.value.newThreads,
         )
     }
 
@@ -134,7 +143,7 @@ internal class ConnectionSession(
         if (!retry) token = null
         state.update {
             CodexReducer.reduce(it, CodexAction.ConnectionLost(reason)).copy(
-                deliveryUncertain = uncertain,
+                deliveryUncertain = uncertain || it.deliveryUncertain,
                 connection = if (retry) ConnectionStatus.RECONNECTING else ConnectionStatus.ERROR,
                 connectionMessage = if (retryable && !retry) "$reason。重试次数已达上限，请手动连接。" else reason,
             )
@@ -184,7 +193,15 @@ internal class ConnectionSession(
                     val id = event.params.text("threadId") ?: return
                     removed(id, if (event.method == "thread/deleted") ThreadOperation.DELETE
                         else ThreadOperation.ARCHIVE)
+                    onSessionEvent(event)
                     return
+                }
+                // Only the opening thread (and unscoped sync traffic) needs
+                // reconciliation. Other threads must keep their live observers.
+                val sync = opening
+                if (state.value.connection == ConnectionStatus.CONNECTED &&
+                    (sync == null || event.threadId != null && event.threadId != sync.threadId)) {
+                    onSessionEvent(event)
                 }
                 if (event.method == "serverRequest/resolved") {
                     reduce(CodexAction.Notification(event))
@@ -232,7 +249,7 @@ internal class ConnectionSession(
         if (client.state.value == SocketState.READY) onReady()
     }
 
-    suspend fun start(options: ConversationState = state.value): String {
+    suspend fun start(options: ConversationState = state.value, background: Boolean = false): String {
         val current = state.value
         check(current.connection == ConnectionStatus.CONNECTED && !current.creatingThread &&
             !current.batchRunning && !current.pendingChoice) {
@@ -245,7 +262,17 @@ internal class ConnectionSession(
             val selection = chat.start(options)
             currentCoroutineContext().ensureActive()
             check(removedDuringStart === removed && selection.threadId !in removed) { "新建会话已移除" }
-            select(selection)
+            if (background) {
+                val created = selection.createdThread
+                state.update {
+                    if (created == null || it.allThreads.any { thread -> thread.id == created.id }) it
+                    else it.copy(newThreads = listOf(created) + it.newThreads)
+                }
+                selection.model?.let {
+                    rememberChoice(selection.threadId, ThreadChoice(it, selection.effort))
+                }
+            } else select(selection)
+            onCreated(selection)
             return selection.threadId
         } finally {
             if (removedDuringStart === removed) {
@@ -259,18 +286,23 @@ internal class ConnectionSession(
         reduce(selection)
         saveThread(state.value.endpoint, selection.threadId)
         selection.model?.let { configure(selection.threadId, ThreadChoice(it, selection.effort)) }
+        onSelected(state.value)
     }
 
-    fun configure(id: String?, choice: ThreadChoice) {
+    private fun rememberChoice(id: String?, choice: ThreadChoice, updateSelection: Boolean = false) {
         val current = state.value
         val validated = choice.availableIn(current.models) ?: return
         if (choice.effort != null && choice.effort != validated.effort) return
         if (id != null) saveChoice(current.endpoint, id, validated)
         state.update {
             val updated = if (id == null) it else it.copy(threadChoices = it.threadChoices + (id to validated))
-            if (it.threadId == id) updated.copy(model = validated.model, effort = validated.effort)
+            if (updateSelection && it.threadId == id) updated.copy(model = validated.model, effort = validated.effort)
             else updated
         }
+    }
+
+    fun configure(id: String?, choice: ThreadChoice) {
+        rememberChoice(id, choice, updateSelection = true)
     }
 
     private fun removed(id: String, operation: ThreadOperation) {
@@ -284,6 +316,7 @@ internal class ConnectionSession(
             saveChoice(current.endpoint, id, null)
         }
         reduce(CodexAction.ThreadRemoved(id, operation))
+        onRemoved(id)
     }
 
     suspend fun loadThreads(cursor: String?) {
@@ -352,6 +385,7 @@ internal class ConnectionSession(
 
     suspend fun removeThread(id: String, operation: ThreadOperation) {
         val current = state.value
+        check(!isThreadInFlight(id)) { "请先结束目标会话并核对发送结果" }
         check(current.threadId != id || !current.busy && !current.deliveryUncertain && !sending) {
             "请先结束回合并核对发送结果"
         }
@@ -369,6 +403,7 @@ internal class ConnectionSession(
             check(opening === sync) { "会话已移除或切换，请重新选择" }
             state.update { sync.restore(it, selected.copy(cwd = selected.cwd ?: cwd)) }
             saveThread(state.value.endpoint, id)
+            onSelected(state.value)
         } finally {
             if (opening === sync) opening = null
         }
@@ -411,6 +446,7 @@ internal class ConnectionSession(
             sending = false
         }
         currentCoroutineContext().ensureActive()
+        onTurnSelected(sent)
         reduce(sent)
         onSent()
     }
