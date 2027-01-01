@@ -424,7 +424,7 @@ class CodexViewModel(
             try {
                 connection.resume(fork.id, fork.cwd)
             } catch (failure: Exception) {
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 throw IllegalStateException("分叉已创建（${fork.id}），但打开失败；请从会话列表核对，不要重复分叉。", failure)
             }
             historyJob?.cancel()
