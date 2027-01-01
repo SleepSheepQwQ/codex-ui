@@ -97,12 +97,19 @@ def trace_summary(n, stack_lines, starts, idle, intended, wait):
             f"captured={captured} inWait={inside} uncertain={uncertain} {hits}")
 
 
-def summarize(reports, samples, *, require_traces=False, require_pairs=False):
+def verify_reports(reports, *, require_real_clock=False):
     cases = [case for root in reports for case in root.iter("testcase")]
-    if (len(cases) != 1 or cases[0].get("classname") != "dev.codexui.LongChatBaselineTest"
-            or cases[0].get("name") != "streamingWithOpenLogs"
-            or any(cases[0].find(tag) is not None for tag in ("skipped", "error", "failure"))):
-        raise ValueError("Expected exactly one passing long-chat test")
+    expected = [("dev.codexui.LongChatBaselineTest", "streamingWithOpenLogs")]
+    if require_real_clock:
+        expected.append(("dev.codexui.LongChatRealClockTest", "streamingWithRealFrames"))
+    actual = [(case.get("classname"), case.get("name")) for case in cases]
+    if (len(actual) != len(expected) or set(actual) != set(expected)
+            or any(case.find(tag) is not None for case in cases for tag in ("skipped", "error", "failure"))):
+        raise ValueError(f"Expected exactly these passing long-chat tests: {expected}")
+
+
+def summarize(reports, samples, *, require_traces=False, require_pairs=False, require_real_clock=False):
+    verify_reports(reports, require_real_clock=require_real_clock)
 
     header, *lines = samples.splitlines()
     if not re.fullmatch(r"build=performance hz=[1-9]\d*(?:\.\d+)? rows=1000 logs=30 deltas=600", header):
@@ -168,5 +175,5 @@ if __name__ == "__main__":
     reports = (root / "androidTest-results/connected/performance").rglob("TEST-*.xml")
     sample, = (root / "connected_android_test_additional_output").rglob("long-chat.txt")
     for result in summarize([ET.parse(path) for path in reports], sample.read_text(),
-                            require_traces=True, require_pairs=True):
+                            require_traces=True, require_pairs=True, require_real_clock=True):
         print(result)

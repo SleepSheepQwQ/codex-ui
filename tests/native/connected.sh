@@ -83,6 +83,8 @@ PY
 # Keep the complete Instant run and its APK pair intact. Sample only the
 # isolated, non-debuggable Perf target. Require paired data, not a speed gate.
 python3 -B ../tests/native/test_long_chat.py
+python3 -B ../tests/native/test_real_clock.py
 gradle -PcodexPreview=perf connectedPerformanceAndroidTest --no-daemon \
-    '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.LongChatBaselineTest'
+    '-Pandroid.testInstrumentationRunnerArguments.class=dev.codexui.LongChatBaselineTest,dev.codexui.LongChatRealClockTest'
 python3 -B ../tests/native/long_chat.py | tee -a stream-metrics.txt
+python3 -B ../tests/native/real_clock.py | tee -a stream-metrics.txt
