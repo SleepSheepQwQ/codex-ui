@@ -92,6 +92,13 @@ import dev.codexui.ui.settings.touchTarget
 import dev.codexui.ui.settings.PluginPage
 import dev.codexui.ui.tasks.TaskBoardPage
 
+private data class GoalConfirmation(
+    val action: CommandAction,
+    val draft: TextFieldValue,
+    val threadId: String?,
+    val connection: Long,
+)
+
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
     AppDisplay { openDisplay -> AppContent(viewModel, openDisplay) }
@@ -128,6 +135,8 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
     var bearerToken by remember { mutableStateOf("") }
     var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var commandDialog by remember { mutableStateOf<SlashCommand?>(null) }
+    var goalConfirmation by remember { mutableStateOf<GoalConfirmation?>(null) }
+    var goalResult by remember { mutableStateOf<String?>(null) }
     var destination by rememberSaveable { mutableStateOf(AppDestination.CHAT) }
     // Keep the active chat's position and open details while another page is shown.
     // Read-only previews own a separate state, even for the same thread.
@@ -161,6 +170,47 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         CommandDialog(command, state, state.connection.label) { commandDialog = null }
     }
 
+    fun runGoal(action: CommandAction, original: TextFieldValue, threadId: String?, connection: Long) {
+        viewModel.runGoal(
+            operation = (action.goalOperation ?: GoalOperation.GET).name,
+            objective = action.argument,
+            expectedThreadId = threadId,
+            expectedConnection = connection,
+        ) { message ->
+            if (draft == original) draft = TextFieldValue()
+            goalResult = message
+        }
+    }
+
+    goalConfirmation?.let { confirmation ->
+        InstantAlertDialog(
+            onDismissRequest = { goalConfirmation = null },
+            title = { Text("确认目标操作") },
+            text = { Text("设置或恢复目标后，后端可能自动持续执行，直到目标完成或暂停。不会自动批准权限请求。\n\n" +
+                if (confirmation.action.goalOperation == GoalOperation.SET) confirmation.action.argument else "恢复当前会话目标") },
+            confirmButton = {
+                TextButton(onClick = {
+                    goalConfirmation = null
+                    if (draft == confirmation.draft &&
+                        viewModel.commandConnection == confirmation.connection &&
+                        viewModel.state.value.threadId == confirmation.threadId &&
+                        commandMenu(draft.text, viewModel.state.value)?.action == confirmation.action) {
+                        runGoal(confirmation.action, confirmation.draft, confirmation.threadId, confirmation.connection)
+                    }
+                }) { Text("确认执行") }
+            },
+            dismissButton = { TextButton(onClick = { goalConfirmation = null }) { Text("取消") } },
+        )
+    }
+    goalResult?.let { message ->
+        InstantAlertDialog(
+            onDismissRequest = { goalResult = null },
+            title = { Text("目标") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(message) } },
+            confirmButton = { TextButton(onClick = { goalResult = null }) { Text("关闭") } },
+        )
+    }
+
     fun executeCommand(action: CommandAction) {
         // Recheck the live catalog and connection before dispatching a UI event.
         if (commandMenu(draft.text, viewModel.state.value)?.action != action) return
@@ -176,6 +226,27 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
             SlashCommand.DISPLAY -> openDisplay()
             SlashCommand.CONNECT -> destination = AppDestination.CONNECTION
             SlashCommand.PLUGINS -> destination = AppDestination.PLUGINS
+            SlashCommand.TASKS -> destination = AppDestination.TASKS
+            SlashCommand.AGENTS, SlashCommand.SUBAGENTS -> {
+                destination = AppDestination.HISTORY
+                viewModel.refreshThreads()
+            }
+            SlashCommand.GOAL -> {
+                val current = viewModel.state.value
+                if (action.goalOperation == GoalOperation.SET || action.goalOperation == GoalOperation.RESUME) {
+                    goalConfirmation = GoalConfirmation(action, draft, current.threadId, viewModel.commandConnection)
+                } else {
+                    runGoal(action, draft, current.threadId, viewModel.commandConnection)
+                }
+                return
+            }
+            SlashCommand.COMPACT, SlashCommand.FORK -> {
+                val original = draft
+                val completed = { if (draft == original) draft = TextFieldValue() }
+                if (action.command == SlashCommand.COMPACT) viewModel.compact(completed)
+                else viewModel.fork(completed)
+                return
+            }
             SlashCommand.DEMO -> showDemo = true
             SlashCommand.STATUS, SlashCommand.HELP -> commandDialog = action.command
         }
@@ -375,7 +446,8 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                     ) else Notice("连接 app-server 后才能查看历史会话。", NoticeTone.INFO, noticePadding)
                     AppDestination.CHAT -> {
                         Sized(Element.USAGE) { UsageSummary(state) }
-                        Conversation(state, onOlder = viewModel::olderTurns, reading = chatReading)
+                        Conversation(state, onOlder = viewModel::olderTurns, reading = chatReading,
+                            onOpenThread = viewModel::openCollaborationThread)
                     }
                 }
             }

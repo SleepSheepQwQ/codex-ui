@@ -100,6 +100,7 @@ internal fun Conversation(
     onOlder: (() -> Unit)? = null,
     reading: ConversationReadingState = rememberConversationReadingState(state),
     parse: (String) -> List<ReplyBlock> = ::parseReply,
+    onOpenThread: ((String, String) -> Unit)? = null,
 ) = key(state.endpoint, state.threadId) {
     val renderer = remember(parse) { ReplyRenderer(parse) }
     val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
@@ -143,7 +144,7 @@ internal fun Conversation(
                     }
                     for (segment in segments) {
                         if (expansion.shows(segment)) for (item in segment.items) {
-                            key(item.key) { ActivityDetail(item, visibleOutputs) }
+                            key(item.key) { ActivityDetail(item, visibleOutputs, onOpenThread) }
                         }
                     }
                 }
@@ -322,6 +323,7 @@ private fun activityRedText(): Color = Color(0xFF8C1D2B)
 internal fun ActivityDetail(
     item: StreamItem,
     visibleOutputs: MutableMap<String, Boolean>,
+    onOpenThread: ((String, String) -> Unit)? = null,
 ) = Sized(item.activityElement ?: Element.TOOLS) {
     val colors = MaterialTheme.colorScheme
     val status = item.activityStatus
@@ -338,6 +340,15 @@ internal fun ActivityDetail(
             if (item.text.isNotEmpty()) SelectionContainer {
                 Text(item.text, style = MaterialTheme.typography.bodySmall,
                     fontFamily = if (item.type == "commandExecution") FontFamily.Monospace else null)
+            }
+            val collaboration = item.collaboration
+            if (onOpenThread != null && collaboration?.navigationAllowed == true) {
+                collaboration.targets.forEach { target ->
+                    TextButton(
+                        onClick = { onOpenThread(item.key, target.threadId) },
+                        modifier = Modifier.testTag("collaboration:${item.key}:${target.threadId}"),
+                    ) { Text("打开子会话 · ${target.threadId}") }
+                }
             }
             if (item.output.isNotEmpty()) Sized(Element.OUTPUT) {
                 val expanded = visibleOutputs[item.key] == true

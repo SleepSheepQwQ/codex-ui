@@ -48,7 +48,9 @@ private fun JsonObject.content(key: String) =
 fun JsonObject.streamItem(turnId: String?, completed: Boolean, previous: StreamItem? = null): StreamItem? {
     val id = string("id") ?: return null
     val type = string("type") ?: previous?.type ?: "unknown"
+    val collaboration = collaborationDetails(type, previous?.collaboration)
     val body = when (type) {
+        "collabAgentToolCall", "subAgentActivity" -> collaboration?.summary
         "userMessage" -> content("content")
         "reasoning" -> content("content") ?: content("summary")
         "agentMessage", "plan" -> string("text")
@@ -70,6 +72,7 @@ fun JsonObject.streamItem(turnId: String?, completed: Boolean, previous: StreamI
         output = ((string("aggregatedOutput") ?: string("output"))?.takeIf { it.isNotEmpty() }
             ?: previous?.output.orEmpty())
             .takeLast(MAX_TOOL_OUTPUT),
+        collaboration = collaboration,
     )
 }
 

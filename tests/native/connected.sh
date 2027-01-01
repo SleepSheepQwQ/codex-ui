@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # CI only. Instrumentation runs both peers on the emulator's own loopback.
 set -euo pipefail
+preview=${CODEX_PREVIEW:-instant}
+[[ $preview == instant || $preview == agentfix ]]
+export CODEX_PREVIEW=$preview
 cd android
 [[ ${GITHUB_ACTIONS:-} == true && $(adb get-serialno) =~ ^emulator-[0-9]+$ ]]
 recording=$(adb shell mktemp /data/local/tmp/d35.XXXXXXXX | tr -d '\r')
@@ -13,7 +16,7 @@ metrics() {
     } | tee stream-metrics.txt
 }
 trap metrics EXIT
-gradle -PcodexPreview=instant "-Pandroid.testInstrumentationRunnerArguments.d35Frames=$recording" \
+gradle "-PcodexPreview=$preview" "-Pandroid.testInstrumentationRunnerArguments.d35Frames=$recording" \
     connectedDebugAndroidTest --no-daemon
 trap - EXIT
 metrics
@@ -27,6 +30,8 @@ grep -Eq '^rows=200 frames=[1-9][0-9]* p95Us=[1-9][0-9]* droppedReports=[0-9]+$'
 grep -Eq '^codeDeltas=120 parses=[1-9][0-9]* parseUs=[1-9][0-9]* elapsedMs=[0-9]+$' stream-metrics.txt
 python3 - <<'PY'
 from pathlib import Path
+import os
+import re
 from xml.etree import ElementTree
 
 required = {("dev.codexui.DirectUiTest", name) for name in (
@@ -74,6 +79,12 @@ required.update({("dev.codexui.TaskBoardUiTest", name) for name in (
 required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
 required.add(("dev.codexui.MarkdownUiTest", "wideTableScrollsTogetherAndRawModePreservesTheSource"))
+if os.environ.get("CODEX_PREVIEW") == "agentfix":
+    source = Path("app/src/androidTest/java/dev/codexui/AgentFixTest.kt").read_text()
+    names = set(re.findall(r"@Test\s+(?:public\s+)?fun\s+(\w+)\s*\(", source))
+    if not names:
+        raise SystemExit("AgentFixTest has no discoverable @Test methods")
+    required.update(("dev.codexui.AgentFixTest", name) for name in names)
 for report in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
     for case in ElementTree.parse(report).iter("testcase"):
         key = (case.get("classname"), case.get("name"))
@@ -86,6 +97,12 @@ for report in Path("app/build/outputs/androidTest-results/connected").rglob("TES
 if required:
     raise SystemExit(f"Missing passing Compose tests: {sorted(required)}")
 PY
+
+# Preserve the exact debug app/test pair from the complete agentfix suite.
+# The existing Instant workflow still runs its separate performance baseline.
+if [[ $preview == agentfix ]]; then
+    exit 0
+fi
 
 # Keep the complete Instant run and its APK pair intact. Sample only the
 # isolated, non-debuggable Perf target. Require paired data, not a speed gate.

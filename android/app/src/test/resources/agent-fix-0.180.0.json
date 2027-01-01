@@ -1,0 +1,67 @@
+{
+  "source": "根据官方 rust-v0.180.0 schema 构造，非真实会话流量；未向后端发送",
+  "version": "codex-cli 0.180.0",
+  "threadId": "11111111-1111-4111-8111-111111111111",
+  "targetThreadId": "22222222-2222-4222-8222-222222222222",
+  "events": {
+    "collabStarted": {
+      "method": "item/started",
+      "params": {
+        "threadId": "11111111-1111-4111-8111-111111111111", "turnId": "turn-example", "startedAtMs": 1000,
+        "item": {
+          "id": "collab-example", "type": "collabAgentToolCall", "tool": "spawnAgent", "status": "inProgress",
+          "senderThreadId": "11111111-1111-4111-8111-111111111111",
+          "receiverThreadIds": ["22222222-2222-4222-8222-222222222222"],
+          "agentsStates": {"22222222-2222-4222-8222-222222222222": {"status": "running"}},
+          "prompt": "检查示例文件", "model": null, "reasoningEffort": null
+        }
+      }
+    },
+    "collabCompleted": {
+      "method": "item/completed",
+      "params": {
+        "threadId": "11111111-1111-4111-8111-111111111111", "turnId": "turn-example", "completedAtMs": 2000,
+        "item": {
+          "id": "collab-example", "type": "collabAgentToolCall", "tool": "spawnAgent", "status": "completed",
+          "senderThreadId": "11111111-1111-4111-8111-111111111111",
+          "receiverThreadIds": ["22222222-2222-4222-8222-222222222222"],
+          "agentsStates": {"22222222-2222-4222-8222-222222222222": {"status": "completed", "message": "示例检查完成"}}
+        }
+      }
+    },
+    "subAgentStarted": {
+      "method": "item/started",
+      "params": {
+        "threadId": "11111111-1111-4111-8111-111111111111", "turnId": "turn-example", "startedAtMs": 1100,
+        "item": {"id": "activity-example", "type": "subAgentActivity", "agentThreadId": "22222222-2222-4222-8222-222222222222", "agentPath": "/root/example", "kind": "started"}
+      }
+    },
+    "subAgentCompleted": {
+      "method": "item/completed",
+      "params": {
+        "threadId": "11111111-1111-4111-8111-111111111111", "turnId": "turn-example", "completedAtMs": 2100,
+        "item": {"id": "activity-example", "type": "subAgentActivity", "agentThreadId": "22222222-2222-4222-8222-222222222222", "agentPath": "/root/example", "kind": "completed"}
+      }
+    }
+  },
+  "requests": {
+    "goalGet": {"id": 101, "method": "thread/goal/get", "params": {"threadId": "11111111-1111-4111-8111-111111111111"}},
+    "goalSet": {"id": 102, "method": "thread/goal/set", "params": {"threadId": "11111111-1111-4111-8111-111111111111", "origin": "user", "objective": "完成示例检查", "status": "active"}},
+    "goalPause": {"id": 103, "method": "thread/goal/set", "params": {"threadId": "11111111-1111-4111-8111-111111111111", "origin": "user", "status": "paused"}},
+    "goalResume": {"id": 104, "method": "thread/goal/set", "params": {"threadId": "11111111-1111-4111-8111-111111111111", "origin": "user", "status": "active"}},
+    "goalClear": {"id": 105, "method": "thread/goal/clear", "params": {"threadId": "11111111-1111-4111-8111-111111111111", "origin": "user"}},
+    "compact": {"id": 106, "method": "thread/compact/start", "params": {"threadId": "11111111-1111-4111-8111-111111111111"}}
+  },
+  "responses": {
+    "goalGet": {"id": 101, "result": {"goal": null}},
+    "goalSet": {"id": 102, "result": {"goal": {"threadId": "11111111-1111-4111-8111-111111111111", "objective": "完成示例检查", "status": "active", "tokenBudget": null, "tokensUsed": 0, "timeUsedSeconds": 0, "createdAt": 100, "updatedAt": 100}}},
+    "goalPause": {"id": 103, "result": {"goal": {"threadId": "11111111-1111-4111-8111-111111111111", "objective": "完成示例检查", "status": "paused", "tokenBudget": null, "tokensUsed": 20, "timeUsedSeconds": 2, "createdAt": 100, "updatedAt": 102}}},
+    "goalResume": {"id": 104, "result": {"goal": {"threadId": "11111111-1111-4111-8111-111111111111", "objective": "完成示例检查", "status": "active", "tokenBudget": null, "tokensUsed": 20, "timeUsedSeconds": 2, "createdAt": 100, "updatedAt": 103}}},
+    "goalClear": {"id": 105, "result": {"cleared": true}},
+    "compact": {"id": 106, "result": {}}
+  },
+  "notifications": {
+    "goalUpdated": {"method": "thread/goal/updated", "params": {"threadId": "11111111-1111-4111-8111-111111111111", "turnId": null, "goal": {"threadId": "11111111-1111-4111-8111-111111111111", "objective": "完成示例检查", "status": "active", "tokenBudget": null, "tokensUsed": 20, "timeUsedSeconds": 2, "createdAt": 100, "updatedAt": 103}}},
+    "goalCleared": {"method": "thread/goal/cleared", "params": {"threadId": "11111111-1111-4111-8111-111111111111"}}
+  }
+}

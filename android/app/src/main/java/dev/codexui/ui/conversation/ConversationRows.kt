@@ -9,7 +9,7 @@ internal val StreamItem.activityElement: Element?
         "commandExecution" -> Element.COMMAND
         "fileChange" -> Element.FILES
         "plan" -> Element.PLAN
-        "webSearch", "mcpToolCall", "dynamicToolCall", "collabToolCall", "imageView" -> Element.TOOLS
+        "webSearch", "mcpToolCall", "dynamicToolCall", "collabToolCall", "collabAgentToolCall", "subAgentActivity", "imageView" -> Element.TOOLS
         else -> null
     }
 
@@ -17,6 +17,8 @@ internal val StreamItem.activityLabel: String
     get() = when (type) {
         "webSearch" -> "网页搜索"
         "imageView" -> "查看图片"
+        "collabAgentToolCall" -> "子代理协作"
+        "subAgentActivity" -> "子代理活动"
         else -> activityElement?.takeUnless { it == Element.TOOLS }?.label ?: "工具调用"
     }
 

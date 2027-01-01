@@ -119,6 +119,9 @@ class CodexViewModel(
     )
     private val session = connection.scope
     private val chat = connection.chat
+    private val goals = GoalApi(client::call)
+    private val chatCommands = ChatCommandsApi(client::call)
+    internal val commandConnection: Long get() = pluginConnection
     private var threadListJob: Job? = null
     private var historyJob: Job? = null
     private val runtime = PluginRuntime()
@@ -342,6 +345,104 @@ class CodexViewModel(
             historyJob?.cancel()
             onLoaded()
         }
+    }
+
+    /** 只接受当前已解码协作项中的目标；路径、任意输入和旧连接不能触发跳转。 */
+    fun openCollaborationThread(itemKey: String, targetId: String) {
+        val parent = state.value.threadId ?: return
+        val generation = pluginConnection
+        fun allowed(): Boolean {
+            val current = state.value
+            val details = current.items[itemKey]?.collaboration ?: return false
+            return current.threadId == parent && generation == pluginConnection &&
+                details.navigationAllowed && details.targets.any { it.threadId == targetId } &&
+                (details.senderThreadId == null || details.senderThreadId == parent)
+        }
+        if (!state.value.ready || !allowed() || targetId == parent) return
+        submit {
+            check(allowed()) { "协作目标已变化，请重新选择" }
+            connection.resume(targetId)
+            historyJob?.cancel()
+        }
+    }
+
+    private fun commandThread(expectedThreadId: String?, generation: Long): String {
+        val current = state.value
+        check(generation == pluginConnection && current.threadId == expectedThreadId &&
+            !expectedThreadId.isNullOrBlank() && !current.resumeFailed && !current.deliveryUncertain) {
+            "连接或会话已变化，请重新执行命令"
+        }
+        return checkNotNull(expectedThreadId)
+    }
+
+    internal fun runGoal(
+        operation: String,
+        objective: String = "",
+        expectedThreadId: String? = state.value.threadId,
+        expectedConnection: Long = pluginConnection,
+        onSuccess: (String) -> Unit,
+    ) {
+        if (!state.value.ready) return
+        // 在设置 submitting 之前验证，避免过期的确认框占用新会话。
+        if (expectedConnection != pluginConnection || expectedThreadId != state.value.threadId) return
+        submit {
+            val id = commandThread(expectedThreadId, expectedConnection)
+            val message = when (operation) {
+                "GET" -> goals.get(id)?.description() ?: "当前对话尚未设置目标。"
+                "SET" -> goals.set(id, objective).description()
+                "PAUSE" -> goals.pause(id).description()
+                "RESUME" -> goals.resume(id).description()
+                "CLEAR" -> if (goals.clear(id)) "目标已清除。" else "当前没有可清除的目标。"
+                else -> error("未知目标操作")
+            }
+            commandThread(id, expectedConnection)
+            onSuccess(message)
+        }
+    }
+
+    internal fun compact(onSuccess: () -> Unit) {
+        val current = state.value
+        val generation = pluginConnection
+        if (!current.ready || current.busy || current.pendingChoice) return
+        submit {
+            val id = commandThread(current.threadId, generation)
+            chatCommands.compact(id)
+            commandThread(id, generation)
+            onSuccess()
+        }
+    }
+
+    internal fun fork(onSuccess: () -> Unit) {
+        val current = state.value
+        val generation = pluginConnection
+        if (!current.ready) return
+        submit {
+            val id = commandThread(current.threadId, generation)
+            val fork = chatCommands.fork(id, current.model, current.effort)
+            commandThread(id, generation)
+            _state.update { it.copy(newThreads = listOf(fork) + it.newThreads.filterNot { row -> row.id == fork.id }) }
+            try {
+                connection.resume(fork.id, fork.cwd)
+            } catch (failure: Exception) {
+                ensureActive()
+                throw IllegalStateException("分叉已创建（${fork.id}），但打开失败；请从会话列表核对，不要重复分叉。", failure)
+            }
+            historyJob?.cancel()
+            onSuccess()
+        }
+    }
+
+    private fun ThreadGoal.description(): String {
+        val label = when (status) {
+            "active" -> "进行中"
+            "paused" -> "已暂停"
+            "blocked" -> "受阻"
+            "usageLimited", "budgetLimited" -> "达到用量限制"
+            "complete" -> "已完成"
+            else -> status
+        }
+        return "$objective\n\n状态：$label\n已用 Token：$tokensUsed" +
+            (tokenBudget?.let { " / $it" } ?: "") + "\n已用时间：$timeUsedSeconds 秒"
     }
 
     fun olderTurns() {

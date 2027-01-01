@@ -1,0 +1,159 @@
+name: agent-fix-preview
+
+on:
+  push:
+    branches: [fix/agent-links-slash-goal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-fix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  schema:
+    if: github.ref == 'refs/heads/fix/agent-links-slash-goal'
+    name: agentfix-schema-0.180.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check constructed-fixture negative controls
+        run: python3 -B -m unittest discover -s tests/native -p test_agent_fix_contract.py -v
+      - name: Install the pinned CLI without repository build context
+        run: docker build --build-arg CLI_VERSION=0.180.0 -t codex-agentfix-contract - < tests/native/Dockerfile
+      - name: Validate constructed frames only, with no network or backend listener
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint python \
+            -v "$PWD/tests/native/agent_fix_contract.py:/probe/agent_fix_contract.py:ro" \
+            -v "$PWD/android/app/src/test/resources/agent-fix-0.180.0.json:/probe/fixtures.json:ro" \
+            codex-agentfix-contract -Bu /probe/agent_fix_contract.py | tee agentfix-contract.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentfix-schema-evidence
+          path: agentfix-contract.json
+          if-no-files-found: error
+
+  node:
+    if: github.ref == 'refs/heads/fix/agent-links-slash-goal'
+    name: agentfix-node-regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Syntax and complete existing Node suite
+        run: |
+          for f in server.mjs public/*.js lib/*.mjs; do node --check "$f"; done
+          npm test
+
+  jvm:
+    if: github.ref == 'refs/heads/fix/agent-links-slash-goal'
+    name: agentfix-jvm-regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Complete existing and new JVM suites on the isolated profile
+        working-directory: android
+        run: gradle -PcodexPreview=agentfix testDebugUnitTest --no-daemon
+      - name: Upload JVM evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentfix-jvm-tests
+          path: android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
+
+  emulator:
+    if: github.ref == 'refs/heads/fix/agent-links-slash-goal'
+    needs: [schema, node, jvm]
+    name: agentfix-compose-emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CODEX_PREVIEW: agentfix
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify packaging and frame-check negative controls
+        run: |
+          python3 -B tests/native/test_verify_preview.py
+          python3 -B tests/native/test_overlay_frames.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Enable hosted-runner KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the original instrumentation suite plus AgentFixTest
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          profile: pixel_5
+          disable-animations: false
+          enable-hw-keyboard: true
+          disable-spellchecker: true
+          script: bash tests/native/connected.sh
+      - name: Verify and package the exact tested APK pair
+        run: |
+          bash tests/native/package-preview.sh
+          git rev-parse HEAD > dist/agentfix/SOURCE_COMMIT
+          sha256sum android/app/src/test/resources/agent-fix-0.180.0.json > dist/agentfix/FIXTURE_SHA256
+          {
+            echo '## Agent Fix 模拟器证据（非真机验证）'
+            echo "Source: $GITHUB_SHA"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo 'Package: dev.codexui.preview.agentfix'
+            echo 'Emulator: API 34 / x86_64 / pixel_5'
+            echo '```'
+            cat dist/agentfix/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-ui-agentfix-preview
+          path: dist/agentfix/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload complete emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentfix-compose-emulator-evidence
+          path: |
+            android/app/build/outputs/androidTest-results/connected/
+            android/app/build/reports/androidTests/connected/
+            android/stream-metrics.txt
+            android/overlay-frames/
+          if-no-files-found: error

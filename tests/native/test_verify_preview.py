@@ -69,6 +69,34 @@ class PreviewTest(unittest.TestCase):
             with self.subTest(tests=tests), self.assertRaises(SystemExit):
                 self.check_pair(APP, tests)
 
+    def test_agentfix_profile_checks_its_own_pair(self):
+        app = APP.replace(".preview.instant", ".preview.agentfix").replace("UI Instant", "UI Agent Fix")
+        tests = TEST.replace(".preview.instant", ".preview.agentfix")
+        with patch("subprocess.check_output", side_effect=[app, tests, CERT, CERT]):
+            verify("analyzer", "apksigner", "app.apk", "test.apk", "agentfix")
+
+    def test_agentfix_rejects_instant_artifacts(self):
+        with patch("subprocess.check_output", return_value=APP), self.assertRaises(SystemExit):
+            verify("analyzer", "apksigner", "app.apk", "test.apk", "agentfix")
+
+    def test_agentfix_rejects_wrong_label_or_target(self):
+        app = APP.replace(".preview.instant", ".preview.agentfix").replace("UI Instant", "UI Agent Fix")
+        tests = TEST.replace(".preview.instant", ".preview.agentfix")
+        for application, instrumentation in (
+            (app.replace("UI Agent Fix", "UI Instant"), tests),
+            (app, tests.replace('targetPackage="dev.codexui.preview.agentfix"',
+                                'targetPackage="dev.codexui.preview.instant"')),
+        ):
+            with self.subTest(application=application, instrumentation=instrumentation):
+                with patch("subprocess.check_output", side_effect=[application, instrumentation]):
+                    with self.assertRaises(SystemExit):
+                        verify("analyzer", "apksigner", "app.apk", "test.apk", "agentfix")
+
+    def test_unknown_profile_is_rejected_before_tools_run(self):
+        with patch("subprocess.check_output") as run, self.assertRaises(SystemExit):
+            verify("analyzer", "apksigner", "app.apk", "test.apk", "production")
+        run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main(buffer=True)

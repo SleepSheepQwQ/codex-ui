@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,17 +71,26 @@ internal fun Composer(
     onSend: () -> Unit,
 ) {
     val menu = commandMenu(draft.text, state)
-    var dismissed by remember(draft.text) { mutableStateOf(false) }
-    var selected by remember(draft.text) { mutableIntStateOf(0) }
-    val shown = !dismissed && menu != null
+    var dismissed by remember(draft.text, draft.selection, draft.composition) { mutableStateOf(false) }
+    var selected by remember(draft.text, draft.selection, draft.composition) { mutableIntStateOf(0) }
+    val canComplete = canCompleteCommand(draft.text.length, draft.selection.start, draft.selection.end,
+        draft.composition != null)
+    val shown = !dismissed && menu != null && canComplete
     val action = menu?.action
     fun complete(choice: Completion) {
-        onDraftChange(TextFieldValue(choice.text, TextRange(choice.text.length)))
+        if (!canComplete) return
+        val text = commandCompletionText(draft.text, choice.text)
+        onDraftChange(TextFieldValue(text, TextRange(text.length)))
+    }
+    fun executeOrComplete() {
+        if (menu == null || !canComplete) return
+        if (action != null && selected == 0) onCommand(action)
+        else menu.choices.getOrNull(selected)?.let(::complete)
     }
     BackHandler(shown && !drawerOpen) { dismissed = true }
     val keyboard = Modifier.onPreviewKeyEvent { event ->
         if (!shown || menu == null || event.type != KeyEventType.KeyDown || event.isShiftPressed ||
-            event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || draft.composition != null
+            event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || !canComplete
         ) return@onPreviewKeyEvent false
         val choices = menu.choices
         when (event.key) {
@@ -87,8 +99,7 @@ internal fun Composer(
             Key.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
             Key.Tab -> choices.getOrNull(selected)?.let(::complete)
             Key.Enter, Key.NumPadEnter -> if (event.nativeKeyEvent.repeatCount == 0) {
-                if (action != null && selected == 0) onCommand(action)
-                else choices.getOrNull(selected)?.let(::complete)
+                executeOrComplete()
             }
             else -> return@onPreviewKeyEvent false
         }
@@ -108,12 +119,16 @@ internal fun Composer(
                         onValueChange = onDraftChange,
                         modifier = Modifier.weight(1f).testTag("composer").drawerField().touchHeight().then(keyboard),
                         placeholder = { Text(if (state.busy) "可插话；留空则中断" else "输入消息") },
+                        keyboardOptions = if (menu != null) KeyboardOptions(imeAction = ImeAction.Go)
+                            else KeyboardOptions.Default,
+                        keyboardActions = if (menu != null) KeyboardActions(onGo = { executeOrComplete() })
+                            else KeyboardActions.Default,
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 when {
-                    menu != null -> AppIcon(Element.SEND, Icons.Default.Check, "执行命令", enabled = action != null) {
-                        if (action != null) onCommand(action)
+                    menu != null -> AppIcon(Element.SEND, Icons.Default.Check, "执行命令", enabled = action != null && draft.composition == null) {
+                        if (action != null && draft.composition == null) onCommand(action)
                     }
                     state.busy && draft.text.isBlank() -> AppIcon(
                         Element.SEND, Icons.Default.Stop, "中断",

@@ -77,6 +77,7 @@ data class StreamItem(
     val completed: Boolean = false,
     val status: String? = null,
     val output: String = "",
+    val collaboration: CollaborationDetails? = null,
 ) {
     val key: String get() = keyFor(turnId, id)
 
