@@ -41,9 +41,42 @@ trace = trace_line + (
     "\nstack=1210000000,1210000001 ConversationRowsKt.conversationRows"
 )
 traced = sample + "".join("\n" + trace.replace("trace=1", f"trace={n}") for n in range(1, 4))
+viewport = csv([0] * 8 + [530] * 4 + [0] * 8)
+pairs = []
+for number, order in enumerate([("inline", "viewport"), ("viewport", "inline")] * 2, 1):
+    for layout in order:
+        line = trace_line.replace("trace=1", f"pair={number} layout={layout}")
+        if layout == "viewport":
+            line = line.replace(anchors["review"], viewport)
+        pairs.append(line)
+paired = traced.replace("\ntrace=1", "\n" + "\n".join(pairs) + "\ntrace=1")
 
 
 class LongChatTest(unittest.TestCase):
+    def test_layout_pairs_match_the_same_reply_and_keep_d23_separate(self):
+        lines = summarize([report()], paired, require_traces=True, require_pairs=True)
+        self.assertEqual(lines[:7] + lines[15:], summarize([report()], traced))
+        self.assertEqual(len(lines), 18)
+        for result, raw in zip(lines[7:15], pairs, strict=True):
+            self.assertTrue(result.startswith("D25 " + raw + " "))
+            self.assertIn("worstFrame=1 ", result)
+            self.assertIn("returnBatchUs=80000 returnFrame=14 returnWaitOverlapNs=10000000", result)
+        no_wait = paired.replace(pairs[0], sample.splitlines()[2].replace("round=1", "pair=1 layout=inline"))
+        self.assertIn("returnFrame=- returnWaitOverlapNs=0", summarize([report()], no_wait)[7])
+
+    def test_ci_rejects_wrong_pair_order_layout_or_physical_anchor(self):
+        for bad in (traced, paired.replace(pairs[0] + "\n", ""), paired + "\n" + pairs[0],
+                    paired.replace("\n".join(pairs[:2]), "\n".join(pairs[1::-1])),
+                    paired.replace(pairs[0], pairs[1]), paired.replace("pair=2", "pair=1"),
+                    paired.replace("layout=viewport", "layout=other", 1),
+                    paired.replace("layout=inline mode=review", "layout=inline mode=tail", 1),
+                    paired.replace(viewport, anchors["review"], 1),
+                    paired.replace(pairs[0], pairs[0].replace(anchors["review"], viewport)),
+                    paired.replace(pairs[1], pairs[1] + "\nstack=1200000000,1200000001 x.y"),
+                    paired.split("\ntrace=")[0]):
+            with self.subTest(length=len(bad)), self.assertRaises(ValueError):
+                summarize([report()], bad, require_traces=True, require_pairs=True)
+
     def test_replays_do_not_contaminate_baseline_or_count_ambiguous_stacks(self):
         lines = summarize([report()], traced, require_traces=True)
         self.assertEqual(lines[:7], summarize([report()], sample))

@@ -70,19 +70,9 @@ internal fun rememberConversationReadingState(state: ConversationState): Convers
     }
 
 @Composable
-internal fun Conversation(
-    state: ConversationState,
-    onOlder: (() -> Unit)? = null,
-    reading: ConversationReadingState = rememberConversationReadingState(state),
-    parse: (String) -> List<ReplyBlock> = ::parseReply,
-) = key(state.endpoint, state.threadId) {
-    val renderer = remember(parse) { ReplyRenderer(parse) }
-    val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
-    val expanded = reading.expanded
-    val visibleOutputs = reading.visibleOutputs
+internal fun TrackReplyGrowth(list: LazyListState) {
     // A tall streaming reply grows above the reverse list's bottom anchor.
     // Keep earlier lines in place only if the reader has scrolled away.
-    val list = reading.scroll
     LaunchedEffect(list) {
         var previous: Pair<Any, Int>? = null
         snapshotFlow {
@@ -102,6 +92,21 @@ internal fun Conversation(
             }
         }
     }
+}
+
+@Composable
+internal fun Conversation(
+    state: ConversationState,
+    onOlder: (() -> Unit)? = null,
+    reading: ConversationReadingState = rememberConversationReadingState(state),
+    parse: (String) -> List<ReplyBlock> = ::parseReply,
+) = key(state.endpoint, state.threadId) {
+    val renderer = remember(parse) { ReplyRenderer(parse) }
+    val rows = remember(state.items) { conversationRows(state.items.values).asReversed() }
+    val expanded = reading.expanded
+    val visibleOutputs = reading.visibleOutputs
+    val list = reading.scroll
+    TrackReplyGrowth(list)
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("conversation"),
         state = list,
@@ -157,7 +162,7 @@ internal fun Conversation(
 }
 
 @Composable
-private fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean>, renderer: ReplyRenderer) {
+internal fun Message(item: StreamItem, visibleOutputs: MutableMap<String, Boolean>, renderer: ReplyRenderer) {
     val colors = MaterialTheme.colorScheme
     val (label, element, container) = when (item.type) {
         "userMessage" -> Triple("你", Element.USER, colors.secondaryContainer)
@@ -314,7 +319,7 @@ private fun activityRedContainer(): Color = Color(0xFFFFE0E0)
 private fun activityRedText(): Color = Color(0xFF8C1D2B)
 
 @Composable
-private fun ActivityDetail(
+internal fun ActivityDetail(
     item: StreamItem,
     visibleOutputs: MutableMap<String, Boolean>,
 ) = Sized(item.activityElement ?: Element.TOOLS) {
