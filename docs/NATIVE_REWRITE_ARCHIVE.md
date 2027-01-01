@@ -144,6 +144,28 @@ error
 
 ## 直连版功能规格与验证记录
 
+### D23 回到底部的主线程采样（2027-01-01 UTC）
+
+`main` 的 `276653844c3a852c75cbe1cfd7953fc26df4e22c`，`git push origin 276653844c3a852c75cbe1cfd7953fc26df4e22c:refs/heads/main` 触发 [CI #53075355976](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53075355976)。只改 Perf 测试和报告分析，不改应用、构建配置或版本。
+
+- `python3 -B -m unittest discover -s tests/native` 19/19，`bash -n tests/native/connected.sh`、`git diff --check` 通过。用新脚本复算 [1.1.29 的报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53033029153/artifacts/18357847314)，六轮基线与原报告逐行一致。三轮回看最慢帧的等待为 105,356,346、69,798,066、77,318,614 ns，与通知更新的交集均为 0 ns。
+- `app-server-contract`：CLI `0.178.0`，12 份协议定义、24 条构造样例和 5 条脱敏帧。`test-and-package`：引擎 30/30、设置冒烟及模拟桥接 1/1。复核两份归档摘要和 CRC，网页 ZIP 内 28 个文件与提交一致。
+- `android-native-apk`：`gradle testDebugUnitTest assembleDebug --no-daemon`，[JVM 110/110](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53075355976/job/164352304999)。内存核对归档、CRC 和 `codex-ui-android.apk` 的 SHA-256：`7c5d2b1df7691acbfd389a622091b3cb64dcd4050061df121c15fe781d873805`。
+- `android-compose-device`：`bash tests/native/connected.sh`，[Android 14 功能 38/38、Perf 1/1](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53075355976/artifacts/18376460185)，四项必需任务均通过。复核报告摘要、CRC 和两份 XML，无重复、失败或跳过。动画倍率 1×，23 张采样图的五个状态首见于第 1、5、14、16、20 帧。200 行、600 条增量用时 2,122 ms，缺失、重复、无效均为 0。历史 30 帧 P95 166,886 μs，无丢失报告；长代码 120 个增量，解析 2 次共 4,887 μs，更新 338 ms。`bash tests/native/package-preview.sh` 记录的 `codex-ui-preview.apk` SHA-256 为 `4c0e6bed8904ff18ec0236619c036260dcb8aba46ebfc15edf6780a0382d4dff`，不另行交付。
+- 试用沿用 [`930b0a8` 的 Instant 包](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53033029153/artifacts/18358720413)。复核归档摘要、CRC 和两份 APK 的清单摘要，`codex-ui-1.1.29-preview-930b0a8.apk` 落盘 SHA-256 为 `c9ec7f6d9415b6ec421ff322f7ec3718ed5b5096669c420ac5ae72bb2f7322d0`。未安装、未连接真实后端、未发布。
+
+**基线和诊断分开。** 约 60 Hz，每轮 1,000 条回复、30 份展开日志、600 条增量。原始 `long-chat.txt` 重算与 `stream-metrics.txt` 一致。前六轮没有超过 100 ms 的帧或丢失报告。跟读三轮 P95 / P99 分别为 66.829 / 83.471、50.135 / 50.171、34.038 / 50.121 ms。回看三轮只有 17、18、17 帧，P95 和 P99 均为最大值，分别为 83.521、83.460、66.827 ms。最慢帧分别是第 10、11、10 帧，均与第 13 批相交。
+
+后面三轮只做诊断。第 12–14 批共采到 186 个主线程栈，按第 13 批与帧启动等待的最大交集统计，不按帧号猜测。各类命中可重叠。
+
+| 轮次 | 交集 ms | 窗内有效 / 不确定 | 列表测量 | 文字排版 | 工具明细 | 测试时钟 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 26.207 | 12 / 0 | 9 | 6 | 0 | 12 |
+| 2 | 41.623 | 18 / 1 | 13 | 7 | 2 | 18 |
+| 3 | 31.505 | 14 / 0 | 11 | 6 | 2 | 14 |
+
+**下一步优先做 D25 对照。** 44 个窗内有效栈都有 `AbstractMainTestClock.advanceTimeByFrame`，其中 40 个含 `measureAndLayoutForTest`，33 个含 `measureLazyList`。19 个含 `MultiParagraphLayoutCache.layoutText` 的栈都落在列表测量内，8 个栈顶为 `LineBreaker.nComputeLineBreaks`。未命中 `conversationRows` 不能排除其开销。不能把样本数当成 CPU 时间，也不能据此认定具体哪条文本最慢。先按相同负载对照整段与可见区域排版，核对日志全文、跨块选词复制、修正与锚点，再用不抓栈的基线复测，并单独验证不由测试时钟驱动的阅读操作。
+
 ### D23 底部跟读与跳转回看分组计时（2026-12-31 UTC）
 
 `main` 的 `befb01be02f98b40ade4fb6ce89907446f5a2d33` 只改 Perf 用例、报告汇总和校验。`git push origin befb01be02f98b40ade4fb6ce89907446f5a2d33:refs/heads/main` 触发 [CI #53031566202](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53031566202)。应用源码与构建配置同 `54fc545`，沿用其 1.1.28-preview，不另交付安装包。
