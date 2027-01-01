@@ -90,6 +90,7 @@ import dev.codexui.ui.settings.Sized
 import dev.codexui.ui.settings.touchHeight
 import dev.codexui.ui.settings.touchTarget
 import dev.codexui.ui.settings.PluginPage
+import dev.codexui.ui.tasks.TaskBoardPage
 
 @Composable
 fun CodexApp(viewModel: CodexViewModel = viewModel()) {
@@ -186,6 +187,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
         AppDestination.CONNECTION -> "连接管理"
         AppDestination.SETTINGS -> "设置"
         AppDestination.PLUGINS -> "插件"
+        AppDestination.TASKS -> "任务栏"
         AppDestination.CHAT -> state.threadId?.let { id ->
             remember(id, state.newThreads, state.threads) {
                 state.allThreads.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() }
@@ -346,6 +348,7 @@ internal fun AppContent(viewModel: CodexViewModel, openDisplay: () -> Unit) {
                         selectModel = viewModel::selectModel,
                         selectEffort = viewModel::selectEffort,
                     )
+                    AppDestination.TASKS -> TaskBoardPage()
                     AppDestination.PLUGINS -> PluginPage(
                         plugins = plugins,
                         pluginLogs = pluginLogs,

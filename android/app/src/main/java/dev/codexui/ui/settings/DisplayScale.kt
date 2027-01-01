@@ -10,7 +10,7 @@ internal enum class Element(val label: String) {
     USAGE("回合与用量"), NOTICE("提示与警告"), TITLE("顶栏标题"), STATUS("连接状态点"),
     DRAWER("菜单按钮"), NEW("抽屉 · 新建对话"), HISTORY("抽屉 · 对话列表"),
     CONNECTION_BUTTON("抽屉 · 连接管理"), SETTINGS_BUTTON("抽屉 · 设置"),
-    PLUGINS_BUTTON("抽屉 · 插件"), BACK("返回按钮"),
+    PLUGINS_BUTTON("抽屉 · 插件"), TASKS_BUTTON("抽屉 · 任务栏"), BACK("返回按钮"),
     ENDPOINT("连接地址"), TOKEN("令牌输入框"), CONNECT("连接 / 断开按钮"),
     LIST_HEADER("会话分区标题"), THREAD("会话标题"), DIRECTORY("工作目录"),
     CHECK("会话勾选框"), ACTIONS("列表操作按钮"), MENU("会话菜单按钮"), PREVIEW("预览按钮"),

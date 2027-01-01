@@ -64,6 +64,13 @@ required.add(("dev.codexui.ThemeUiTest", "controlsKeepFirstFramePaintAndGeometry
 required.add(("dev.codexui.ThemeUiTest", "drawerItemsRespectIndependentScaleAndTouchTargets"))
 required.add(("dev.codexui.ThemeUiTest", "shortDrawerScrollsToPluginsAtLargeScale"))
 required.add(("dev.codexui.OverlayFrameTest", "nestedMenuAndDialogRestoreTheUnderlyingPage"))
+required.update({("dev.codexui.TaskBoardUiTest", name) for name in (
+    "enteringAndEditingAddressRemainOfflineUntilExplicitRead",
+    "pauseNeedsConfirmationAndResumeUsesTheReturnedRevision",
+    "failedWriteLocksBothActionsUntilAnExplicitSuccessfulRead",
+    "changingAddressCancelsPendingWriteAndClearsItsSnapshot",
+    "offlineDrawerTaskBoardReturnsToChatWithoutLosingDraft",
+)})
 required.add(("dev.codexui.MarkdownUiTest", "narrowMarkdownCopiesExactTextAndConfirmsLinksInBothThemes"))
 required.add(("dev.codexui.MarkdownUiTest", "longCodeStreamCoalescesWhileReadingEarlierLines"))
 required.add(("dev.codexui.MarkdownUiTest", "wideTableScrollsTogetherAndRawModePreservesTheSource"))

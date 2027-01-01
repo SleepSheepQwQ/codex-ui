@@ -715,7 +715,9 @@ class DirectUiTest {
             "turn":{"id":"r","status":"completed","items":[]}}}""")
         awaitState { !it.busy }
         ui.runOnIdle {
-            model.runPlugin(PluginDefinition("mock-start", "test", code = "return await api.newThread({});"))
+            val plugin = PluginDefinition("mock-start", "test", code = "return await api.newThread({});")
+            model.savePlugin(plugin)
+            model.runPlugin(plugin)
         }
         server.reply("thread/start", """{"thread":{"id":"plugin","name":" "}}""")
         server.reject("thread/list")

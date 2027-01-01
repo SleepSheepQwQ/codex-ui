@@ -114,7 +114,8 @@ internal enum class AppDestination(val label: String, val element: Element) {
     HISTORY("对话列表", Element.HISTORY),
     CONNECTION("连接管理", Element.CONNECTION_BUTTON),
     SETTINGS("设置", Element.SETTINGS_BUTTON),
-    PLUGINS("插件", Element.PLUGINS_BUTTON);
+    PLUGINS("插件", Element.PLUGINS_BUTTON),
+    TASKS("任务栏", Element.TASKS_BUTTON);
 
     fun available(state: ConversationState) = when (this) {
         CHAT -> state.ready && !state.pendingChoice
@@ -180,7 +181,7 @@ internal fun NavigationMenu(
             drawerContainerColor = MaterialTheme.colorScheme.surface,
             drawerTonalElevation = 0.dp,
         ) {
-            // Only five fixed actions. A scrollable column also handles large fonts.
+            // Fixed destinations. A scrollable column also handles large fonts.
             Column(Modifier.fillMaxSize().testTag("drawerList").verticalScroll(rememberScrollState())) {
                 Text(
                     status,

@@ -269,7 +269,7 @@ try {
   await listenBeforeBackend(server, { port: PORT, host: HOST, startBackend: async address => {
     if (shuttingDown) return;
     const originHost = address.family === 'IPv6' ? `[${address.address}]` : address.address;
-    const origin = `http://${originHost}:${address.port}`;
+    const origin = new URL(`http://${originHost}:${address.port}`).origin;
     if (process.env.CODEX_UI_TASKS === '1') {
       try {
         const { createTaskBoardService, createTaskBoardHttpHandler } = await import('./lib/task-board-service.mjs');
