@@ -49,16 +49,8 @@ jobs:
           for f in server.mjs public/*.js lib/*.mjs; do
             node --check "$f"
           done
-      - name: Engine unit tests
-        run: node tests/engine.test.mjs
-      - name: Offline session isolation and handoff tests
-        run: node --test tests/session-events.test.mjs
-      - name: Offline plugin data transactions and fail-closed recovery tests
-        run: node --test tests/plugin-data.test.mjs tests/plugin-host-data.test.mjs tests/task-recovery.test.mjs
-      - name: Settings UI smoke test (headless DOM)
-        run: node tests/ui.smoke.mjs
-      - name: Shared bridge and reconnect test (fake stdio backend)
-        run: node --test tests/bridge.test.mjs
+      - name: Offline unit, task board, headless UI and fake stdio tests
+        run: npm test
       - name: Package release zip
         run: |
           mkdir -p dist/codex-ui
@@ -115,6 +107,13 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk dist/codex-ui-android.apk
           cd dist
           sha256sum codex-ui-android.apk | tee codex-ui-android.apk.sha256
+      - name: Upload JVM test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-jvm-tests
+          path: android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: codex-ui-apk

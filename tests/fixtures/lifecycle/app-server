@@ -1,0 +1,25 @@
+// 仅供生命周期测试：node app-server --stdio，不执行真实 Codex。
+import fs from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const file = process.env.TEST_LIFECYCLE_LOG;
+const record = event => fs.appendFileSync(file, JSON.stringify({ ...event, pid: process.pid }) + '\n');
+const history = () => fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+const send = message => console.log(JSON.stringify(message));
+record({ event: 'spawn' });
+process.on('SIGTERM', () => {
+  record({ event: 'signal' });
+  // 延迟退出，让测试证明 bridge 确实等待孩子，而不是发完信号就 process.exit。
+  setTimeout(() => { record({ event: 'stopped' }); process.exit(0); }, 120);
+});
+for await (const line of createInterface({ input: process.stdin })) {
+  const message = JSON.parse(line);
+  const { id, method } = message;
+  record({ event: 'request', method });
+  if (method === 'initialize') send({ id, result: { initialized: true } });
+  else if (method === 'hangAndCrash') {
+    send({ id: 'old-approval', method: 'approval', params: { threadId: 'old-thread' } });
+    send({ method: 'beforeCrash', params: { threadId: 'old-thread' } });
+    setTimeout(() => { record({ event: 'crashed' }); process.exit(23); }, 30);
+  } else if (method === 'probe') send({ id, result: { history: history() } });
+}

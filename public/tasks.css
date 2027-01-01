@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 54rem; padding: max(1rem, env(safe-area-inset-top)) 1rem 2rem; margin: auto; }
+nav, form { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+form { margin: 1rem 0; }
+label { display: block; width: 100%; }
+input:not([type=checkbox]), textarea { display: block; box-sizing: border-box; width: 100%; padding: .5rem; }
+textarea { min-height: 5rem; resize: vertical; }
+input, textarea, button { font: inherit; }
+button, summary, nav a { min-height: 48px; padding: .5rem; }
+button, summary { cursor: pointer; }
+button:disabled { cursor: default; }
+button[aria-current=true] { text-decoration: underline; font-weight: bold; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.task-row { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; }
+.error { color: light-dark(#a00, #ff9999); }
+section { margin-top: 1rem; border-top: 1px solid GrayText; }
