@@ -506,9 +506,12 @@ private fun interface ScriptCallable {
 }
 
 private class HostMap(
-    val values: MutableMap<String, Any?>,
+    private val initialValues: MutableMap<String, Any?>,
     val writable: Boolean = false,
-)
+    private val readValues: (() -> MutableMap<String, Any?>)? = null,
+) {
+    val values: MutableMap<String, Any?> get() = readValues?.invoke() ?: initialValues
+}
 
 private object Undefined
 
@@ -703,30 +706,34 @@ private class Interpreter(private val host: PluginHost) {
     }
 
     private fun contextObject(): HostMap {
-        val c = host.context
+        val trigger = host.event
         return HostMap(
-            mutableMapOf(
-                "threadId" to c.threadId,
-                "turnId" to c.turnId,
-                "model" to c.model,
-                "effort" to c.effort,
-                "cwd" to c.cwd,
-                "busy" to c.busy,
-                "window" to c.window,
-                "used" to c.used,
-                "free" to c.free,
-                "usedPercent" to c.usedPercent,
-                "usedTotal" to c.usedTotal,
-                "output" to c.output,
-                "cached" to c.cached,
-                "turns" to c.turns,
-                "lastError" to jsonValue(c.lastError),
-                "lastAgentText" to c.lastAgentText,
-                "models" to java.util.Collections.unmodifiableList(c.models.toList()),
-                "event" to host.event?.let { event ->
-                    HostMap(mutableMapOf("method" to event.method, "params" to jsonValue(event.params)))
-                },
-            ),
+            mutableMapOf(),
+            readValues = {
+                val c = host.context
+                mutableMapOf(
+                    "threadId" to c.threadId,
+                    "turnId" to c.turnId,
+                    "model" to c.model,
+                    "effort" to c.effort,
+                    "cwd" to c.cwd,
+                    "busy" to c.busy,
+                    "window" to c.window,
+                    "used" to c.used,
+                    "free" to c.free,
+                    "usedPercent" to c.usedPercent,
+                    "usedTotal" to c.usedTotal,
+                    "output" to c.output,
+                    "cached" to c.cached,
+                    "turns" to c.turns,
+                    "lastError" to jsonValue(c.lastError),
+                    "lastAgentText" to c.lastAgentText,
+                    "models" to java.util.Collections.unmodifiableList(c.models.toList()),
+                    "event" to trigger?.let { event ->
+                        HostMap(mutableMapOf("method" to event.method, "params" to jsonValue(event.params)))
+                    },
+                )
+            },
         )
     }
 

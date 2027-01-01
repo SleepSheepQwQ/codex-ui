@@ -160,6 +160,23 @@ class PluginRuntimeTest {
     }
 
     @Test
+    fun contextAndItsAliasesReadTheLatestReplyAfterAwait() = runBlocking {
+        val host = FakeHost()
+        val result = PluginRuntime().run(
+            """
+            var saved = ctx;
+            var before = ctx.lastAgentText;
+            await api.wait("turn/completed", 100);
+            var summary = saved.lastAgentText;
+            await api.newThread({});
+            return api.json([before, summary, ctx.lastAgentText, saved.threadId, ctx.event.method]);
+            """.trimIndent(),
+            host,
+        )
+        assertEquals("""["hello","handoff summary",null,"thread-2","turn/completed"]""", result)
+    }
+
+    @Test
     fun handoffArchivesOnlyAfterConfirmedTakeoverAndKeepsTheSummaryAcrossCreation() = runBlocking {
         val host = FakeHost()
         val script = PluginDefaults.all.first { it.id == "auto-handoff" }
