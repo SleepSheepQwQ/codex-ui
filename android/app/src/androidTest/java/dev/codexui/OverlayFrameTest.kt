@@ -64,7 +64,9 @@ class OverlayFrameTest {
         val path = InstrumentationRegistry.getArguments().getString("d35Frames")
             ?: return actions {}
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        check(instrumentation.targetContext.packageName == "dev.codexui.preview.instant")
+        check(instrumentation.targetContext.packageName in setOf(
+            "dev.codexui.preview.instant", "dev.codexui.preview.agentfix",
+        ))
         check(Build.VERSION.SDK_INT == 34 && path.matches(Regex("/data/local/tmp/d35\\.[a-zA-Z0-9]+")))
         val automation = instrumentation.uiAutomation
         fun shell(command: String) = AutoCloseInputStream(automation.executeShellCommand(command))

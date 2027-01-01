@@ -338,6 +338,7 @@ class ThemeUiTest {
             "dev.codexui.preview.demo" to "Codex UI Demo",
             "dev.codexui.preview.markdown" to "Codex UI Markdown",
             "dev.codexui.preview.instant" to "Codex UI Instant",
+            "dev.codexui.preview.agentfix" to "Codex UI Agent Fix",
         )
         assumeTrue(context.packageName in labels)
         assertEquals("${context.packageName}.test", instrumentation.context.packageName)
