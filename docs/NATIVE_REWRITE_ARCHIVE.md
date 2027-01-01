@@ -2,6 +2,16 @@
 
 > [返回当前开发计划](NATIVE_REWRITE_COORDINATION.md)。这里保留产品契约、已验收任务、各次构建和变更日志。记录中的“待 CI”“下一步”描述当时状态；自动化记录不代表真机通过。旧桥接版 `109d9c5` 不能只换地址就直连。
 
+## M1/M2：多会话隔离与交接基础（2027-01-02 北京时间）
+
+代码基线 `fcdd399`，包含 `686d488` 的网页/原生多会话改造和 `13f6d88` 的实时上下文修复。[CI #53171469916](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53171469916) 的协议、网页、原生 APK 和 Android 模拟器四项全部通过。
+
+- **网页离线回归：** `node --test tests/session-events.test.mjs tests/ui.smoke.mjs tests/engine.test.mjs tests/bridge.test.mjs` 本地通过；CI 同提交分别运行这四组，覆盖会话/交接 10 项、桥接夹具 1 项、页面 30 项、引擎 30 项。
+- **原生 JVM：** `gradle testDebugUnitTest assembleDebug --no-daemon` 在 CI 通过，合计 138/138；其中连接会话 12/12、插件会话表 9/9、事件等待 6/6、解释器 9/9。未在 Termux 安装 JDK/SDK 或执行本地 Android 构建。
+- **模拟器回归：** 下载并复核 [Android 14 仪器报告](https://github.com/SleepSheepQwQ/codex-ui/actions/runs/53171469916/artifacts/18414603844) 的两份 XML，功能 38/38（216.189 秒）、独立 Perf 2/2（45.772 秒），均无失败、错误或跳过；浮层逐帧检查和预览包校验步骤通过。这是既有设备回归，新多会话交接的定向覆盖仍以本轮 JVM/网页夹具为主，不代表真机或真实 Pirten 验收。
+- **两条新增回归：** `ctx` 及其别名在等待后读取绑定会话的最新状态，`ctx.event` 固定；无开始通知时，回复、RPC 确认、完成通知的不同交错顺序均保留同回合摘要，不继承旧回合正文。初次提交的两项交接测试失败后修复，失败轮次和中间轮次由最终提交替代并取消，未算入最终验收。
+- **范围与未测项：** 原有 UI、插件编辑器、D25 性能及相应文档的未提交改动未混入提交。未连接真实后端或 Pirten，未安装、打标签、发布新版本或分发本轮 APK。后台独立执行、事务持久化、完整重复去重、跨重连重建及供应商能力仍未验收，M1/M2 保持 `[~]`。
+
 ## 目标与启动方式
 
 在同一部手机上，Termux 运行 Codex，APK 负责原生聊天、审批、设置和通用插件。用户不用为 APK 启动 `server.mjs`、执行 `npm start` 或安装额外的桥接服务。
