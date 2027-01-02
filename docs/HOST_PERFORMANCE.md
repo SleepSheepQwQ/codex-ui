@@ -29,7 +29,7 @@ Rust 是后续可替换实现选项，不是性能验收结论。只有采样定
 | MCP 凭证 | 最多 48；复用安全随机源；外部撤权立即生效，发新凭证前回收无效条目 |
 | MCP 连接 | 最多 4；单请求即关闭，不保留空闲 keep-alive；header 最多 16 KiB，单行最多 8192 字节 |
 | MCP 报文 | 输入/输出不超过 64 KiB，JSON 最多 24 层；请求 ID 最多 256 字符；输出先做有界大小估计，不先序列化超大服务结果 |
-| MCP 时间 | socket 空闲 3 秒，单连接绝对 10 秒；listener 的 accept 周期最多 1 秒以响应作用域取消；显式 close 立即关闭 listener/socket |
+| MCP 时间 | socket 空闲 3 秒，单连接绝对 10 秒；listener 的 accept 周期最多 1 秒以响应作用域取消；显式 close 立即发起 listener/socket 关闭，需确认底层端口释放时使用最多 1.5 秒的挂起式 closeAndJoin，不阻塞 Main |
 
 `tools/list` 不分页；授权的工具描述整体超过传输上限时返回错误，应缩小能力授权范围。过大工具结果返回 `RESULT_TOO_LARGE`，写操作可能已经提交，不能重放。进程内可信服务仍有责任限制其内部内存、外部 IO 和合作式取消；这些上限不是原生恶意代码隔离。
 
@@ -39,7 +39,7 @@ Rust 是后续可替换实现选项，不是性能验收结论。只有采样定
 
 ```sh
 cd android
-./gradlew :app:testDebugUnitTest --tests 'dev.codexui.host.*'
+gradle :app:testDebugUnitTest --tests 'dev.codexui.host.*' --no-daemon
 ```
 
 `HostPerformanceTest` 对同一个最小服务分别测直接调用、内核审计容量 512 和 4096：每项热身 5000 次，测量 20000 次，输出 `HOST_BENCH` 行（吞吐与 p50/p95/p99 纳秒）。暖机足以填满两个审计环；断言容量和总序号正确，避免只测空环。使用相同参数重复 CI 可以发现明显退化，但计时含测试调用和逐样本计时开销，受 JIT、GC、共享 runner 噪声影响；不设没有设备依据的硬延迟阈值。

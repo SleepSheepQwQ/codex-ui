@@ -151,6 +151,8 @@ class CodexViewModel(
     val mcpAccess = _mcpAccess.asStateFlow()
     private var mcpGeneration = 0L
     private val mcpLock = Mutex()
+    // 标记只在任务首次启用时持久化；普通聊天/逐 token 路径不读取任务文件。
+    private var taskRecoveryRequired = preferences.getBoolean("native_task_board_enabled_v1", false)
 
     private val tasksDelegate = lazy {
         TaskBoardController(
@@ -171,9 +173,21 @@ class CodexViewModel(
                 rpc = client::call, events = pluginEventHub,
             ),
             viewModelScope,
+            beforeLoad = {
+                taskRecoveryRequired = true
+                // 必须先落盘，再允许任务创建任何外部执行者；apply() 不提供这个顺序保证。
+                withContext(Dispatchers.IO) {
+                    check(preferences.edit().putBoolean("native_task_board_enabled_v1", true).commit()) { "任务恢复标记未能保存，禁止启用任务" }
+                }
+            },
         ).also { host.install(taskHostModule(it)) }
     }
     val tasks: TaskBoardController get() = tasksDelegate.value
+
+    init {
+        // 仅曾启用任务的安装恢复任务文件；完成前禁止聊天/插件绕过旧任务写权。
+        if (taskRecoveryRequired) viewModelScope.launch { tasks.load() }
+    }
 
     fun exposeTaskMcp(task: LocalTask) {
         val generation = ++mcpGeneration
@@ -214,9 +228,14 @@ class CodexViewModel(
         _mcpAccess.value = null
     }
 
-    private fun taskOwnsThread(id: String?): Boolean = tasksDelegate.isInitialized() && id != null && tasks.state.value.snapshot?.tasks.orEmpty().any {
-        it.endpoint == state.value.endpoint && it.threadId == id &&
-            (it.phase in TaskRules.active || it.phase == dev.codexui.tasks.TaskPhase.CHECK)
+    private fun taskOwnsThread(id: String?): Boolean {
+        if (!tasksDelegate.isInitialized()) return taskRecoveryRequired
+        val board = tasks.state.value
+        if (board.blocked || taskRecoveryRequired && !board.ready) return true
+        return id != null && board.snapshot?.tasks.orEmpty().any {
+            it.endpoint == state.value.endpoint && it.threadId == id &&
+                (it.phase in TaskRules.active || it.phase == dev.codexui.tasks.TaskPhase.CHECK)
+        }
     }
 
     fun openTaskThread(task: LocalTask, onLoaded: () -> Unit) {
@@ -290,6 +309,7 @@ class CodexViewModel(
         submit {
             if (state.value.threadId == null) startThread()
             val id = checkNotNull(state.value.threadId)
+            check(!taskOwnsThread(id)) { "任务恢复尚未完成或会话写权已改变，请先核对任务" }
             val generation = pluginConnection
             pluginSessions.beginSend(id)
             try {
@@ -883,6 +903,7 @@ class CodexViewModel(
         current: ConversationState = state.value,
     ): String {
         check(state.value.ready) { "请等当前操作完成后再新建会话" }
+        check(!taskOwnsThread(null)) { "任务恢复或存储核对尚未完成，暂不创建插件会话" }
         val model = options["model"]?.toString() ?: current.model
         val id = this.connection.start(state.value.copy(
             cwd = options["cwd"]?.toString() ?: current.cwd,

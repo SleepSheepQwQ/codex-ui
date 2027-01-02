@@ -20,9 +20,11 @@ import kotlinx.coroutines.withTimeout
 internal class TaskMemoryPersistence : PluginDataPersistence {
     private var document: String? = null
     var failWrites = false
+    var beforeWrite: (() -> Unit)? = null
     @Synchronized override fun read(): String? = document
     @Synchronized override fun writeAtomic(document: String) {
         if (failWrites) throw IOException("模拟磁盘写入失败")
+        beforeWrite?.invoke()
         this.document = document
     }
 }
@@ -62,14 +64,14 @@ internal class FakeTaskBackend : TaskBackend {
     }
 }
 
-internal class TaskHarness(context: CoroutineContext, initial: LocalTaskDocument, limits: PluginDataLimits) {
+internal class TaskHarness(context: CoroutineContext, initial: LocalTaskDocument, limits: PluginDataLimits, beforeLoad: suspend () -> Unit = {}) {
     val dispatcher = context[ContinuationInterceptor] as CoroutineDispatcher
     val persistence = TaskMemoryPersistence()
     val store = LocalTaskStore(PluginDataStore(persistence, limits))
     val backend = FakeTaskBackend()
     val job = SupervisorJob(context[Job])
     val scope = CoroutineScope(context + job)
-    val controller = TaskBoardController(store, backend, scope, stamp = { "2027-01-02T00:00:00Z" })
+    val controller = TaskBoardController(store, backend, scope, stamp = { "2027-01-02T00:00:00Z" }, beforeLoad = beforeLoad)
     init { if (initial.tasks.isNotEmpty() || initial.proposals.isNotEmpty()) store.write(0, initial) }
     val snapshot get() = checkNotNull(controller.state.value.snapshot)
     fun task(id: String = "root") = snapshot.tasks.first { it.id == id }

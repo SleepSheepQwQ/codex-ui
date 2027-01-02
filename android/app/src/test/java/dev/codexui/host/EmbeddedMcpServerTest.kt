@@ -30,24 +30,25 @@ class EmbeddedMcpServerTest {
             }
             val ping = """{"jsonrpc":"2.0","id":1,"method":"ping"}"""
             val auth = "Authorization: Bearer $token\r\n"
-            assertTrue(exchange(auth, ping).startsWith("HTTP/1.1 200"))
-            assertTrue(exchange("", ping).startsWith("HTTP/1.1 401"))
-            assertTrue(exchange(auth + "Origin: https://evil.example\r\n", ping).startsWith("HTTP/1.1 403"))
-            assertTrue(exchange(auth, "", method = "GET").startsWith("HTTP/1.1 405"))
-            assertTrue(exchange(auth, ping, "Content-Length: ${ping.length}\r\nContent-Length: ${ping.length}\r\n").startsWith("HTTP/1.1 400"))
+            fun status(expected: Int, response: String) = assertTrue("期望 HTTP $expected，实际 ${response.lineSequence().firstOrNull()}", response.startsWith("HTTP/1.1 $expected "))
+            status(200, exchange(auth, ping))
+            status(401, exchange("", ping))
+            status(403, exchange(auth + "Origin: https://evil.example\r\n", ping))
+            status(405, exchange(auth, "", method = "GET"))
+            status(400, exchange(auth, ping, "Content-Length: ${ping.length}\r\nContent-Length: ${ping.length}\r\n"))
             val chunked = "${ping.length.toString(16)}\r\n$ping\r\n0\r\n\r\n"
-            assertTrue(exchange(auth, chunked, "Transfer-Encoding: chunked\r\n").startsWith("HTTP/1.1 200"))
-            assertTrue(exchange(auth, chunked, "Transfer-Encoding: chunked\r\nContent-Length: 1\r\n").startsWith("HTTP/1.1 400"))
-            assertTrue(exchange(auth, "", "Content-Length: 65537\r\n").startsWith("HTTP/1.1 413"))
+            status(200, exchange(auth, chunked, "Transfer-Encoding: chunked\r\n"))
+            status(400, exchange(auth, chunked, "Transfer-Encoding: chunked\r\nContent-Length: 1\r\n"))
+            status(413, exchange(auth, "", "Content-Length: 65537\r\n"))
             // 不发送宣称的 body；服务器必须仅凭 header 立即拒绝未授权连接，而不是占用 body 读取槽。
             Socket("127.0.0.1", port).use {
                 it.soTimeout = 1500
                 it.getOutputStream().write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nContent-Length: 65536\r\n\r\n").toByteArray())
-                assertTrue(it.getInputStream().bufferedReader().readLine().startsWith("HTTP/1.1 401"))
+                status(401, it.getInputStream().bufferedReader().readLine())
             }
-            server.close()
+            server.closeAndJoin()
             assertNull(server.endpoint)
-            assertTrue(runCatching { Socket("127.0.0.1", port).close() }.isFailure)
+            assertTrue("关闭并等待 accept 结束后，端口仍可建立连接", runCatching { Socket("127.0.0.1", port).close() }.isFailure)
         } finally { server.close(); scope.cancel() }
     }
     @Test fun cancelledHostCannotStartANewListener() {

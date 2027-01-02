@@ -79,7 +79,7 @@ class TaskBoardUiTest {
     @Test
     fun enteringAndEditingAddressRemainOfflineUntilExplicitRead() {
         ui.onNodeWithTag("taskBoardPage").assertIsDisplayed()
-        ui.onNodeWithTag("taskBoardStatus").assertTextContains("尚未读取")
+        ui.onNodeWithTag("taskBoardStatus").assertTextContains("尚未读取", substring = true)
         ui.onNodeWithTag("taskBoardRow:root").assertDoesNotExist()
         assertIdle(server)
         assertNull("进入页面不得向默认地址发出 HTTP 请求", lastCall.get())
@@ -139,7 +139,7 @@ class TaskBoardUiTest {
         confirmPause()
         assertCommand(take(server), "pause", 20)
         awaitStatus("HTTP_503")
-        ui.onNodeWithTag("taskBoardStatus").assertTextContains("可能已经提交")
+        ui.onNodeWithTag("taskBoardStatus").assertTextContains("可能已经提交", substring = true)
         ui.onNodeWithTag("taskBoardRow:root").assertExists()
         ui.onNodeWithTag("taskBoardPause").assertIsNotEnabled()
         ui.onNodeWithTag("taskBoardResume").assertIsNotEnabled()
@@ -202,7 +202,7 @@ class TaskBoardUiTest {
             .assertIsDisplayed().assertIsEnabled().performClick()
 
         ui.onNodeWithTag("taskBoardPage").assertIsDisplayed()
-        ui.onNodeWithTag("taskBoardStatus").assertTextContains("尚未读取")
+        ui.onNodeWithTag("taskBoardStatus").assertTextContains("尚未读取", substring = true)
         ui.onNodeWithTag("taskBoardRead").assertIsEnabled()
         ui.onNodeWithTag("taskBoardRow:root").assertDoesNotExist()
         ui.onNodeWithTag("composer").assertDoesNotExist()
@@ -246,7 +246,7 @@ class TaskBoardUiTest {
             ui.onAllNodes(hasTestTag("taskBoardStatus") and hasText(value, substring = true))
                 .fetchSemanticsNodes().size == 1
         }
-        ui.onNodeWithTag("taskBoardStatus").assertTextContains(value)
+        ui.onNodeWithTag("taskBoardStatus").assertTextContains(value, substring = true)
     }
 
     private fun take(peer: MockWebServer): RecordedRequest =

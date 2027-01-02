@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
+import kotlinx.coroutines.withTimeout
 
 /**
  * App 进程内的回环 MCP listener。只处理单请求连接，支持 Content-Length 和有界 chunked。
@@ -78,6 +79,18 @@ class EmbeddedMcpServer(private val adapter: McpHostAdapter, private val scope: 
         synchronized(sockets) { sockets.toList() }.forEach { runCatching { it.close() } }
         acceptJob?.cancel(); acceptJob = null
         adapter.close()
+    }
+
+    /** close 本身不阻塞调用线程；需要确认阻塞 accept 已退出时，使用此有界挂起入口。 */
+    suspend fun closeAndJoin() {
+        val closing = synchronized(this) {
+            val running = acceptJob
+            close()
+            running
+        }
+        // 某些 JVM 在 accept 返回前仍短暂持有 listener 的文件描述符。
+        // 等到协程与子连接结束后，才能断言端口已经彻底释放；不在 Main 上阻塞等待。
+        withTimeout(1500) { closing?.join() }
     }
 
     private suspend fun serve(socket: Socket, port: Int) {

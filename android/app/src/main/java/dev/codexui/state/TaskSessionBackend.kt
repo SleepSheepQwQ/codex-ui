@@ -25,7 +25,7 @@ internal class TaskSessionBackend(
     private val rpc: suspend (String, JsonObject, Long) -> JsonElement?,
     private val events: PluginEventHub,
 ) : TaskBackend {
-    private data class Binding(val epoch: Long, var cursor: Long)
+    private data class Binding(val epoch: Long, var cursor: Long, var threadId: String? = null, var turnId: String? = null)
     private val bindings = mutableMapOf<String, Binding>()
 
     override fun dispatchProblem(endpoint: String): String? {
@@ -46,11 +46,14 @@ internal class TaskSessionBackend(
         dispatchProblem(task.endpoint)?.let { error(it) }
         task.model?.let { model -> check(current().models.any { it.id == model }) { "任务模型已不可用，请明确重规划；不会自动换模型" } }
         val generation = epoch()
-        bindings[task.id] = Binding(generation, events.cursor())
+        check(task.id !in bindings) { "任务已有本地执行身份，禁止重复创建" }
+        val binding = Binding(generation, events.cursor())
+        bindings[task.id] = binding
         return try {
             start(task).also {
                 check(it.isNotBlank()) { "创建会话身份未知，请核对" }
                 check(generation == epoch()) { "创建会话期间连接已更换，结果需核对" }
+                binding.threadId = it
             }
         } catch (error: Exception) {
             bindings.remove(task.id)
@@ -61,14 +64,19 @@ internal class TaskSessionBackend(
         dispatchProblem(task.endpoint)?.let { error(it) }
         val binding = checkNotNull(bindings[task.id]) { "执行身份不存在，不重放旧任务" }
         check(binding.epoch == epoch()) { "连接已变化，不重发" }
+        check(binding.threadId == task.threadId && binding.turnId == null) { "会话身份不匹配或已发送，不重放" }
+        // 即使调用方误重入，在途/未知发送也不可再试；只读 inspect 不依赖此绑定。
+        binding.turnId = ""
         binding.cursor = events.cursor() // 必须在发送之前记游标，以接住早于 RPC 确认的完成事件。
         return sendTurn(task, prompt).also {
             check(it.isNotBlank()) { "发送回合身份未知，请核对" }
             check(binding.epoch == epoch()) { "发送期间连接已变更" }
+            binding.turnId = it
         }
     }
     override suspend fun await(task: LocalTask): TaskReply {
         val binding = checkNotNull(bindings[task.id])
+        check(binding.threadId == task.threadId && binding.turnId == task.turnId && !binding.turnId.isNullOrBlank()) { "等待回合与派发身份不匹配" }
         return try {
             val record = events.await(binding.epoch, checkNotNull(task.threadId), checkNotNull(task.turnId),
                 "turn/completed", binding.cursor, 300_000)

@@ -110,7 +110,7 @@ class HostRuntimeTest {
         assertEquals(setOf("base", "middle"), host.inventory.value.modules)
         assertTrue(host.isActive(grant(host)))
     }
-    @Test fun schemaAndIdentityCannotBeChangedThroughMutableContainers() = runBlocking {
+    @Test fun schemaAndIdentityCannotBeChangedThroughMutableContainers(): Unit = runBlocking {
         val schemaFields = mutableMapOf<String, kotlinx.serialization.json.JsonElement>("type" to JsonPrimitive("object"))
         val host = HostRuntime()
         host.install(HostModule("base", listOf(HostService("example", 1,

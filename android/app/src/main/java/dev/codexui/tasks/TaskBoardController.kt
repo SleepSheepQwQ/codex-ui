@@ -31,6 +31,8 @@ interface TaskBackend {
 
 data class TaskBoardState(
     val snapshot: LocalTaskSnapshot? = null,
+    /** 读取、迁移到 CHECK 以及启用持久化屏障均已完成；仅有快照不等于可写。 */
+    val ready: Boolean = false,
     val message: String = "尚未读取本地任务",
     val blocked: Boolean = false,
     val queued: Set<String> = emptySet(),
@@ -50,6 +52,8 @@ class TaskBoardController(
     private val backend: TaskBackend,
     private val scope: CoroutineScope,
     private val stamp: () -> String = { java.time.Instant.now().toString() },
+    /** 宿主在此持久化“曾启用任务”标记；成功之前不得读取任务或执行任何动作。 */
+    private val beforeLoad: suspend () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(TaskBoardState())
     val state = _state.asStateFlow()
@@ -63,7 +67,10 @@ class TaskBoardController(
     private val snapshot get() = checkNotNull(_state.value.snapshot) { "请先读取本地任务" }
     private fun audit(task: LocalTask, note: String) = task.copy(audit = task.audit + "${stamp()} $note")
     private fun message(text: String) { _state.value = _state.value.copy(message = text, queued = authorized.toSet()) }
-    private fun usable() { check(!_state.value.blocked) { "存储状态不明，请先重新读取核对" } }
+    private fun usable() {
+        check(!_state.value.blocked) { "存储状态不明，请先重新读取核对" }
+        check(_state.value.ready) { "任务尚未完成读取与恢复，暂不可操作" }
+    }
     private suspend fun save(document: LocalTaskDocument) {
         // 输入不合法没有提交风险，不能让模型用一个越界进度把整个任务板锁死。
         TaskRules.validate(document)
@@ -73,7 +80,7 @@ class TaskBoardController(
         } catch (error: Exception) {
             if (error is PluginDataException && error.code == "CAPACITY_EXCEEDED") throw error
             authorized.clear(); generation++; halted = true
-            _state.value = _state.value.copy(blocked = true, queued = emptySet(),
+            _state.value = _state.value.copy(blocked = true, ready = false, queued = emptySet(),
                 message = "保存失败，已禁止继续派发；旧执行者可能仍在运行。请重新读取核对。")
             throw error
         }
@@ -103,19 +110,22 @@ class TaskBoardController(
 
     suspend fun load() {
         lock.withLock {
-            if (loaded && !_state.value.blocked) return
+            if (loaded && _state.value.ready && !_state.value.blocked) return
+            _state.value = _state.value.copy(ready = false)
             try {
                 check(execution?.isActive != true) { "请等待在途执行停止后再读取" }
+                beforeLoad()
                 val read = withContext(Dispatchers.IO) { store.read() }
                 _state.value = _state.value.copy(snapshot = read, blocked = false)
                 // 崩溃或取消可能发生在任何提交点；不根据旧状态推断执行者已经停止。
                 val recovered = read.tasks.filter { it.phase in TaskRules.active }.map { it.id }.toSet()
                 val recorded = recovered.isEmpty() || markUnknown(recovered, "恢复：执行结果未知，未重发")
                 authorized.clear(); halted = false; loaded = true
+                _state.value = _state.value.copy(ready = true)
                 message(if (recorded) "本地任务已读取；没有恢复旧授权或自动执行" else "本地任务已读取并标待核对；记录容量不足，未追加恢复审计。原记录未裁剪，没有恢复授权")
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                _state.value = _state.value.copy(blocked = true, message = "读取失败：${error.message}。原数据未清空。")
+                _state.value = _state.value.copy(blocked = true, ready = false, message = "读取失败：${error.message}。原数据未清空。")
             }
         }
     }
@@ -199,7 +209,7 @@ class TaskBoardController(
 
     private suspend fun pump() {
         lock.withLock {
-            if (halted || _state.value.blocked || authorized.isEmpty() || execution?.isActive == true) return
+            if (halted || !_state.value.ready || _state.value.blocked || authorized.isEmpty() || execution?.isActive == true) return
             if (snapshot.tasks.any { it.phase in TaskRules.active || it.phase == TaskPhase.CHECK }) {
                 message("存在活动或待核对执行者，未继续派发"); return
             }
@@ -286,7 +296,7 @@ class TaskBoardController(
                             message("执行未确认：${error.message ?: "连接或操作已取消"}；未自动重试" + if (recorded) "" else "；记录容量不足，未追加本次审计，既有记录未裁剪")
                         } catch (_: Exception) {
                             authorized.clear(); halted = true
-                            _state.value = _state.value.copy(blocked = true, queued = emptySet(), message = "无法保存执行核对状态，已锁定派发；旧执行者可能仍在运行，请重新读取核对")
+                            _state.value = _state.value.copy(blocked = true, ready = false, queued = emptySet(), message = "无法保存执行核对状态，已锁定派发；旧执行者可能仍在运行，请重新读取核对")
                         }
                     }
                 }
@@ -346,6 +356,7 @@ class TaskBoardController(
     suspend fun inspect(id: String) {
         val task = _state.value.snapshot?.tasks?.firstOrNull { it.id == id } ?: return
         try {
+            usable()
             require(execution?.isActive != true) { "本地执行器仍在等待，不得提前释放；请等待回合结束或执行器退出" }
             require(task.phase == TaskPhase.CHECK || task.phase == TaskPhase.STOPPING) { "当前状态无需核对" }
             require(task.threadId != null) { "创建结果未带回会话 ID，无法自动核对；请手动检查后端会话和工作区" }

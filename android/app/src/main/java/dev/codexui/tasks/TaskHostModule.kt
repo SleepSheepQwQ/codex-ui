@@ -28,7 +28,9 @@ fun taskHostModule(controller: TaskBoardController, dispatcher: CoroutineDispatc
         schema("""{"type":"object","properties":{"expectedRevision":{"type":"integer","minimum":0},"progress":{"type":"integer","minimum":0,"maximum":100},"note":{"type":"string","maxLength":16000}},"required":["expectedRevision","progress","note"],"additionalProperties":false}"""))
     return HostModule("builtin.tasks", listOf(HostService("tasks", 1, listOf(read, propose, report)) { invocation, action, args ->
         withContext(dispatcher) {
-            if (controller.state.value.snapshot == null) controller.load()
+            // load 幂等且串行化；恢复过程中可能已有旧快照，不能据此提前提供读写能力。
+            controller.load()
+            if (!controller.state.value.ready) throw HostRuntimeException("UNAVAILABLE", "任务尚未完成恢复")
             val before = controller.state.value.snapshot ?: throw HostRuntimeException("UNAVAILABLE", "任务存储不可用")
             if (controller.state.value.blocked) throw HostRuntimeException("UNAVAILABLE", "任务存储已锁定")
             val id = invocation.identity.scope["taskId"] ?: throw HostRuntimeException("SCOPE_REQUIRED", "未绑定任务")

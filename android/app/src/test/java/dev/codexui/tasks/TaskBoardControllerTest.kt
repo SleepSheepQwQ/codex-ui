@@ -1,13 +1,82 @@
 package dev.codexui.tasks
 
 import dev.codexui.plugin.PluginDataLimits
+import dev.codexui.host.HostCaller
+import dev.codexui.host.HostIdentity
+import dev.codexui.host.HostRuntime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
 /** 只使用内存持久化和可控假后端；不会访问 app-server、模型或真实工作目录。 */
 class TaskBoardControllerTest {
+    @Test fun failedEnableMarkerPreventsReadAndAllTaskActionsUntilSuccessfulRetry() = runBlocking {
+        var failMarker = true
+        var markers = 0
+        val harness = TaskHarness(coroutineContext, LocalTaskDocument(tasks = listOf(localTask())), PluginDataLimits()) {
+            markers++
+            check(!failMarker) { "启用标记提交失败" }
+        }
+        try {
+            harness.controller.load()
+            assertFalse(harness.controller.state.value.ready)
+            assertTrue(harness.controller.state.value.blocked)
+            assertNull(harness.controller.state.value.snapshot)
+            assertFalse(harness.controller.publish(localTask("forbidden")))
+            assertTrue(harness.backend.calls.isEmpty())
+            failMarker = false
+            harness.controller.load()
+            assertTrue(harness.controller.state.value.ready)
+            assertFalse(harness.controller.state.value.blocked)
+            assertEquals(listOf("root"), harness.snapshot.tasks.map { it.id })
+            assertEquals(2, markers)
+            harness.controller.load()
+            assertEquals(2, markers)
+        } finally { harness.close() }
+    }
+
+    @Test fun recoverySnapshotIsNotReadyAndHostReadWaitsForDurableUnknownState() = runBlocking {
+        val harness = TaskHarness(coroutineContext, LocalTaskDocument(tasks = listOf(
+            localTask().copy(phase = TaskPhase.RUNNING, attempt = 1, threadId = "old-thread", turnId = "old-turn"),
+        )), PluginDataLimits())
+        val writeEntered = CompletableDeferred<Unit>()
+        val allowWrite = CountDownLatch(1)
+        harness.persistence.beforeWrite = {
+            writeEntered.complete(Unit)
+            check(allowWrite.await(5, TimeUnit.SECONDS)) { "恢复测试等待超时" }
+        }
+        try {
+            val loading = async { harness.controller.load() }
+            withTimeout(5_000) { writeEntered.await() }
+            assertNotNull(harness.controller.state.value.snapshot)
+            assertEquals(TaskPhase.RUNNING, harness.task().phase)
+            assertFalse(harness.controller.state.value.ready)
+            harness.controller.inspect("root")
+            assertTrue(harness.backend.calls.isEmpty())
+            val host = HostRuntime().also { it.install(taskHostModule(harness.controller, harness.dispatcher)) }
+            val permit = host.grant(HostIdentity("reader", HostCaller.MODEL, mapOf("taskId" to "root")), setOf("tasks" to "read"))
+            val read = async { host.call(permit, "tasks", "read", buildJsonObject {}) }
+            yield()
+            assertFalse(read.isCompleted)
+            allowWrite.countDown()
+            withTimeout(5_000) { loading.await(); read.await() }
+            assertTrue(harness.controller.state.value.ready)
+            assertEquals(TaskPhase.CHECK, harness.task().phase)
+            assertEquals(TaskPhase.CHECK, harness.store.read().tasks.single().phase)
+            assertTrue(harness.backend.calls.isEmpty())
+        } finally {
+            allowWrite.countDown()
+            harness.close()
+        }
+    }
+
     @Test fun proposalsAndUserAcceptanceNeverAuthorizeDispatch() = taskScenario {
         assertTrue(it.controller.publish(localTask()))
         val proposal = TaskProposal("plan", "root", 0,
@@ -148,12 +217,14 @@ class TaskBoardControllerTest {
         assertTrue(it.controller.authorize("root", 1))
         it.released()
         assertTrue(it.controller.state.value.blocked)
+        assertFalse(it.controller.state.value.ready)
         assertEquals(revision, it.snapshot.revision)
         assertTrue(it.backend.calls.none { call -> call.startsWith("create:") })
         assertFalse(it.controller.authorize("root", 1))
         it.persistence.failWrites = false
         it.controller.load()
         assertFalse(it.controller.state.value.blocked)
+        assertTrue(it.controller.state.value.ready)
         assertEquals(TaskPhase.READY, it.task().phase)
         assertTrue(it.controller.state.value.queued.isEmpty())
         assertTrue(it.backend.calls.none { call -> call.startsWith("create:") })
@@ -165,6 +236,7 @@ class TaskBoardControllerTest {
         val revision = it.snapshot.revision
         assertFalse(it.controller.report("root", 101, "越界进度"))
         assertFalse(it.controller.state.value.blocked)
+        assertTrue(it.controller.state.value.ready)
         assertEquals(revision, it.snapshot.revision)
         assertFalse(it.controller.report("root", 10, "a".repeat(2_000)))
         assertFalse(it.controller.state.value.blocked)

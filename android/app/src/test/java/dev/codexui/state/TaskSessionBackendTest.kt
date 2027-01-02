@@ -77,6 +77,20 @@ class TaskSessionBackendTest {
     }
 
     @Test
+    fun pinsCreatedThreadAndAllowsOnlyOneSendEvenAfterUnknownAcknowledgement() = runBlocking {
+        val f = Fixture()
+        f.backend.create(task)
+        assertTrue(runCatching { f.backend.create(task) }.isFailure)
+        assertTrue(runCatching { f.backend.send(task.copy(threadId = "other"), "错会话") }.isFailure)
+        assertEquals(0, f.sends)
+        f.onSend = { error("确认丢失") }
+        assertTrue(runCatching { f.backend.send(task.copy(threadId = "thread"), "已提交但未知") }.isFailure)
+        assertTrue(runCatching { f.backend.send(task.copy(threadId = "thread"), "不得重试") }.isFailure)
+        assertEquals(1, f.sends)
+        f.backend.release(task.id)
+    }
+
+    @Test
     fun inspectIsBoundedToFivePagesAndNeverCreatesOrSends() = runBlocking {
         val f = Fixture()
         var calls = 0
