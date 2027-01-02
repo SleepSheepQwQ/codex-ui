@@ -17,7 +17,7 @@ internal enum class SlashCommand(val token: String, val description: String) {
     CONNECT("/connect", "打开连接管理"),
     DEMO("/demo", "离线体验"),
     GOAL("/goal", "查看或设置当前对话目标"),
-    COMPACT("/compact", "压缩当前对话上下文（也可用 /compress）"),
+    COMPACT("/compact", "压缩当前对话上下文"),
     FORK("/fork", "分叉当前对话"),
     AGENTS("/agents", "打开会话列表查看代理"),
     SUBAGENTS("/subagents", "打开会话列表查看代理"),
@@ -80,10 +80,7 @@ internal data class CommandMenu(
 )
 
 // 识别与执行分开：上游新增命令不能自动获得 Android 动作或 RPC 权限。
-private val handlers = SlashCommand.entries.associateBy { it.token } + mapOf(
-    "/compress" to SlashCommand.COMPACT,
-    "/comprss" to SlashCommand.COMPACT,
-)
+private val handlers = SlashCommand.entries.associateBy { it.token }
 private val extendedGoal = Regex("/go+al")
 private val cliSuggestions = CliSlashCatalog.inlineArguments.keys.filterNot {
     it in handlers || it.startsWith("/debug-") || it == "/rollout" || it == "/test-approval"
@@ -174,14 +171,17 @@ internal fun commandMenu(text: String, state: ConversationState): CommandMenu? {
     })
     val choices = buildList<Completion> {
         handlers.forEach { (name, handler) ->
-            if (!name.startsWith(token) || name == "/comprss" && name != token) return@forEach
+            if (!name.startsWith(token)) return@forEach
             val reason = handler.unavailable(state)
             add(Completion(name + if (handler.takesValue) " " else "", reason ?: handler.description, reason == null))
         }
         if (command == null) {
-            cliSuggestions.filterTo(this) { it.text.startsWith(token) }
-            if (token != "/") CliSlashCatalog.aliases.forEach { (alias, target) ->
-                if (alias.startsWith(token)) add(Completion(alias, "终端 $target 别名，尚未接入", false))
+            // 裸 / 不把静态 TUI 参考目录展示成后端能力清单。
+            if (token != "/") {
+                cliSuggestions.filterTo(this) { it.text.startsWith(token) }
+                CliSlashCatalog.aliases.forEach { (alias, target) ->
+                    if (alias.startsWith(token)) add(Completion(alias, "终端 $target 别名，尚未接入", false))
+                }
             }
             for (tier in tiers) {
                 val name = "/$tier"

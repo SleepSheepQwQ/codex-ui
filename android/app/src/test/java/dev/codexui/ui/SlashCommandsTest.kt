@@ -150,8 +150,7 @@ class SlashCommandsTest {
         assertEquals(listOf("/goal "), prefix.choices.map { it.text })
         assertNull(prefix.action)
         val choices = checkNotNull(commandMenu("/", connected)).choices.map { it.text.trimEnd() }
-        assertTrue(choices.containsAll(SlashCommand.entries.map { it.token }))
-        assertEquals(choices.distinct(), choices)
+        assertEquals(SlashCommand.entries.map { it.token }, choices)
         listOf("/goal", " /GOAL  \r\n").forEach { text ->
             assertEquals(text, CommandAction(SlashCommand.GOAL, goalOperation = GoalOperation.GET),
                 checkNotNull(commandMenu(text, connected)).action)
@@ -233,7 +232,7 @@ class SlashCommandsTest {
     @Test
     fun newCommandsCompletePreciselyAndRejectArgumentsWithoutBecomingPrompts() {
         mapOf(
-            "/compa" to SlashCommand.COMPACT,
+            "/comp" to SlashCommand.COMPACT,
             "/fo" to SlashCommand.FORK,
             "/ag" to SlashCommand.AGENTS,
             "/sub" to SlashCommand.SUBAGENTS,
@@ -335,27 +334,27 @@ class SlashCommandsTest {
     }
 
     @Test
-    fun compactSpellingsAreExactAndShareEveryDispatchGuard() {
-        val spellings = listOf("/compact", "/compress", "/comprss")
-        assertEquals(spellings.take(2), checkNotNull(commandMenu("/comp", connected)).choices.map { it.text })
-        assertEquals(listOf("/compress"), checkNotNull(commandMenu("/compr", connected)).choices.map { it.text })
-        for (token in spellings) {
-            assertEquals(CommandAction(SlashCommand.COMPACT),
-                checkNotNull(commandMenu(" \t${token.uppercase()}\r\n", connected)).action)
-            for (state in listOf(ConversationState(), connected.copy(busy = true), connected.copy(threadId = null),
-                connected.copy(submitting = true), connected.copy(resumeFailed = true), connected.copy(deliveryUncertain = true))) {
-                val blocked = checkNotNull(commandMenu(token, state))
-                assertNull(token, blocked.action)
-                assertFalse(blocked.choices.single().enabled)
-                assertEquals(commandMenu("/compact", state)?.hint, blocked.hint)
+    fun onlyCompactCanDispatchCompactionAndOtherNamesArePreserved() {
+        assertEquals(CommandAction(SlashCommand.COMPACT), commandMenu("/compact", connected)?.action)
+        for (token in listOf("/compress", "/comprss", "/compr", "/compression", "/comress", "/compact!")) {
+            for (suffix in listOf("", "  原文\r\n  参数  ")) {
+                val draft = "  $token$suffix"
+                val parsed = checkNotNull(parseSlash(draft))
+                assertEquals(token, parsed.canonical)
+                assertEquals(suffix, parsed.suffix)
+                assertNull(parsed.handler)
+                val menu = checkNotNull(commandMenu(draft, connected))
+                assertNull(menu.action)
+                assertTrue(menu.choices.isEmpty())
+                assertTrue(checkNotNull(menu.hint).startsWith("未知命令"))
             }
-            assertEquals("$token 不接受参数", commandMenu("$token\n不要丢失", connected)?.hint)
             assertNull(commandMenu("/$token", connected))
             assertEquals(token, messageText("/$token"))
         }
-        for (text in listOf("/comp", "/compr", "/compression", "/comress", "/comprss!")) {
-            assertNull(text, checkNotNull(commandMenu(text, connected)).action)
-        }
+        val advertised = connected.copy(models = listOf(models.first().copy(serviceTierNames = listOf("compress"))))
+        val tier = checkNotNull(commandMenu("/compress", advertised))
+        assertTrue(checkNotNull(tier.hint).contains("模型服务档位"))
+        assertNull(tier.action)
     }
 
     @Test
