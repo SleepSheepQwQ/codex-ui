@@ -33,6 +33,16 @@ import dev.codexui.plugin.SharedPreferencesPluginStore
 import dev.codexui.transport.CodexWebSocketClient
 import dev.codexui.transport.SocketState
 import dev.codexui.transport.RpcException
+import dev.codexui.tasks.LocalTask
+import dev.codexui.tasks.LocalTaskStore
+import dev.codexui.tasks.TaskBoardController
+import dev.codexui.tasks.TaskRules
+import dev.codexui.tasks.taskHostModule
+import dev.codexui.host.HostRuntime
+import dev.codexui.host.HostIdentity
+import dev.codexui.host.HostCaller
+import dev.codexui.host.McpHostAdapter
+import dev.codexui.host.EmbeddedMcpServer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
@@ -47,6 +57,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -101,7 +113,7 @@ class CodexViewModel(
             pluginSessions.removed(it)
             pluginEventHub.removeThread(it)
         },
-        isThreadInFlight = { pluginSessions.inFlight(it) },
+        isThreadInFlight = { pluginSessions.inFlight(it) || taskOwnsThread(it) },
         onTurnSelected = { pluginSessions.sent(it) },
         loadChoices = { endpoint ->
             val prefix = choicePrefix(endpoint)
@@ -132,12 +144,98 @@ class CodexViewModel(
     private val pluginJobs = mutableMapOf<Pair<String, String?>, Job>()
     private val pluginRuns = mutableMapOf<Pair<String, String?>, Any>()
     private val pluginStop = mutableSetOf<Pair<String, String?>>()
+    val host = HostRuntime()
+    private val mcpAdapter = McpHostAdapter(host)
+    private val mcpServer = EmbeddedMcpServer(mcpAdapter, viewModelScope)
+    private val _mcpAccess = MutableStateFlow<TaskMcpAccess?>(null)
+    val mcpAccess = _mcpAccess.asStateFlow()
+    private var mcpGeneration = 0L
+    private val mcpLock = Mutex()
+
+    private val tasksDelegate = lazy {
+        TaskBoardController(
+            LocalTaskStore(PluginDataStores.forFile(java.io.File(getApplication<Application>().filesDir, "task-board.v1.json"))),
+            TaskSessionBackend(
+                current = { state.value }, foreground = { connection.foreground }, epoch = { pluginConnection },
+                start = { task ->
+                    connection.start(state.value.copy(cwd = task.cwd, model = task.model, effort = task.effort), background = true)
+                },
+                sendTurn = { task, prompt ->
+                    val target = pluginSessions.state(task.threadId, state.value)
+                    check(!target.busy && !target.deliveryUncertain) { "任务会话已有活动或未知回合" }
+                    check((task.model == null || target.model == task.model) &&
+                        (task.effort == null || target.effort == task.effort) &&
+                        (task.cwd == null || target.cwd == task.cwd)) { "任务会话配置已改变，请核对后重规划" }
+                    pluginSend(prompt, mapOf("threadId" to task.threadId), target, taskDispatch = true)
+                },
+                rpc = client::call, events = pluginEventHub,
+            ),
+            viewModelScope,
+        ).also { host.install(taskHostModule(it)) }
+    }
+    val tasks: TaskBoardController get() = tasksDelegate.value
+
+    fun exposeTaskMcp(task: LocalTask) {
+        val generation = ++mcpGeneration
+        viewModelScope.launch {
+            mcpLock.withLock {
+                if (generation != mcpGeneration) return@withLock
+                var pendingPermit: dev.codexui.host.HostPermit? = null
+                try {
+                    val current = checkNotNull(tasks.state.value.snapshot?.tasks?.firstOrNull { it.id == task.id }) { "请先读取任务" }
+                    check(current == task) { "任务已变化，请重新读取后授权" }
+                    _mcpAccess.value?.let { mcpAdapter.revoke(it.token) }
+                    _mcpAccess.value = null
+                    val permit = host.grant(HostIdentity("mcp-${task.id}", HostCaller.MODEL,
+                        mapOf("taskId" to task.id, "attempt" to task.attempt.toString())),
+                        setOf("tasks" to "read", "tasks" to "propose") +
+                            if (task.phase == dev.codexui.tasks.TaskPhase.RUNNING) setOf("tasks" to "report") else emptySet())
+                    pendingPermit = permit
+                    val endpoint = withContext(Dispatchers.IO) { mcpServer.start() }
+                    check(generation == mcpGeneration) { "MCP 启用请求已撤回" }
+                    check(tasks.state.value.snapshot?.tasks?.firstOrNull { it.id == task.id } == current) { "启动服务期间任务已变化，请重新授权" }
+                    _mcpAccess.value = TaskMcpAccess(endpoint, mcpAdapter.expose(permit), task.id)
+                    pendingPermit = null
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (generation == mcpGeneration) reduce(CodexAction.Error("无法提供 MCP 能力：${error.message}"))
+                } finally {
+                    pendingPermit?.let(host::revoke)
+                    // stop 可能先于 IO 上的 start 返回；迟到的启用不能留下空监听器。
+                    if (_mcpAccess.value == null) mcpServer.close()
+                }
+            }
+        }
+    }
+
+    fun stopTaskMcp() {
+        mcpGeneration++
+        mcpServer.close()
+        _mcpAccess.value = null
+    }
+
+    private fun taskOwnsThread(id: String?): Boolean = tasksDelegate.isInitialized() && id != null && tasks.state.value.snapshot?.tasks.orEmpty().any {
+        it.endpoint == state.value.endpoint && it.threadId == id &&
+            (it.phase in TaskRules.active || it.phase == dev.codexui.tasks.TaskPhase.CHECK)
+    }
+
+    fun openTaskThread(task: LocalTask, onLoaded: () -> Unit) {
+        if (task.endpoint != state.value.endpoint || task.threadId == null) return
+        submit {
+            connection.resume(task.threadId, task.cwd)
+            historyJob?.cancel()
+            onLoaded()
+        }
+    }
 
     fun connect(endpoint: String = state.value.endpoint, bearerToken: String? = null) =
         connection.connect(endpoint, bearerToken)
 
     fun disconnect() = connection.disconnect()
-    fun setForeground(active: Boolean) = connection.setForeground(active)
+    fun setForeground(active: Boolean) {
+        if (!active && tasksDelegate.isInitialized()) tasks.revoke("App 已进入后台：撤销后续派发，继续观察已发送回合；回前台不会自动恢复授权")
+        connection.setForeground(active)
+    }
     fun confirmDeliveryChecked() {
         val current = state.value
         if (!current.ready || current.resumeFailed) return
@@ -185,6 +283,10 @@ class CodexViewModel(
     fun send(text: String, onSent: () -> Unit) {
         val message = text.trim()
         if (message.isEmpty() || !state.value.canSend) return
+        if (taskOwnsThread(state.value.threadId)) {
+            reduce(CodexAction.Error("此会话属于活动或待核对任务，请在任务栏中暂停或核对，避免并发写入"))
+            return
+        }
         submit {
             if (state.value.threadId == null) startThread()
             val id = checkNotNull(state.value.threadId)
@@ -278,6 +380,7 @@ class CodexViewModel(
     }
 
     override fun onCleared() {
+        mcpServer.close()
         connection.disconnect()
         client.close()
         super.onCleared()
@@ -410,6 +513,7 @@ class CodexViewModel(
     }
 
     private fun invalidatePlugins() {
+        if (tasksDelegate.isInitialized()) tasks.revoke("连接已失效：撤销后续派发；旧任务结果不明时必须核对，不自动重发")
         // Preserve an ambiguous foreground send before revoking the per-connection registry.
         if (pluginSessions.sending(state.value.threadId)) {
             _state.update { it.copy(deliveryUncertain = true, awaitingTurn = false) }
@@ -726,9 +830,10 @@ class CodexViewModel(
                 pluginRuns[key] !== run
         }
 
-    private suspend fun pluginSend(text: String, options: Map<String, Any?>, current: ConversationState): String {
+    private suspend fun pluginSend(text: String, options: Map<String, Any?>, current: ConversationState, taskDispatch: Boolean = false): String {
         val requestedThread = options["threadId"]?.toString()
         val threadId = checkNotNull(current.threadId)
+        check(taskDispatch || !taskOwnsThread(threadId)) { "任务正在占用此会话，插件不能绕过任务写入权" }
         check(!current.deliveryUncertain && !current.resumeFailed) { "请先核对目标会话" }
         val steer = requestedThread == null && current.turnId != null && current.busy
         check(steer || !current.pendingChoice || options["model"] != null) { "请先核对会话模型" }
@@ -843,3 +948,5 @@ class CodexViewModel(
     private fun CodexEvent.turnId(): String? =
         params.string("turnId") ?: (params["turn"] as? JsonObject)?.string("id")
 }
+
+data class TaskMcpAccess(val endpoint: String, val token: String, val taskId: String)
