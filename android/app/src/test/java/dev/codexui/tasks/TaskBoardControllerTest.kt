@@ -105,6 +105,68 @@ class TaskBoardControllerTest {
         assertTrue(it.backend.calls.isEmpty())
     }
 
+    @Test fun singleDispatchNeverSelectsChildrenOrHigherPrioritySiblings() = taskScenario(
+        LocalTaskDocument(tasks = listOf(localTask(), localTask("high", "root").copy(priority = 100),
+            localTask("selected", "root").copy(priority = -100))),
+    ) {
+        val revision = it.snapshot.revision
+        assertFalse(it.controller.dispatchOne("root", revision))
+        assertTrue(it.backend.calls.isEmpty())
+        assertTrue(it.controller.state.value.queued.isEmpty())
+        assertTrue(it.controller.dispatchOne("selected", revision))
+        assertFalse(it.controller.dispatchOne("selected", revision))
+        assertEquals("selected", it.awaiting().id)
+        assertEquals(1, it.controller.state.value.requestLimit)
+        assertEquals(1, it.controller.state.value.reserved)
+        assertTrue(it.task("selected").audit.any { line -> line.contains("单项派发（版本 $revision）") })
+        assertTrue(it.controller.state.value.queued.isEmpty())
+        it.backend.replies.send(TaskReply("completed", "仅交付所选任务"))
+        assertEquals("selected", it.released())
+        assertEquals(TaskPhase.REVIEW, it.task("selected").phase)
+        assertTrue(it.controller.review("selected", listOf(true), true, "独立核验"))
+        yield()
+        assertEquals(TaskPhase.READY, it.task("high").phase)
+        assertEquals(TaskPhase.READY, it.task().phase)
+        assertEquals(listOf("create:selected", "send:selected", "await:selected", "release:selected"), it.backend.calls)
+    }
+
+    @Test fun singleDispatchRejectsStaleOrBlockedSelectionsWithoutLeavingLatentAuthorization() = taskScenario(
+        LocalTaskDocument(tasks = listOf(localTask(), localTask("first", "root"),
+            localTask("second", "root").copy(dependencies = listOf("first")),
+            localTask("full", "root").copy(audit = List(121) { "既有记录" }))),
+    ) {
+        val revision = it.snapshot.revision
+        assertFalse(it.controller.dispatchOne("missing", revision))
+        assertFalse(it.controller.dispatchOne("second", revision))
+        assertFalse(it.controller.dispatchOne("full", revision))
+        assertTrue(it.controller.revise("first", "更新后的要求", listOf("新条件"), "用户补充"))
+        assertFalse(it.controller.dispatchOne("first", revision))
+        assertEquals(0, it.controller.state.value.reserved)
+        assertTrue(it.controller.state.value.queued.isEmpty())
+        assertTrue(it.backend.calls.isEmpty())
+        assertTrue(it.controller.dispatchOne("first", it.snapshot.revision))
+        assertEquals("first", it.awaiting().id)
+        it.backend.replies.send(TaskReply("completed", "证据"))
+        it.released()
+        assertTrue(it.controller.review("first", listOf(true), true, "确认"))
+        yield()
+        assertTrue(TaskRules.ready(it.task("second"), it.snapshot.tasks))
+        assertTrue(it.controller.state.value.queued.isEmpty())
+        assertEquals(1, it.backend.calls.count { call -> call.startsWith("send:") })
+    }
+
+    @Test fun singleDispatchRevokedBeforeStartDoesNotCreateOrLeaveAQueuedTask() = taskScenario(
+        LocalTaskDocument(tasks = listOf(localTask())),
+    ) {
+        val revision = it.snapshot.revision
+        assertTrue(it.controller.dispatchOne("root", revision))
+        it.controller.revoke("进入后台")
+        assertEquals("root", it.released())
+        assertEquals(revision, it.snapshot.revision)
+        assertEquals(listOf("release:root"), it.backend.calls)
+        assertTrue(it.controller.state.value.queued.isEmpty())
+    }
+
     @Test fun serialDispatchRequiresIndependentAcceptanceAndHonorsTurnBudget() = taskScenario(
         LocalTaskDocument(tasks = listOf(localTask(), localTask("child", "root"))),
     ) {
@@ -137,6 +199,7 @@ class TaskBoardControllerTest {
         it.released()
         assertEquals(TaskPhase.CHECK, it.task("child").phase)
         assertFalse(it.controller.authorize("root", 1))
+        assertFalse(it.controller.dispatchOne("child", it.snapshot.revision))
         assertFalse(it.controller.resume("child"))
         assertTrue(it.controller.state.value.queued.isEmpty())
         assertEquals(1, it.backend.calls.count { call -> call.startsWith("send:") })

@@ -186,13 +186,30 @@ class TaskBoardController(
         message("新要求已版本化保存；原要求仍可查看，需重新授权")
     }
 
-    suspend fun authorize(id: String, requestLimit: Int, expectedRevision: Long = snapshot.revision) = action {
+    private fun dispatchTarget(id: String, expectedRevision: Long): LocalTask {
         require(snapshot.revision == expectedRevision) { "任务已变化，请重新查看授权范围" }
-        require(requestLimit in 1..48) { "本批请求上限必须为 1–48" }
         require(execution?.isActive != true && authorized.isEmpty()) { "请先停止上一批调度" }
-        val task = snapshot.tasks.first { it.id == id }
+        val task = snapshot.tasks.firstOrNull { it.id == id } ?: error("任务不存在")
         backend.dispatchProblem(task.endpoint)?.let { error(it) }
         require(snapshot.tasks.none { it.phase in TaskRules.active || it.phase == TaskPhase.CHECK }) { "先核对旧执行者，不能绕过未知任务启动新工人" }
+        return task
+    }
+
+    /** 用户逐项派发：只接受刚刚核对过的这一项，不授权其子树，也不排队等待条件变更。 */
+    suspend fun dispatchOne(id: String, expectedRevision: Long) = action {
+        val task = dispatchTarget(id, expectedRevision)
+        require(TaskRules.ready(task, snapshot.tasks)) { "所选任务暂不可执行，请核对子任务、依赖、暂停状态及执行次数" }
+        require(hasRecordCapacity(task)) { "任务记录容量不足以保留执行与验收证据" }
+        generation++; halted = false
+        _state.value = _state.value.copy(requestLimit = 1, reserved = 0)
+        message("仅派发所选任务 ${task.id} 一回合，不自动推进其他任务")
+        reserveAndStart(task, expectedRevision)
+    }
+
+    /** 用户明确授权自动推进整个子树。上限为 1 仍按优先级选取，不能代替 dispatchOne。 */
+    suspend fun authorize(id: String, requestLimit: Int, expectedRevision: Long = snapshot.revision) = action {
+        require(requestLimit in 1..48) { "本批派发回合上限必须为 1–48" }
+        val task = dispatchTarget(id, expectedRevision)
         val group = listOf(task) + TaskRules.descendants(id, snapshot.tasks)
         authorized += group.filter { it.phase == TaskPhase.READY }.map { it.id }
         require(authorized.isNotEmpty()) { "没有待执行任务" }
@@ -219,33 +236,42 @@ class TaskBoardController(
             val task = snapshot.tasks.filter { it.id in authorized && TaskRules.ready(it, snapshot.tasks) }
                 .sortedWith(compareByDescending<LocalTask> { it.priority }.thenBy { it.id }).firstOrNull()
                 ?: run { message("等待依赖或子任务独立验收；无可执行项"); return }
-            if (task.audit.size > 120 || task.evidence.size > 14) {
+            if (!hasRecordCapacity(task)) {
                 revoke("任务记录容量不足以保留执行与验收证据；请先导出处理，不会派发或静默裁剪"); return
             }
             backend.dispatchProblem(task.endpoint)?.let { revoke("已停止后续派发：$it"); return }
-            val runGeneration = generation
-            authorized -= task.id
-            // 保留请求预算后才允许任何后端动作；失败也不退还并自动重试。
-            _state.value = _state.value.copy(reserved = _state.value.reserved + 1, queued = authorized.toSet())
-            val job = scope.launch(start = CoroutineStart.LAZY) { execute(task.id, runGeneration) }
-            execution = job
-            job.start()
+            reserveAndStart(task)
         }
     }
 
-    private suspend fun execute(id: String, runGeneration: Long) {
+    private fun hasRecordCapacity(task: LocalTask) = task.audit.size <= 120 && task.evidence.size <= 14
+
+    /** 两种派发共用同一执行槽与预算。必须持有 lock；失败不退还、不自动重试。 */
+    private fun reserveAndStart(task: LocalTask, selectedRevision: Long? = null) {
+        val runGeneration = generation
+        authorized -= task.id
+        _state.value = _state.value.copy(reserved = _state.value.reserved + 1, queued = authorized.toSet())
+        val job = scope.launch(start = CoroutineStart.LAZY) { execute(task.id, runGeneration, selectedRevision) }
+        execution = job
+        job.start()
+    }
+
+    private suspend fun execute(id: String, runGeneration: Long, selectedRevision: Long?) {
         var lease = -1
         try {
             var task = lock.withLock {
                 usable()
                 check(generation == runGeneration && !halted) { "授权已撤回，未创建执行意图" }
+                check(selectedRevision == null || snapshot.revision == selectedRevision) { "所选任务版本已变化，未派发" }
                 val old = snapshot.tasks.first { it.id == id }
+                check(TaskRules.ready(old, snapshot.tasks) && hasRecordCapacity(old)) { "所选任务已不可执行，未派发" }
                 val next = old.copy(phase = TaskPhase.STARTING, attempt = old.attempt + 1,
                     progress = 0, checks = old.acceptance.map { false }, threadId = null, turnId = null)
                 lease = next.attempt
                 // 构造完整交接上下文也必须在外部动作之前失败。
                 TaskRules.prompt(next, snapshot.tasks)
-                change(id) { audit(next, "已持久化发送意图；领取序号 $lease") }
+                val mode = if (selectedRevision == null) "子树授权" else "单项派发（版本 $selectedRevision）"
+                change(id) { audit(next, "$mode：已持久化发送意图；领取序号 $lease") }
                 next
             }
             fun checkDispatch() {
