@@ -24,6 +24,8 @@ jobs:
           persist-credentials: false
       - name: Check constructed-fixture negative controls
         run: python3 -B -m unittest discover -s tests/native -p test_agent_fix_contract.py -v
+      - name: Verify slash names, aliases and arguments against pinned Codex TUI
+        run: python3 -B tests/native/cli_slash_catalog.py
       - name: Install the pinned CLI without repository build context
         run: docker build --build-arg CLI_VERSION=0.180.0 -t codex-agentfix-contract - < tests/native/Dockerfile
       - name: Validate constructed frames only, with no network or backend listener

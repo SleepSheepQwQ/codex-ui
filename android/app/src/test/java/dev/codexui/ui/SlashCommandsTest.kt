@@ -47,7 +47,8 @@ class SlashCommandsTest {
     @Test
     fun commandPrefixOffersOnlyMatchingCommandsAndExecutesExactCommand() {
         val prefix = checkNotNull(commandMenu("/sta", connected))
-        assertEquals(listOf("/status"), prefix.choices.map { it.text })
+        assertEquals(listOf("/status", "/statusline"), prefix.choices.map { it.text })
+        assertFalse(prefix.choices.last().enabled)
         assertNull(prefix.action)
 
         val exact = checkNotNull(commandMenu("/status", connected))
@@ -148,7 +149,9 @@ class SlashCommandsTest {
         val prefix = checkNotNull(commandMenu("/go", connected))
         assertEquals(listOf("/goal "), prefix.choices.map { it.text })
         assertNull(prefix.action)
-        assertEquals(18, checkNotNull(commandMenu("/", connected)).choices.size)
+        val choices = checkNotNull(commandMenu("/", connected)).choices.map { it.text.trimEnd() }
+        assertTrue(choices.containsAll(SlashCommand.entries.map { it.token }))
+        assertEquals(choices.distinct(), choices)
         listOf("/goal", " /GOAL  \r\n").forEach { text ->
             assertEquals(text, CommandAction(SlashCommand.GOAL, goalOperation = GoalOperation.GET),
                 checkNotNull(commandMenu(text, connected)).action)
@@ -230,7 +233,7 @@ class SlashCommandsTest {
     @Test
     fun newCommandsCompletePreciselyAndRejectArgumentsWithoutBecomingPrompts() {
         mapOf(
-            "/comp" to SlashCommand.COMPACT,
+            "/compa" to SlashCommand.COMPACT,
             "/fo" to SlashCommand.FORK,
             "/ag" to SlashCommand.AGENTS,
             "/sub" to SlashCommand.SUBAGENTS,
@@ -245,7 +248,8 @@ class SlashCommandsTest {
             listOf(" extra", "\r\nextra").forEach { suffix ->
                 val invalid = checkNotNull(commandMenu(command.token + suffix, connected))
                 assertNull(invalid.action)
-                assertEquals("${command.token} 不接受参数", invalid.hint)
+                assertEquals(if (command == SlashCommand.FORK) "本版本尚未接入 /fork 的行内参数，不会发送给模型"
+                    else "${command.token} 不接受参数", invalid.hint)
             }
         }
         assertEquals("打开会话列表查看代理", SlashCommand.AGENTS.description)
@@ -328,6 +332,72 @@ class SlashCommandsTest {
             val longerToken = checkNotNull(commandMenu("/${token}Extra", connected))
             assertTrue(checkNotNull(longerToken.hint).startsWith("未知命令"))
         }
-        assertEquals(18, SlashCommand.entries.size)
+    }
+
+    @Test
+    fun compactSpellingsAreExactAndShareEveryDispatchGuard() {
+        val spellings = listOf("/compact", "/compress", "/comprss")
+        assertEquals(spellings.take(2), checkNotNull(commandMenu("/comp", connected)).choices.map { it.text })
+        assertEquals(listOf("/compress"), checkNotNull(commandMenu("/compr", connected)).choices.map { it.text })
+        for (token in spellings) {
+            assertEquals(CommandAction(SlashCommand.COMPACT),
+                checkNotNull(commandMenu(" \t${token.uppercase()}\r\n", connected)).action)
+            for (state in listOf(ConversationState(), connected.copy(busy = true), connected.copy(threadId = null),
+                connected.copy(submitting = true), connected.copy(resumeFailed = true), connected.copy(deliveryUncertain = true))) {
+                val blocked = checkNotNull(commandMenu(token, state))
+                assertNull(token, blocked.action)
+                assertFalse(blocked.choices.single().enabled)
+                assertEquals(commandMenu("/compact", state)?.hint, blocked.hint)
+            }
+            assertEquals("$token 不接受参数", commandMenu("$token\n不要丢失", connected)?.hint)
+            assertNull(commandMenu("/$token", connected))
+            assertEquals(token, messageText("/$token"))
+        }
+        for (text in listOf("/comp", "/compr", "/compression", "/comress", "/comprss!")) {
+            assertNull(text, checkNotNull(commandMenu(text, connected)).action)
+        }
+    }
+
+    @Test
+    fun allCliNamesAndAliasesParseLosslesslyWithoutInventingHandlers() {
+        val local = SlashCommand.entries.associateBy { it.token }
+        val all = CliSlashCatalog.inlineArguments.keys.associateWith { it } + CliSlashCatalog.aliases
+        val suffix = "\t --option=\"a b\"  \r\n   保留  \n"
+        for ((name, canonical) in all) {
+            val input = "  ${name.uppercase()}$suffix"
+            val parsed = checkNotNull(parseSlash(input))
+            assertEquals(name.uppercase(), parsed.token)
+            assertEquals(canonical, parsed.canonical)
+            assertEquals(suffix, parsed.suffix)
+            assertEquals(CliSlashCatalog.inlineArguments.getValue(canonical), parsed.acceptsInlineArgs)
+            assertEquals(local[name], parsed.handler)
+            if (name !in local) {
+                for (draft in listOf(input, name)) {
+                    val menu = checkNotNull(commandMenu(draft, connected))
+                    assertNull(name, menu.action)
+                    assertTrue(name, checkNotNull(menu.hint).contains("尚未接入 $name"))
+                    assertTrue(name, menu.choices.isEmpty())
+                }
+            }
+        }
+        val active = connected.copy(busy = true, turnId = "active")
+        assertNull(checkNotNull(commandMenu("/clean", active)).action)
+        assertEquals(CommandAction(SlashCommand.STOP), commandMenu("/stop", active)?.action)
+        assertEquals(commandMenu("/goal  a\r\n b", connected), commandMenu("/GOOOAL  a\r\n b", connected))
+        assertTrue(checkNotNull(commandMenu("/gal", connected)?.hint).startsWith("未知命令"))
+    }
+
+    @Test
+    fun serviceTierNamesFollowTheCurrentModelAndCannotReplaceBuiltins() {
+        val state = connected.copy(models = listOf(models.first().copy(
+            serviceTierNames = listOf("fast", "compact", "review", "clean")), models.last()))
+        val tier = checkNotNull(commandMenu("/fa", state)).choices.single()
+        assertEquals("/fast", tier.text)
+        assertFalse(tier.enabled)
+        assertTrue(checkNotNull(commandMenu("/FAST", state)?.hint).contains("模型服务档位"))
+        assertTrue(checkNotNull(commandMenu("/fast", state.copy(model = "kimi-k2"))?.hint).startsWith("未知命令"))
+        assertEquals(CommandAction(SlashCommand.COMPACT), commandMenu("/compact", state)?.action)
+        val names = checkNotNull(commandMenu("/", state)).choices.map { it.text }
+        assertEquals(names.distinct(), names)
     }
 }

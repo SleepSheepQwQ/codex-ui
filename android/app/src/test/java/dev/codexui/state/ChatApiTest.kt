@@ -14,6 +14,16 @@ class ChatApiTest {
     private fun json(text: String) = Json.parseToJsonElement(text)
 
     @Test
+    fun tierCommandsUseBoundedUniqueNamesRatherThanWireIds() = runBlocking {
+        val api = ChatApi { _, _, _ ->
+            json("""{"data":[{"model":"m","serviceTiers":[{"id":"priority","name":"Fast"},
+                {"name":"FAST"},{"name":"bad/name"},{"name":false},{"name":"two words"},null,
+                {"name":"${"x".repeat(65)}"},{"name":"ultra-fast"}]}]}""")
+        }
+        assertEquals(listOf("fast", "ultra-fast"), api.models().single().serviceTierNames)
+    }
+
+    @Test
     fun usesTheWireModelAcrossPagesAndKeepsOnlySupportedEfforts() = runBlocking {
         val api = ChatApi { method, params, _ ->
             assertEquals("model/list", method)

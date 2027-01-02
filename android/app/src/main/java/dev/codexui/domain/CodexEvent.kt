@@ -38,6 +38,7 @@ data class ModelOption(
     val isDefault: Boolean = false,
     val supportedEfforts: List<String> = emptyList(),
     val defaultEffort: String? = null,
+    val serviceTierNames: List<String> = emptyList(),
 )
 
 @Serializable

@@ -17,7 +17,7 @@ internal enum class SlashCommand(val token: String, val description: String) {
     CONNECT("/connect", "打开连接管理"),
     DEMO("/demo", "离线体验"),
     GOAL("/goal", "查看或设置当前对话目标"),
-    COMPACT("/compact", "压缩当前对话上下文"),
+    COMPACT("/compact", "压缩当前对话上下文（也可用 /compress）"),
     FORK("/fork", "分叉当前对话"),
     AGENTS("/agents", "打开会话列表查看代理"),
     SUBAGENTS("/subagents", "打开会话列表查看代理"),
@@ -79,18 +79,46 @@ internal data class CommandMenu(
     val hint: String? = null,
 )
 
-private val knownUnsupportedCommands = mapOf(
-    "/review" to "代码审查",
-    "/permissions" to "权限管理",
-    "/approvals" to "审批策略",
-    "/mcp" to "MCP 管理",
-    "/skills" to "技能管理",
+// 识别与执行分开：上游新增命令不能自动获得 Android 动作或 RPC 权限。
+private val handlers = SlashCommand.entries.associateBy { it.token } + mapOf(
+    "/compress" to SlashCommand.COMPACT,
+    "/comprss" to SlashCommand.COMPACT,
 )
+private val extendedGoal = Regex("/go+al")
+private val cliSuggestions = CliSlashCatalog.inlineArguments.keys.filterNot {
+    it in handlers || it.startsWith("/debug-") || it == "/rollout" || it == "/test-approval"
+}.map { Completion(it, "终端命令，尚未接入", enabled = false) }
 
-private fun unsupportedCommandHint(token: String): String =
-    knownUnsupportedCommands[token.lowercase()]?.let {
-        "本版本尚未接入 ${token.lowercase()}（$it），不会发送给模型；输入 // 可发送原文"
-    } ?: "未知命令，输入 // 可发送原文"
+internal data class ParsedSlash(val token: String, val suffix: String) {
+    val name = token.lowercase()
+    val canonical = CliSlashCatalog.aliases[name] ?: if (extendedGoal.matches(name)) "/goal" else name
+    val acceptsInlineArgs get() = CliSlashCatalog.inlineArguments[canonical]
+    // CLI 的 /clean 表示清理后台终端，不能误调 Android 的 /stop 中断聊天。
+    val handler get() = if (name in CliSlashCatalog.aliases) null else handlers[canonical]
+}
+
+// 不对原命令及其参数做 trim、拆词或重排。路径和显式转义始终按普通消息处理。
+internal fun parseSlash(text: String): ParsedSlash? {
+    val input = text.trimStart()
+    if (!input.startsWith('/') || input.startsWith("//")) return null
+    val token = input.takeWhile { !it.isWhitespace() }
+    if ('/' in token.drop(1) || token == "/" && input.length > 1) return null
+    return ParsedSlash(token, input.substring(token.length))
+}
+
+private fun ParsedSlash.unhandledHint(tiers: List<String>): String? {
+    val detail = when {
+        name == "/clean" -> "清理后台终端，不会中断聊天"
+        name == "/approvals" -> "审批策略"
+        canonical != name -> "$canonical 的终端别名"
+        acceptsInlineArgs != null -> "终端命令"
+        name.drop(1) in tiers -> "当前模型服务档位"
+        else -> return null
+    }
+    return "本版本尚未接入 $name（$detail），不会发送给模型；输入 // 可发送原文"
+}
+
+private const val UNKNOWN_COMMAND = "未知命令，输入 // 可发送原文"
 
 // Keep this independent of Compose so editing/IME boundaries can be tested on the JVM.
 internal fun canCompleteCommand(
@@ -105,17 +133,17 @@ internal fun commandCompletionText(draft: String, completion: String): String =
 
 // A null menu means ordinary text. Never treat an unrecognized command as a prompt.
 internal fun commandMenu(text: String, state: ConversationState): CommandMenu? {
-    val input = text.trimStart()
-    if (!input.startsWith('/') || input.startsWith("//")) return null
-    val token = input.takeWhile { !it.isWhitespace() }
-    // Slash-containing tokens are paths, not commands. Keep the existing "/ text"
-    // escape hatch, but do not let a newline turn an unknown command into a prompt.
-    if ('/' in token.drop(1) || token == "/" && input.length > 1) return null
-    val command = SlashCommand.entries.firstOrNull { it.token.equals(token, ignoreCase = true) }
-    val suffix = input.substring(token.length)
-    val argument = suffix.trim()
+    val parsed = parseSlash(text) ?: return null
+    val token = parsed.name
+    val command = parsed.handler
+    val suffix = parsed.suffix
     val unavailable = command?.unavailable(state)
     if (command == SlashCommand.GOAL) return goalMenu(suffix, unavailable)
+    val tiers = state.models.firstOrNull { it.id == state.model }?.serviceTierNames.orEmpty()
+    if (command == null) {
+        parsed.unhandledHint(tiers)?.let { return CommandMenu(hint = it) }
+    }
+    val argument = suffix.trim()
     if (command != null && command.takesValue && suffix.isNotEmpty()) {
         if (unavailable != null) return CommandMenu(hint = unavailable)
         val prefix = command.token + " "
@@ -139,15 +167,35 @@ internal fun commandMenu(text: String, state: ConversationState): CommandMenu? {
             exact?.let { CommandAction(command, it) },
             if (choices.isEmpty()) "没有匹配的选项" else null)
     }
-    if (argument.isNotEmpty()) return CommandMenu(hint = if (command != null) "${command.token} 不接受参数" else unsupportedCommandHint(token))
-    val choices = SlashCommand.entries.filter { it.token.startsWith(token, ignoreCase = true) }.map {
-        val reason = it.unavailable(state)
-        Completion(it.token + if (it.takesValue) " " else "", reason ?: it.description, reason == null)
+    if (argument.isNotEmpty()) return CommandMenu(hint = when {
+        command == null -> UNKNOWN_COMMAND
+        parsed.acceptsInlineArgs == true -> "本版本尚未接入 $token 的行内参数，不会发送给模型"
+        else -> "$token 不接受参数"
+    })
+    val choices = buildList<Completion> {
+        handlers.forEach { (name, handler) ->
+            if (!name.startsWith(token) || name == "/comprss" && name != token) return@forEach
+            val reason = handler.unavailable(state)
+            add(Completion(name + if (handler.takesValue) " " else "", reason ?: handler.description, reason == null))
+        }
+        if (command == null) {
+            cliSuggestions.filterTo(this) { it.text.startsWith(token) }
+            if (token != "/") CliSlashCatalog.aliases.forEach { (alias, target) ->
+                if (alias.startsWith(token)) add(Completion(alias, "终端 $target 别名，尚未接入", false))
+            }
+            for (tier in tiers) {
+                val name = "/$tier"
+                if (name.startsWith(token) && name !in handlers && name !in CliSlashCatalog.inlineArguments &&
+                    name !in CliSlashCatalog.aliases && !extendedGoal.matches(name)) {
+                    add(Completion(name, "模型服务档位，尚未接入", false))
+                }
+            }
+        }
     }
     return CommandMenu(
         choices,
         if (command != null && unavailable == null) CommandAction(command) else null,
-        unavailable ?: if (choices.isEmpty()) unsupportedCommandHint(token) else null,
+        unavailable ?: if (choices.isEmpty()) UNKNOWN_COMMAND else null,
     )
 }
 

@@ -234,6 +234,25 @@ class AgentFixTest {
     }
 
     @Test
+    fun compactAliasesSendExactlyOneCompactRpcAndUnsupportedCliCommandsPreserveDraft() {
+        for (command in listOf("/compress", "/comprss")) {
+            execute(command)
+            request("compact")
+            awaitState { it.ready && it.threadId == parent }
+            icon("执行命令").assertDoesNotExist()
+            server.assertIdle()
+        }
+        for (command in listOf("/clean", "/review  保留\n  参数", "/compress extra")) {
+            compose(command)
+            icon("执行命令").assertIsNotEnabled()
+            composer().performImeAction()
+            ui.waitForIdle()
+            composer().assertTextEquals(command)
+            server.assertIdle()
+        }
+    }
+
+    @Test
     fun compactAndForkUseFixedRpcAndForkReadsOnlyReturnedNewThread() {
         execute("/compact")
         request("compact")
@@ -266,7 +285,8 @@ class AgentFixTest {
 
     @Test
     fun failedCompactAndForkKeepCommandDraftAndParentWithoutReplay() {
-        for ((command, method) in listOf("/compact" to "thread/compact/start", "/fork" to "thread/fork")) {
+        for ((command, method) in listOf("/compact" to "thread/compact/start",
+            "/comprss" to "thread/compact/start", "/fork" to "thread/fork")) {
             execute(command)
             val params = server.reject(method)
             assertEquals(parent, params.getValue("threadId").jsonPrimitive.content)

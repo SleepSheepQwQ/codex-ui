@@ -72,6 +72,14 @@ internal class ChatApi(private val rpc: suspend (String, JsonObject, Long) -> Js
                 isDefault = (row["isDefault"] as? JsonPrimitive)?.booleanOrNull == true,
                 supportedEfforts = efforts,
                 defaultEffort = row.string("defaultReasoningEffort")?.takeIf { it in efforts },
+                // TUI 使用当前模型的 serviceTiers[].name，不是请求中的档位 ID。
+                serviceTierNames = (row["serviceTiers"] as? JsonArray).orEmpty().asSequence()
+                    .take(32).mapNotNull { tier ->
+                        val name = (tier as? JsonObject)?.get("name") as? JsonPrimitive
+                        name?.takeIf { it.isString }?.content?.takeIf {
+                            it.length in 1..64 && it.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' }
+                        }?.lowercase()
+                    }.distinct().toList(),
             )
         }.distinctBy { it.id }
 
